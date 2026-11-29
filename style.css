@@ -833,3 +833,11 @@ button.annonce-action { width: 100%; }
 
 /* v53 : icône Affaires monochrome, alignée sur les autres onglets */
 .nav a .ico-svg { display: block; width: 1em; height: 1em; }
+
+/* v55 : photos des activités et des expériences */
+.mini-photos { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.mini-photos img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: zoom-in; }
+.photos-form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.photos-form figure { position: relative; margin: 0; }
+.photos-form img { width: 76px; height: 76px; object-fit: cover; border-radius: 10px; display: block; }
+.photos-form button { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; cursor: pointer; line-height: 1; }

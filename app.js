@@ -3927,6 +3927,44 @@ async function vueAppel(id) {
 // =========================================================
 // ENVOI DE PHOTOS (publications, récits, annonces)
 // =========================================================
+// ---------- Photos d'une activité ou d'une expérience (4 au maximum) ----------
+const miniPhotos = (photos) => (photos?.length ? `<div class="mini-photos" data-photos="${esc(JSON.stringify(photos))}">${photos.map((c, i) => `<img src="${esc(urlImagePub(c))}" alt="" loading="lazy" data-mini="${i}">`).join('')}</div>` : '');
+document.addEventListener('click', (e) => {
+  const img = e.target.closest('.mini-photos [data-mini]'); if (!img) return;
+  e.preventDefault(); e.stopPropagation();
+  try { visionneuse(JSON.parse(img.parentElement.dataset.photos), Number(img.dataset.mini)); } catch (_) {}
+}, true);
+const zonePhotos = (id, max = 4) => `<label>Photos de vos réalisations (facultatif, ${max} max.)</label>
+  <div class="photos-form" id="${id}"></div>
+  <label class="lien-photo" style="display:inline-block;margin:6px 0 0">📷 Ajouter des photos<input type="file" accept="image/*" multiple class="cache" id="${id}-fichiers"></label>`;
+function brancherZonePhotos(id, existantes = [], max = 4) {
+  const z = { gardees: [...(existantes || [])], nouvelles: [] };
+  const dessiner = () => {
+    $('#' + id).innerHTML = [...z.gardees.map((c, i) => `<figure><img src="${esc(urlImagePub(c))}" alt=""><button type="button" data-g="${i}" title="Retirer">×</button></figure>`),
+      ...z.nouvelles.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt=""><button type="button" data-n="${i}" title="Retirer">×</button></figure>`)].join('')
+      || '<span class="doux petit">Aucune photo.</span>';
+    $('#' + id + '-fichiers').parentElement.classList.toggle('cache', z.gardees.length + z.nouvelles.length >= max);
+  };
+  $('#' + id).onclick = (e) => {
+    const g = e.target.closest('[data-g]'), n = e.target.closest('[data-n]');
+    if (g) { z.gardees.splice(Number(g.dataset.g), 1); dessiner(); }
+    if (n) { z.nouvelles.splice(Number(n.dataset.n), 1); dessiner(); }
+  };
+  $('#' + id + '-fichiers').onchange = async (e) => {
+    for (const f of e.target.files) {
+      if (z.gardees.length + z.nouvelles.length >= max) { toast(`${max} photos au maximum.`, true); break; }
+      try { z.nouvelles.push(await preparerPhoto(f)); } catch (err) { toast(err.message, true); }
+    }
+    e.target.value = ''; dessiner();
+  };
+  dessiner();
+  // Envoie les nouvelles photos : renvoie la liste finale, les nouvelles (à effacer en cas d'échec) et les retirées (à effacer après succès)
+  z.envoyer = async (bouton, prefixe) => {
+    const neuves = z.nouvelles.length ? await televerserPhotos(z.nouvelles, bouton, prefixe) : [];
+    return { photos: [...z.gardees, ...neuves], neuves, retirees: (existantes || []).filter((c) => !z.gardees.includes(c)) };
+  };
+  return z;
+}
 async function televerserPhotos(fichiers, bouton, prefixe = '') {
   const uid = etat.session.user.id;
   const chemins = [];
@@ -4232,6 +4270,7 @@ async function vueCarnet() {
       <h3 style="margin:10px 0 2px">${esc(r.activite)}</h3>
       ${r.details ? `<p class="annonce-texte" style="margin:0 0 4px">${esc(r.details)}</p>` : ''}
       <div class="doux petit">📍 ${lieuActivite(r)}</div>
+      ${miniPhotos(r.photos)}
       <div class="boutons" style="margin-top:10px">${r.profil_id === uid ? '<span class="badge publie">C\'est vous</span>' : `<a class="btn petit" href="#/messages/${r.profil_id}">✉ Contacter</a>${r.dossier_visible ? `<a class="btn secondaire petit" href="#/cv/${r.profil_id}">📄 Dossier</a>` : ''}`}</div>
     </article>`).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">📒</span>${act || lieu || province ? `Aucun résultat${act ? ` pour « ${esc(act)} »` : ''}${lieu ? ` à ${esc(lieu)}` : ''}${province ? ` (${esc(province)})` : ''}.<br><span class="petit">Essayez un mot proche, ou élargissez le lieu.</span>` : 'Le carnet est encore vide.'}<br><a class="btn petit" href="#/pro" style="margin-top:12px">Ajouter mes activités</a></div>`;
   };
@@ -4809,11 +4848,11 @@ async function vuePro() {
       <div class="carte" id="bloc-activites">
         <div class="titre-section"><h3>Mes activités et lieux d'exercice</h3><button class="btn petit secondaire" data-ajout="activite" ${(acts || []).length >= 10 ? 'disabled' : ''}>+ Ajouter</button></div>
         <p class="doux petit" style="margin-top:0">Ce que vous faites (couturier, maçon, comptable…) et où vous l'exercez. ${formules.dossierPublic || formules.dossierRecruteurs ? 'Vous apparaissez dans le <a href="#/affaires/carnet">carnet de références</a> de l\'espace Affaires.' : 'Pour apparaître dans le <a href="#/affaires/carnet">carnet de références</a>, activez votre dossier (<a href="#/formules">formule</a>).'}</p>
-        ${(acts || []).map((x) => ligneListe('🛠 ' + esc(x.activite), lieuActivite(x) + (x.details ? ' · ' + esc(x.details) : ''), `data-act="${x.id}" data-a`)).join('') || '<p class="doux petit">Aucune activité pour le moment.</p>'}
+        ${(acts || []).map((x) => ligneListe('🛠 ' + esc(x.activite), lieuActivite(x) + (x.details ? ' · ' + esc(x.details) : '') + miniPhotos(x.photos), `data-act="${x.id}" data-a`)).join('') || '<p class="doux petit">Aucune activité pour le moment.</p>'}
       </div>
       <div class="carte">
         <div class="titre-section"><h3>Expériences</h3><button class="btn petit secondaire" data-ajout="experience">+ Ajouter</button></div>
-        ${(exps || []).map((x) => ligneListe(esc(x.poste) + (x.employeur ? ` · ${esc(x.employeur)}` : ''), esc([periode(x), x.ville].filter(Boolean).join(' · ')), `data-exp="${x.id}" data-a`)).join('') || '<p class="doux petit">Aucune expérience pour le moment.</p>'}
+        ${(exps || []).map((x) => ligneListe(esc(x.poste) + (x.employeur ? ` · ${esc(x.employeur)}` : ''), esc([periode(x), x.ville].filter(Boolean).join(' · ')) + miniPhotos(x.photos), `data-exp="${x.id}" data-a`)).join('') || '<p class="doux petit">Aucune expérience pour le moment.</p>'}
       </div>
       <div class="carte">
         <div class="titre-section"><h3>Formations et certificats</h3><button class="btn petit secondaire" data-ajout="formation">+ Ajouter</button></div>
@@ -4971,20 +5010,26 @@ async function vuePro() {
         </div>
         <label class="case" style="margin-top:8px"><input type="checkbox" id="x-encours" ${x.en_cours ? 'checked' : ''}> J'occupe toujours ce poste</label>
         <label for="x-missions">Missions principales</label><textarea id="x-missions" rows="4" maxlength="1500">${esc(x.missions || '')}</textarea>
-        <button class="btn plein" type="submit" style="margin-top:12px">Enregistrer</button>
+        ${zonePhotos('x-photos')}
+        <button class="btn plein" type="submit" id="ok-exp" style="margin-top:12px">Enregistrer</button>
       </form>`);
+    const zp = brancherZonePhotos('x-photos', x.photos);
     $('#x-encours').onchange = (e) => { $('#x-fin').disabled = e.target.checked; };
     $('#f-exp').onsubmit = async (e) => {
       e.preventDefault();
+      const b = $('#ok-exp'); b.disabled = true;
+      let r = null;
       try {
         await assurerProfil();
-        const d = { profil_id: uid, poste: $('#x-poste').value.trim(), employeur: $('#x-emp').value.trim() || null, ville: $('#x-ville').value.trim() || null,
+        r = await zp.envoyer(b, 'experience-');
+        const d = { profil_id: uid, photos: r.photos, poste: $('#x-poste').value.trim(), employeur: $('#x-emp').value.trim() || null, ville: $('#x-ville').value.trim() || null,
           debut: $('#x-debut').value ? $('#x-debut').value + '-01' : null, en_cours: $('#x-encours').checked,
           fin: !$('#x-encours').checked && $('#x-fin').value ? $('#x-fin').value + '-01' : null, missions: $('#x-missions').value.trim() || null };
         const { error } = x.id ? await sb.from('experiences').update(d).eq('id', x.id) : await sb.from('experiences').insert(d);
         if (error) throw error;
+        if (r.retirees.length) sb.storage.from('publications').remove(r.retirees);
         fermerModale(); toast('Expérience enregistrée.'); vuePro();
-      } catch (err) { erreur(err); }
+      } catch (err) { if (r?.neuves.length) sb.storage.from('publications').remove(r.neuves); b.disabled = false; b.textContent = 'Enregistrer'; erreur(err); }
     };
   };
   const formFormation = (x = {}) => {
@@ -5018,6 +5063,7 @@ async function vuePro() {
       <input id="ac-nom" maxlength="80" value="${esc(x?.activite || '')}" placeholder="Ex. : Couturier, Maçon, Coiffeuse, Comptable…">
       <label for="ac-details">Précisions (facultatif)</label>
       <input id="ac-details" maxlength="300" value="${esc(x?.details || '')}" placeholder="Ex. : Robes, pagnes et retouches · Travaux de finition">
+      ${zonePhotos('ac-photos')}
       <h3 style="margin:16px 0 0">Lieu de l'activité</h3>
       ${!x && (acts || []).length ? '<p class="doux petit" style="margin:4px 0 0">Repris de votre première activité : modifiez-le si cette activité s\'exerce ailleurs.</p>' : ''}
       <label for="ac-province">Province</label>
@@ -5029,6 +5075,7 @@ async function vuePro() {
       <input id="ac-quartier" maxlength="80" value="${esc(defaut.quartier || '')}" placeholder="Ex. : Kinsuka Pêcheur">
       <button class="btn plein" id="ok-act" style="margin-top:14px">Enregistrer</button>
       <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+    const zp = brancherZonePhotos('ac-photos', x?.photos);
     $('#ac-province').onchange = () => { $('#ac-communes').innerHTML = $('#ac-province').value === 'Kinshasa' ? COMMUNES_KINSHASA.map((c) => `<option value="${c}">`).join('') : ''; };
     $('#ok-act').onclick = async () => {
       const activite = $('#ac-nom').value.trim().replace(/\s+/g, ' ');
@@ -5037,13 +5084,16 @@ async function vuePro() {
       const d = { profil_id: uid, activite: activite.charAt(0).toUpperCase() + activite.slice(1), details: $('#ac-details').value.trim() || null,
         province: $('#ac-province').value, commune: $('#ac-commune').value.trim(), quartier: $('#ac-quartier').value.trim() || null };
       const b = $('#ok-act'); b.disabled = true;
+      let r = null;
       try {
         await assurerProfil();
+        r = await zp.envoyer(b, 'activite-'); d.photos = r.photos;
         const { error } = x ? await sb.from('activites_pro').update({ ...d, modifie_le: new Date().toISOString() }).eq('id', x.id)
           : await sb.from('activites_pro').insert({ ...d, ordre: (acts || []).length });
         if (error) throw error;
+        if (r.retirees.length) sb.storage.from('publications').remove(r.retirees);
         fermerModale(); toast(x ? 'Activité modifiée.' : '✓ Activité ajoutée.'); vuePro();
-      } catch (err) { b.disabled = false; erreur(err); }
+      } catch (err) { if (r?.neuves.length) sb.storage.from('publications').remove(r.neuves); b.disabled = false; b.textContent = 'Enregistrer'; erreur(err); }
     };
   };
   const confirmerSuppression = (quoi, action) => {
@@ -5151,14 +5201,14 @@ async function vueCv(id) {
       ${!dejaRecommande ? '<button class="btn secondaire" id="recommander">👍 Recommander</button>' : ''}
     </div>` : pp.cv_path ? '<div class="actions" style="justify-content:flex-start"><button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button></div>' : ''}
     ${pp.resume ? `<div class="carte"><h3 style="margin-top:0">Présentation</h3><p style="margin:0">${texteRiche(pp.resume)}</p></div>` : ''}
-    ${actsCv?.length ? `<div class="carte"><h3 style="margin-top:0">Activités</h3>${actsCv.map((a) => `<div class="cv-element"><b>🛠 ${esc(a.activite)}</b>${a.details ? ` <span class="doux petit">· ${esc(a.details)}</span>` : ''}<div class="doux petit">📍 ${lieuActivite(a)}</div></div>`).join('')}</div>` : ''}
+    ${actsCv?.length ? `<div class="carte"><h3 style="margin-top:0">Activités</h3>${actsCv.map((a) => `<div class="cv-element"><b>🛠 ${esc(a.activite)}</b>${a.details ? ` <span class="doux petit">· ${esc(a.details)}</span>` : ''}<div class="doux petit">📍 ${lieuActivite(a)}</div>${miniPhotos(a.photos)}</div>`).join('')}</div>` : ''}
     ${urlsGalerie.length ? `<div class="carte"><h3 style="margin-top:0">En images</h3><div class="galerie-pro lecture">${urlsGalerie.map((g, i) => `<figure><img src="${esc(g.url)}" alt="" data-galerie-i="${i}">${g.legende ? `<figcaption>${esc(g.legende)}</figcaption>` : ''}</figure>`).join('')}</div></div>` : ''}
     <div class="deux-col-cv">
       <div>
         ${exps?.length ? `<div class="carte"><h3 style="margin-top:0">Expériences</h3>${exps.map((x) => `
           <div class="cv-element"><b>${esc(x.poste)}</b>${x.employeur ? ` · ${esc(x.employeur)}` : ''}
             <div class="doux petit">${esc([periode(x), x.ville].filter(Boolean).join(' · '))}</div>
-            ${x.missions ? `<p class="petit" style="margin:6px 0 0">${texteRiche(x.missions)}</p>` : ''}</div>`).join('')}</div>` : ''}
+            ${x.missions ? `<p class="petit" style="margin:6px 0 0">${texteRiche(x.missions)}</p>` : ''}${miniPhotos(x.photos)}</div>`).join('')}</div>` : ''}
         ${forms?.length ? `<div class="carte"><h3 style="margin-top:0">Formations et certificats</h3>${forms.map((x) => `
           <div class="cv-element">${x.genre === 'certificat' ? '📜' : '🎓'} <b>${esc(x.intitule)}</b><div class="doux petit">${esc([x.etablissement, x.annee].filter(Boolean).join(' · '))}</div></div>`).join('')}</div>` : ''}
       </div>
