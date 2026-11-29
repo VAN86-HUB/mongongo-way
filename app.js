@@ -88,9 +88,20 @@ function urlPochette(path) {
 }
 // Photo de profil (ou initiale si pas de photo)
 const urlPhotoProfil = (path) => (path ? sb.storage.from('avatars').getPublicUrl(path).data.publicUrl : '');
-function avatar(nom, photo, classe = 'avatar petit-avatar') {
+function avatar(nom, photo, classe = 'avatar petit-avatar', lien = null) {
   const u = urlPhotoProfil(photo);
-  return `<div class="${classe}">${u ? `<img src="${esc(u)}" alt="" loading="lazy">` : esc((nom || '?').trim().charAt(0).toUpperCase())}</div>`;
+  const a = `<div class="${classe}">${u ? `<img src="${esc(u)}" alt="" loading="lazy">` : esc((nom || '?').trim().charAt(0).toUpperCase())}</div>`;
+  return lien ? `<a class="lien-avatar" href="#/membre/${lien}" title="Voir le profil">${a}</a>` : a;
+}
+// Affichage en lecture seule (page d'un membre) : pas de boutons Modifier / Supprimer
+let lectureSeule = false;
+// Mes priorités (personnes que j'ai choisies) : leurs actualités passent en premier
+let mesPriorites = new Set();
+async function chargerMesPriorites() {
+  if (!etat.session) return mesPriorites;
+  const { data } = await sb.from('priorites').select('cible_id').eq('profil_id', etat.session.user.id);
+  mesPriorites = new Set((data || []).map((x) => x.cible_id));
+  return mesPriorites;
 }
 function imgPochette(path, classe = 'pochette') {
   const u = urlPochette(path);
@@ -2062,10 +2073,10 @@ async function vueProfil() {
   const { data: naiss } = await sb.from('naissances').select('date_naissance, affichage').eq('profil_id', p.id).maybeSingle();
   vue.innerHTML = `
     <div class="profil-tete">
-      <button class="photo-profil" id="changer-photo" title="Changer ma photo de profil">
-        ${avatar(p.nom_complet, p.photo_path, 'avatar')}
-        <span class="photo-crayon">📷</span>
-      </button>
+      <div class="photo-profil">
+        <a href="#/membre/${etat.session.user.id}" title="Voir mon profil et mes publications">${avatar(p.nom_complet, p.photo_path, 'avatar')}</a>
+        <button type="button" class="photo-crayon" id="changer-photo" title="Changer ma photo de profil">📷</button>
+      </div>
       <input type="file" id="fichier-photo" accept="image/*" class="cache">
       <div>
         <h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
@@ -2073,6 +2084,7 @@ async function vueProfil() {
       </div>
     </div>
     <div class="menu">
+      <a href="#/membre/${etat.session.user.id}"><span>⭐ Mon profil <span class="doux petit">· publications, priorités</span></span></a>
       <a href="#/abonnement">${estAbonne() ? `Mon abonnement · jusqu'au ${dateCourte(etat.finAbo)}` : 'S\'abonner'}</a>
       <a href="#/pro"><span>Mon profil professionnel <span class="doux petit">· CV pour les recruteurs</span></span></a>
       <a href="#/notifications">Notifications</a>
@@ -2770,7 +2782,8 @@ async function vueFil(onglet = 'actualites') {
     sb.from('publication_jaimes').select('publication_id').eq('profil_id', uid),
     sb.rpc('nouveautes_fil'),
     chargerMesBillets(),
-    sb.from('directs').select('id').eq('statut', 'en_direct').limit(1)
+    sb.from('directs').select('id').eq('statut', 'en_direct').limit(1),
+    chargerMesPriorites()
   ]);
   const directEnCours = !!enCoursDirect?.length;
   if (error) throw error;
@@ -2783,8 +2796,10 @@ async function vueFil(onglet = 'actualites') {
   let liste = pubs || [];
   let html = '';
   if (type === 'message') {
-    // Mes publications en attente d'abord, puis le fil du plus récent au plus ancien
-    liste = [...liste.filter((p) => p.statut !== 'publie'), ...liste.filter((p) => p.statut === 'publie').sort((a, b) => new Date(b.publie_le) - new Date(a.publie_le))];
+    // Mes publications en attente d'abord, puis les actualités de mes priorités, puis les autres : chaque groupe du plus récent au plus ancien
+    const recent = (a, b) => new Date(b.publie_le) - new Date(a.publie_le);
+    const publiees = liste.filter((p) => p.statut === 'publie');
+    liste = [...liste.filter((p) => p.statut !== 'publie'), ...publiees.filter((p) => mesPriorites.has(p.auteur_id)).sort(recent), ...publiees.filter((p) => !mesPriorites.has(p.auteur_id)).sort(recent)];
     html = liste.map((p) => cartePublication(p, aimes)).join('') || '<div class="vide"><span class="grand">✦</span>Aucune publication pour le moment. Soyez le premier à partager !</div>';
   } else {
     // Classés selon la date de l'événement : le plus proche en haut
@@ -2802,7 +2817,7 @@ async function vueFil(onglet = 'actualites') {
     ${type === 'message' ? `
     <form class="carte composeur" id="form-pub">
       <div style="display:flex;gap:12px">
-        ${avatar(etat.profil?.nom_complet, etat.profil?.photo_path)}
+        ${avatar(etat.profil?.nom_complet, etat.profil?.photo_path, undefined, uid)}
         <textarea id="pub-texte" maxlength="3000" placeholder="Partagez une nouvelle, un témoignage, une parole…" style="min-height:70px"></textarea>
       </div>
       <div id="pub-apercu" class="apercu-photos"></div>
@@ -2953,15 +2968,15 @@ async function vueFil(onglet = 'actualites') {
 
 function enteteAuteur(p) {
   return `<div class="pub-entete">
-    ${avatar(p.profils?.nom_complet, p.profils?.photo_path)}
-    <div style="flex:1;min-width:0"><a class="nom-auteur" href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'Membre')}</a><div class="doux petit">${momentPrecis(p.publie_le || p.cree_le)}${p.modifie_le ? ' · modifié' : ''}</div></div>
+    ${avatar(p.profils?.nom_complet, p.profils?.photo_path, undefined, p.auteur_id)}
+    <div style="flex:1;min-width:0"><a class="nom-auteur" href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'Membre')}</a>${!lectureSeule && mesPriorites.has(p.auteur_id) ? ' <span class="badge-priorite" title="Dans vos priorités">⭐</span>' : ''}<div class="doux petit">${momentPrecis(p.publie_le || p.cree_le)}${p.modifie_le ? ' · modifié' : ''}</div></div>
     ${boutonModifPub(p)}${boutonSupprPub(p)}
   </div>
   ${badgeStatutPub(p)}`;
 }
-const boutonModifPub = (p) => (p.auteur_id === etat.session.user.id && modifiable(p.cree_le)
+const boutonModifPub = (p) => (!lectureSeule && p.auteur_id === etat.session.user.id && modifiable(p.cree_le)
   ? `<button class="lien-bouton petit" data-modif-pub title="Modifiable pendant 10 minutes après la publication">✎ ${minutesRestantes(p.cree_le)} min</button>` : '');
-const boutonSupprPub = (p) => (p.auteur_id === etat.session.user.id || estAdmin() ? `<button class="lien-bouton petit" style="color:var(--doux)" data-suppr-pub title="Supprimer">🗑</button>` : '');
+const boutonSupprPub = (p) => (!lectureSeule && (p.auteur_id === etat.session.user.id || estAdmin()) ? `<button class="lien-bouton petit" style="color:var(--doux)" data-suppr-pub title="Supprimer">🗑</button>` : '');
 function badgeStatutPub(p) {
   if (p.statut === 'en_attente') return '<div class="badge en_attente" style="margin-top:8px">En attente de validation · visible par vous seul</div>';
   if (p.statut === 'refuse') return `<div class="badge refuse" style="margin-top:8px">Refusée${p.motif_refus ? ' : ' + esc(p.motif_refus) : ''}</div>`;
@@ -3257,7 +3272,7 @@ function visionneuse(photos, i = 0) {
   fond.className = 'visionneuse';
   document.body.appendChild(fond);
   const montrer = () => {
-    fond.innerHTML = `<img src="${esc(urlImagePub(photos[i]))}" alt="">
+    fond.innerHTML = `<img src="${esc(/^https?:/.test(photos[i]) ? photos[i] : urlImagePub(photos[i]))}" alt="">
       <button class="v-fermer" title="Fermer">×</button>
       ${photos.length > 1 ? `<button class="v-prec" title="Précédente">‹</button><button class="v-suiv" title="Suivante">›</button><div class="v-compte">${i + 1} / ${photos.length}</div>` : ''}`;
   };
@@ -4034,7 +4049,7 @@ function carteAnnonce(a, mienne = false, extra = {}) {
     ${mienne ? `${a.statut === 'en_attente' ? '<div class="badge en_attente">En attente de validation</div>' : a.statut === 'refuse' ? `<div class="badge refuse">Refusée${a.motif_refus ? ' : ' + esc(a.motif_refus) : ''}</div>` : '<div class="badge publie">Publiée</div>'}
       ${CAT_CANDIDATURE.includes(a.categorie) && a.statut === 'publie' ? `<a class="btn plein petit" style="margin-top:10px" href="#/candidatures/${a.id}">📨 ${extra.nbCand ? `${extra.nbCand} dossier${extra.nbCand > 1 ? 's' : ''} reçu${extra.nbCand > 1 ? 's' : ''}` : 'Aucun dossier reçu pour le moment'}</a>` : ''}
       <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" data-modif-annonce>✎ Modifier</button><button class="btn danger petit" data-suppr-annonce>🗑 Supprimer</button></div>`
-      : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}">✉ Contacter</a></div>` : ''}
+      : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path, undefined, a.auteur_id)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}">✉ Contacter</a></div>` : ''}
   </article>`;
 }
 async function vueAffaires(param) {
@@ -4211,7 +4226,7 @@ async function vueCarnet() {
     if (error) { zone.innerHTML = ''; return erreur(error); }
     const uid = etat.session.user.id;
     zone.innerHTML = (data || []).map((r) => `<article class="carte annonce carnet-fiche">
-      <div class="annonce-pied" style="border:0;padding:0;margin:0">${avatar(r.nom_complet, r.photo_path)}<div style="flex:1;min-width:0"><b>${esc(r.nom_complet || 'Membre')}</b>${r.titre ? `<div class="doux petit">${esc(r.titre)}</div>` : ''}</div></div>
+      <div class="annonce-pied" style="border:0;padding:0;margin:0">${avatar(r.nom_complet, r.photo_path, undefined, r.profil_id)}<div style="flex:1;min-width:0"><b>${esc(r.nom_complet || 'Membre')}</b>${r.titre ? `<div class="doux petit">${esc(r.titre)}</div>` : ''}</div></div>
       <h3 style="margin:10px 0 2px">${esc(r.activite)}</h3>
       ${r.details ? `<p class="annonce-texte" style="margin:0 0 4px">${esc(r.details)}</p>` : ''}
       <div class="doux petit">📍 ${lieuActivite(r)}</div>
@@ -4425,27 +4440,113 @@ async function cacheVide() {
 
 // Page d'un membre : son nom, sa page artiste éventuelle, et le bouton « Envoyer un message »
 async function vueMembre(id) {
-  if (id === etat.session.user.id) { location.hash = '#/profil'; return; }
   chargement();
-  const [{ data: p, error }, { data: art }, { data: pro }] = await Promise.all([
+  const uid = etat.session.user.id;
+  const moi = id === uid;
+  const [{ data: p, error }, { data: art }, { data: pro }, { data: cpt }, { data: liens }, { data: pubs }, { data: directs }, { data: mesJaimes }] = await Promise.all([
     sb.from('profils').select('id, nom_complet, role, cree_le, photo_path').eq('id', id).maybeSingle(),
     sb.from('artistes').select('id, nom_scene').eq('profil_id', id).eq('statut', 'valide').maybeSingle(),
-    sb.from('profils_pro').select('profil_id, titre').eq('profil_id', id).maybeSingle()
+    sb.from('profils_pro').select('profil_id, titre').eq('profil_id', id).maybeSingle(),
+    sb.rpc('compteurs_priorites', { p: id }),
+    sb.from('priorites').select('profil_id, cible_id, cree_le, choisi:profils!cible_id(id, nom_complet, photo_path), choisit:profils!profil_id(id, nom_complet, photo_path)').or(moi ? `profil_id.eq.${uid},cible_id.eq.${uid}` : `and(profil_id.eq.${uid},cible_id.eq.${id}),and(profil_id.eq.${id},cible_id.eq.${uid})`),
+    sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), categories_billets(id, nom, prix, devise, ordre), evenement:publications!evenement_id(evt_titre, evt_date, evt_lieu)').eq('auteur_id', id).in('type', ['message', 'evenement']).order('cree_le', { ascending: false }).limit(100),
+    sb.from('directs').select('id, titre, statut, debut_prevu, demarre_le, cree_le').eq('cree_par', id).order('cree_le', { ascending: false }).limit(30),
+    sb.from('publication_jaimes').select('publication_id').eq('profil_id', uid)
   ]);
   if (error) throw error;
   if (!p) { vue.innerHTML = '<div class="vide">Membre introuvable.</div>'; return; }
+  const aimes = new Set((mesJaimes || []).map((x) => x.publication_id));
+  const jeLaiChoisi = (liens || []).some((l) => l.profil_id === uid && l.cible_id === id);
+  const ilMaChoisi = (liens || []).some((l) => l.profil_id === id && l.cible_id === uid);
+  const mesChoix = moi ? (liens || []).filter((l) => l.profil_id === uid) : [];
+  const choisiPar = moi ? (liens || []).filter((l) => l.cible_id === uid) : [];
+  const choisisParMoi = new Set(mesChoix.map((l) => l.cible_id));
+  // Tout ce que la personne a partagé, du plus récent au plus ancien
+  const dateDe = (x) => new Date(x._direct ? (x.demarre_le || x.debut_prevu || x.cree_le) : (x.publie_le || x.cree_le));
+  const elements = [...(pubs || []).filter((x) => x.statut === 'publie' || moi), ...(directs || []).filter((d) => d.statut !== 'annule').map((d) => ({ ...d, _direct: true }))]
+    .sort((a, b) => dateDe(b) - dateDe(a));
+  const urlPhoto = urlPhotoProfil(p.photo_path);
+  const nb = cpt || { priorites: 0, choisi_par: 0 };
+  lectureSeule = true;
+  const timeline = elements.map((x) => x._direct
+    ? `<a class="carte direct-ligne" href="#/direct/${x.id}"><span class="direct-ico">${x.statut === 'en_direct' ? '🔴' : '📺'}</span><div style="flex:1;min-width:0"><b>${esc(x.titre || 'Direct')}</b><div class="doux petit">${x.statut === 'en_direct' ? 'En direct maintenant' : x.statut === 'programme' ? 'Direct prévu le ' + momentPrecis(x.debut_prevu) : 'Direct du ' + momentPrecis(x.demarre_le || x.debut_prevu || x.cree_le)}</div></div><span class="doux">›</span></a>`
+    : x.type === 'evenement' ? carteEvenement(x, aimes, new Date(x.evt_date) < debutDuJour()) : cartePublication(x, aimes)).join('');
+  lectureSeule = false;
   vue.innerHTML = `
-    <div class="profil-tete">
-      ${avatar(p.nom_complet, p.photo_path, 'avatar')}
-      <div><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
-        <div class="doux">${p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div></div>
+    <div class="profil-tete membre-tete">
+      <button class="photo-membre" id="photo-membre" ${urlPhoto ? '' : 'disabled'} title="${urlPhoto ? 'Afficher en grand' : ''}">${avatar(p.nom_complet, p.photo_path, 'avatar')}</button>
+      <div style="min-width:0"><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
+        <div class="doux">${p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div>
+        ${pro?.titre ? `<div class="doux petit">💼 ${esc(pro.titre)}</div>` : ''}
+        <div class="compteurs-membre"><span><b>${nb.priorites}</b> priorité${nb.priorites > 1 ? 's' : ''}</span><span><b>${nb.choisi_par}</b> l'${nb.choisi_par > 1 ? 'ont' : 'a'} choisi${moi ? '(e)' : ''}</span><span><b>${elements.length}</b> partage${elements.length > 1 ? 's' : ''}</span></div>
+      </div>
     </div>
+    ${!moi && ilMaChoisi ? `<div class="bandeau-priorite">⭐ <span><b>${esc(p.nom_complet || 'Ce membre')}</b> vous a choisi(e) comme priorité.${jeLaiChoisi ? ' Vous êtes priorités l\'un de l\'autre : vous partagez vos anniversaires.' : ''}</span></div>` : ''}
     <div class="actions" style="justify-content:flex-start">
-      <a class="btn" href="#/messages/${p.id}">✉ Envoyer un message</a>
-      ${art ? `<a class="btn secondaire" href="#/a/${art.id}">♪ Voir sa page artiste</a>` : ''}
+      ${moi ? '<a class="btn secondaire" href="#/profil">⚙ Paramètres du profil</a>'
+        : `<button class="btn ${jeLaiChoisi ? 'secondaire' : ''}" id="btn-priorite">${jeLaiChoisi ? '⭐ Dans mes priorités' : ilMaChoisi ? '⭐ Choisir aussi comme priorité' : '☆ Ma priorité'}</button>
+      <a class="btn secondaire" href="#/messages/${p.id}">✉ Message</a>`}
+      ${art ? `<a class="btn secondaire" href="#/a/${art.id}">♪ Page artiste</a>` : ''}
       ${pro ? `<a class="btn secondaire" href="#/cv/${p.id}">💼 Profil professionnel</a>` : ''}
     </div>
-    ${pro?.titre ? `<p class="doux">💼 ${esc(pro.titre)}</p>` : ''}`;
+    ${moi ? `<div class="carte" id="mes-priorites">
+      <h3 style="margin-top:0">⭐ Mes priorités <span class="doux petit">(${mesChoix.length})</span></h3>
+      <p class="doux petit" style="margin-top:0">Leurs actualités passent en premier dans votre fil. Les anniversaires ne sont partagés qu'entre priorités réciproques.</p>
+      ${mesChoix.map((l) => `<div class="ligne-priorite" data-cible="${l.cible_id}">${avatar(l.choisi?.nom_complet, l.choisi?.photo_path, undefined, l.cible_id)}<a href="#/membre/${l.cible_id}" style="flex:1;min-width:0"><b>${esc(l.choisi?.nom_complet || 'Membre')}</b>${choisiPar.some((c) => c.profil_id === l.cible_id) ? '<div class="doux petit">⭐ Réciproque</div>' : ''}</a><button class="btn secondaire petit" data-retirer-priorite>Retirer</button></div>`).join('') || '<p class="doux petit">Aucune priorité. Ouvrez le profil d\'un membre et touchez « ☆ Ma priorité ».</p>'}
+      ${choisiPar.length ? `<h3>Ils vous ont choisi(e) <span class="doux petit">(${choisiPar.length})</span></h3>
+      ${choisiPar.map((l) => `<div class="ligne-priorite" data-cible="${l.profil_id}">${avatar(l.choisit?.nom_complet, l.choisit?.photo_path, undefined, l.profil_id)}<a href="#/membre/${l.profil_id}" style="flex:1;min-width:0"><b>${esc(l.choisit?.nom_complet || 'Membre')}</b></a>${choisisParMoi.has(l.profil_id) ? '<span class="badge publie">⭐ Réciproque</span>' : '<button class="btn petit" data-choisir-aussi>Choisir aussi</button>'}</div>`).join('')}` : ''}
+    </div>` : ''}
+    <h2>${moi ? 'Mes publications, événements et directs' : 'Publications, événements et directs'}</h2>
+    <div id="fil-membre">${timeline || `<div class="vide"><span class="grand">✦</span>${moi ? 'Vous n\'avez encore rien partagé.' : 'Rien de partagé pour le moment.'}</div>`}</div>`;
+  $('#photo-membre')?.addEventListener('click', () => { if (urlPhoto) visionneuse([urlPhoto]); });
+  const recharger = () => { chargerMesPriorites(); vueMembre(id); };
+  $('#btn-priorite')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const r = jeLaiChoisi
+      ? await sb.from('priorites').delete().eq('profil_id', uid).eq('cible_id', id)
+      : await sb.from('priorites').insert({ profil_id: uid, cible_id: id });
+    if (r.error && r.error.code !== '23505') { b.disabled = false; return erreur(r.error); }
+    toast(jeLaiChoisi ? 'Retiré(e) de vos priorités.' : `⭐ ${p.nom_complet || 'Ce membre'} est dans vos priorités : il (elle) en est informé(e).`);
+    recharger();
+  });
+  $('#mes-priorites')?.addEventListener('click', async (e) => {
+    const ligne = e.target.closest('[data-cible]'); if (!ligne) return;
+    const cible = ligne.dataset.cible;
+    if (e.target.closest('[data-retirer-priorite]')) {
+      const { error: e2 } = await sb.from('priorites').delete().eq('profil_id', uid).eq('cible_id', cible);
+      if (e2) return erreur(e2);
+      toast('Retiré(e) de vos priorités.'); return recharger();
+    }
+    if (e.target.closest('[data-choisir-aussi]')) {
+      const { error: e2 } = await sb.from('priorites').insert({ profil_id: uid, cible_id: cible });
+      if (e2 && e2.code !== '23505') return erreur(e2);
+      toast('⭐ Priorité réciproque.'); return recharger();
+    }
+  });
+  // Photos, j'aime et commentaires (sans modification possible ici)
+  $('#fil-membre').onclick = async (e) => {
+    const carte = e.target.closest('[data-pub]'); if (!carte) return;
+    const x = (pubs || []).find((y) => y.id === carte.dataset.pub); if (!x) return;
+    const ph = e.target.closest('[data-photo]');
+    if (ph) return visionneuse(photosDe(x), Number(ph.dataset.photo));
+    if (e.target.closest('[data-billet]')) return ouvrirBillet(x);
+    if (e.target.closest('[data-jaime]')) {
+      if (x.statut !== 'publie') return toast('Disponible après validation.');
+      const b = e.target.closest('[data-jaime]'); b.disabled = true;
+      const r = aimes.has(x.id)
+        ? await sb.from('publication_jaimes').delete().eq('publication_id', x.id).eq('profil_id', uid)
+        : await sb.from('publication_jaimes').insert({ publication_id: x.id, profil_id: uid });
+      b.disabled = false;
+      if (r.error) return erreur(r.error);
+      if (aimes.has(x.id)) { aimes.delete(x.id); x.nb_jaime = Math.max(0, x.nb_jaime - 1); } else { aimes.add(x.id); x.nb_jaime++; }
+      b.innerHTML = `${aimes.has(x.id) ? '<span class="aime">♥</span>' : '♡'} ${x.nb_jaime}`;
+    }
+    if (e.target.closest('[data-com]')) {
+      if (x.statut !== 'publie') return toast('Disponible après validation.');
+      const zone = $('.zone-com', carte);
+      if (zone && !zone.classList.toggle('cache')) await chargerCommentaires(x, zone);
+    }
+  };
 }
 
 // =========================================================
@@ -5331,7 +5432,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
@@ -5353,6 +5454,7 @@ async function vueNotifications() {
     if (n.genre === 'abonnement' || n.genre === 'echeance') { location.hash = '#/formules'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
+    if (n.genre === 'priorite' && n.acteur_id) { location.hash = '#/membre/' + n.acteur_id; return; }
     if (n.publication_id) {
       try { sessionStorage.setItem('mw-cible', n.publication_id); } catch (_) {}
       location.hash = n.publications?.type === 'evenement' ? '#/accueil/evenements' : '#/accueil/actualites';

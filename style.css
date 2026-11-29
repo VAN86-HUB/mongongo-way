@@ -816,3 +816,17 @@ button.annonce-action { width: 100%; }
 .suggestions-carnet .puce { cursor: pointer; border: 1px solid var(--bord, rgba(255,255,255,.12)); background: transparent; color: var(--texte); }
 .suggestions-carnet .puce small { color: var(--or); margin-left: 4px; }
 .carnet-fiche h3 { color: var(--or); }
+/* v52 : profil d'un membre et priorités */
+.lien-avatar { display: inline-flex; border-radius: 50%; flex: none; text-decoration: none; }
+.photo-crayon { border: 0; cursor: pointer; color: inherit; }
+.photo-membre { border: 0; padding: 0; background: none; border-radius: 50%; cursor: zoom-in; flex: none; }
+.photo-membre:disabled { cursor: default; }
+.membre-tete .avatar { width: 96px; height: 96px; font-size: 38px; }
+.compteurs-membre { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 13px; color: var(--doux); }
+.compteurs-membre b { color: var(--or); font-size: 15px; }
+.bandeau-priorite { display: flex; gap: 10px; align-items: center; padding: 10px 14px; margin: 0 0 12px; border-radius: 14px; border: 1px solid var(--or); background: rgba(232,176,75,.12); font-size: 14px; }
+.ligne-priorite { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--bord, rgba(255,255,255,.08)); }
+.ligne-priorite a { color: var(--texte); text-decoration: none; }
+.badge-priorite { font-size: 12px; }
+.direct-ligne { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--texte); }
+.direct-ico { font-size: 26px; }
