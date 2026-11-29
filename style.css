@@ -830,3 +830,6 @@ button.annonce-action { width: 100%; }
 .badge-priorite { font-size: 12px; }
 .direct-ligne { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--texte); }
 .direct-ico { font-size: 26px; }
+
+/* v53 : icône Affaires monochrome, alignée sur les autres onglets */
+.nav a .ico-svg { display: block; width: 1em; height: 1em; }
