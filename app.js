@@ -200,7 +200,7 @@ async function router() {
   $('#btn-messages')?.classList.toggle('cache', !connecte);
   if (!connecte && nom !== 'connexion') { location.hash = '#/connexion'; return; }
   if (connecte && nom === 'connexion') { location.hash = '#/accueil'; return; }
-  const SECTION_MUSIQUE = ['musique', 'artiste', 'deposer', 'titre', 'a', 'album'];
+  const SECTION_MUSIQUE = ['musique', 'artiste', 'deposer', 'titre', 'a', 'album', 'soutien'];
   $$('#nav a').forEach((a) => a.classList.toggle('actif', a.dataset.route === nom
     || (['fil', 'direct', 'directs'].includes(nom) && a.dataset.route === 'accueil')
     || (SECTION_MUSIQUE.includes(nom) && a.dataset.route === 'musique')
@@ -208,8 +208,8 @@ async function router() {
   // Sous-onglets de la section Musique : Musique | Artiste
   const om = $('#onglets-musique');
   if (om) {
-    om.classList.toggle('cache', !['musique', 'artiste', 'deposer'].includes(nom));
-    om.querySelectorAll('a').forEach((x) => x.classList.toggle('actif', x.dataset.o === (nom === 'musique' ? 'musique' : 'artiste')));
+    om.classList.toggle('cache', !['musique', 'artiste', 'deposer', 'soutien'].includes(nom));
+    om.querySelectorAll('a').forEach((x) => x.classList.toggle('actif', x.dataset.o === (['musique', 'soutien'].includes(nom) ? nom : 'artiste')));
   }
   $('#btn-messages')?.classList.toggle('actif', nom === 'messages');
   clearInterval(minuterieConversation);
@@ -510,7 +510,10 @@ async function vueAlbum(param) {
     .select('id, titre, genre, album, piste, pochette_path, audio_path, video_path, duree_sec, nb_ecoutes, nb_auditeurs, publie_le, artistes(id, nom_scene, type)')
     .eq('artiste_id', artisteId).eq('album', nom).eq('statut', 'publie');
   if (error) throw error;
+  const { data: alb } = await sb.from('albums').select('pochette_path').eq('artiste_id', artisteId).eq('nom', nom).maybeSingle();
   const a = regrouperAlbums(titres || [])[0];
+  if (a && alb?.pochette_path) a.pochette = alb.pochette_path;
+  const peutModifier = !!etat.session && (etat.artiste?.id === artisteId || estAdmin());
   if (!a) { vue.innerHTML = '<div class="vide"><span class="grand">💿</span>Cet album n\'existe pas ou n\'a pas encore de titre publié.</div>'; return; }
   const abo = estAbonne();
   const ecoutes = a.titres.reduce((s, t) => s + (t.nb_ecoutes || 0), 0);
@@ -528,6 +531,7 @@ async function vueAlbum(param) {
       <button class="btn" id="album-tout">▶ Écouter l'album${abo ? '' : ' 🔒'}</button>
       ${a.titres.some((t) => t.video_path) ? `<button class="btn secondaire" id="album-clips">▶ Clips à la suite${abo ? '' : ' 🔒'}</button>` : ''}
       <button class="btn secondaire" id="album-partager">↗ Partager</button>
+      ${peutModifier ? `<button class="btn secondaire" id="album-pochette">🖼 ${a.pochette ? 'Changer la pochette' : 'Ajouter une pochette'}</button><input type="file" id="fichier-pochette-album" accept="image/jpeg,image/png,image/webp" class="cache">` : ''}
     </div>
     ${!abo ? '<p class="doux petit">Sans abonnement, chaque titre s\'écoute gratuitement, puis la lecture continue au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter l\'album dans l\'ordre.</p>' : ''}
     <div class="liste" id="liste-album">${a.titres.map((t, i) => ligneTitre(t).replace('<div class="lt-infos">', `<div class="num-piste">${t.piste || i + 1}</div><div class="lt-infos">`)).join('')}</div>`;
@@ -541,6 +545,22 @@ async function vueAlbum(param) {
   $('#album-clips')?.addEventListener('click', () => {
     if (!abo) { location.hash = '#/abonnement'; return toast('Fonction réservée aux abonnés.'); }
     const clips = a.titres.filter((t) => t.video_path); if (clips[0]) regarderClips(clips, 0);
+  });
+  $('#album-pochette')?.addEventListener('click', () => $('#fichier-pochette-album').click());
+  $('#fichier-pochette-album')?.addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const b = $('#album-pochette'); b.disabled = true; b.textContent = 'Envoi de la pochette…';
+    try {
+      const img = await preparerPhoto(f);
+      if (img.size > 5 * 1024 * 1024) throw new Error('Image trop lourde (5 Mo max.).');
+      const chemin = `${etat.session.user.id}/album-${Date.now()}.jpg`;
+      const up = await sb.storage.from('pochettes').upload(chemin, img, { contentType: img.type || 'image/jpeg' });
+      if (up.error) throw up.error;
+      const { error: e2 } = await sb.from('albums').upsert({ artiste_id: artisteId, nom, pochette_path: chemin, modifie_le: new Date().toISOString() }, { onConflict: 'artiste_id,nom' });
+      if (e2) { sb.storage.from('pochettes').remove([chemin]); throw e2; }
+      toast('✓ Pochette de l\'album mise à jour : tous ses titres la reprennent.');
+      vueAlbum(param);
+    } catch (err) { b.disabled = false; b.textContent = '🖼 Changer la pochette'; erreur(err); }
   });
   $('#album-partager').onclick = async () => {
     const lien = `${location.origin}${location.pathname}${lienAlbum(a.artiste.id, a.nom)}`;
@@ -1259,7 +1279,7 @@ async function vueArtiste() {
     <div class="carte">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="doux">Votre part reçue</span><b style="color:var(--or);font-size:22px">${montant(totalSoutien)}</b></div>
       ${sr.slice(0, 5).map((x) => `
-        <div class="commentaire"><span class="auteur">${esc(x.profils?.nom_complet || 'Un fidèle')}</span><span class="date">${dateCourte(x.cree_le)} · ${montant(x.montant_artiste, x.devise)} pour vous</span>${x.message ? `<p>« ${esc(x.message)} »</p>` : ''}</div>`).join('') || '<p class="doux petit" style="margin:8px 0 0">Aucun soutien reçu pour le moment. Les croyants peuvent vous soutenir depuis l\'onglet Soutien.</p>'}
+        <div class="commentaire"><span class="auteur">${esc(x.profils?.nom_complet || 'Un fidèle')}</span><span class="date">${dateCourte(x.cree_le)} · ${montant(x.montant_artiste, x.devise)} pour vous</span>${x.message ? `<p>« ${esc(x.message)} »</p>` : ''}</div>`).join('') || '<p class="doux petit" style="margin:8px 0 0">Aucun soutien reçu pour le moment. Les croyants peuvent vous soutenir depuis Musique → Soutien.</p>'}
     </div>
     <h2>Mes titres</h2>
     <div id="mes-titres">${titres.length ? titres.map(carteMonTitre).join('') : '<div class="vide">Vous n\'avez encore déposé aucun titre.</div>'}</div>`;
@@ -1281,7 +1301,12 @@ async function vueArtiste() {
       const { error } = await sb.from('titres').delete().eq('id', t.id);
       if (error) { b.disabled = false; return erreur(error); }
       if (t.audio_path) await sb.storage.from('audio').remove([t.audio_path]);
-      if (t.pochette_path) await sb.storage.from('pochettes').remove([t.pochette_path]);
+      if (t.pochette_path) {
+        const [{ count: autres }, { count: dansAlbum }] = await Promise.all([
+          sb.from('titres').select('id', { count: 'exact', head: true }).eq('pochette_path', t.pochette_path),
+          sb.from('albums').select('nom', { count: 'exact', head: true }).eq('pochette_path', t.pochette_path)]);
+        if (!autres && !dansAlbum) await sb.storage.from('pochettes').remove([t.pochette_path]);
+      }
       if (t.video_path) await sb.storage.from('videos').remove([t.video_path]);
       toast('Brouillon supprimé.');
       vueArtiste();
@@ -1343,7 +1368,8 @@ async function vueDeposer(param) {
   const prixVideoDefaut = etat.tarifs.prix_video_defaut?.montant ?? 3;
   // Albums déjà utilisés par l'artiste (suggestions)
   const { data: mesAlbums } = await sb.from('titres').select('album, piste').eq('artiste_id', etat.artiste.id).not('album', 'is', null);
-  const albums = [...new Set((mesAlbums || []).map((x) => x.album))].sort((a, b) => a.localeCompare(b, 'fr'));
+  const { data: tableAlbums } = await sb.from('albums').select('nom, pochette_path').eq('artiste_id', etat.artiste.id);
+  const albums = [...new Set([...(mesAlbums || []).map((x) => x.album), ...(tableAlbums || []).map((x) => x.nom)])].sort((a, b) => a.localeCompare(b, 'fr'));
 
   vue.innerHTML = `
     <h1>Déposer</h1>
@@ -1400,6 +1426,8 @@ async function vueDeposer(param) {
         </div>
       </div>
 
+      <div id="info-album" class="info-album cache"></div>
+
       <label for="d-prix">Prix du téléchargement audio (USD)</label>
       <input id="d-prix" type="number" min="0.1" step="0.1" value="${prixDefaut}" required>
       <div id="bloc-prix-video" class="cache">
@@ -1426,9 +1454,10 @@ async function vueDeposer(param) {
   };
   const champFichier = () => (modeDepot() === 'audio' ? $('#d-audio') : $('#d-video'));
 
+  let pochetteAlbumFichier = null;
   const dessinerApercu = () => {
     if (modeDepot() !== 'audio' || plusieurs) return;
-    dessinerImageVideo($('#apercu-video'), { titre: $('#d-titre').value.trim() || 'Titre de la chanson', artiste: etat.artiste?.nom_scene || '', pochette: $('#d-pochette').files[0] }).catch(() => {});
+    dessinerImageVideo($('#apercu-video'), { titre: $('#d-titre').value.trim() || 'Titre de la chanson', artiste: etat.artiste?.nom_scene || '', pochette: $('#d-pochette').files[0] || pochetteAlbumFichier }).catch(() => {});
   };
 
   // Liste des chansons sélectionnées (mode « plusieurs titres »)
@@ -1489,9 +1518,28 @@ async function vueDeposer(param) {
   $$('input[name=mode]').forEach((x) => x.onchange = () => { viderChoix(); majAffichage(); });
   $('#d-titre').addEventListener('input', () => { clearTimeout(dessinerApercu.t); dessinerApercu.t = setTimeout(dessinerApercu, 300); });
   $('#d-pochette').addEventListener('change', dessinerApercu);
+  // Pochette de l'album choisi : reprise automatiquement par le titre (et par la vidéo créée)
+  const majInfoAlbum = async () => {
+    const nom = $('#d-album').value.trim();
+    const zone = $('#info-album');
+    const alb = (tableAlbums || []).find((x) => x.nom === nom);
+    pochetteAlbumFichier = null;
+    if (!nom) { zone.classList.add('cache'); $('#lbl-pochette').textContent = 'Pochette (image carrée, 5 Mo max., facultatif)'; dessinerApercu(); return; }
+    zone.classList.remove('cache');
+    if (alb?.pochette_path) {
+      zone.innerHTML = `<img src="${esc(urlPochette(alb.pochette_path))}" alt=""><div><b>Pochette de l'album « ${esc(nom)} »</b><br><span class="doux petit">Elle sera reprise automatiquement. Choisissez une autre image ci-dessus seulement si ce titre doit avoir sa propre pochette.</span></div>`;
+      $('#lbl-pochette').textContent = 'Pochette propre à ce titre (facultatif : sinon celle de l\'album)';
+      try { const r = await fetch(urlPochette(alb.pochette_path)); if (r.ok && $('#d-album').value.trim() === nom) { const b = await r.blob(); pochetteAlbumFichier = new File([b], 'pochette-album.' + ((b.type || '').split('/')[1] || 'jpg'), { type: b.type || 'image/jpeg' }); } } catch (_) {}
+    } else {
+      zone.innerHTML = `<div class="grand-icone">💿</div><div><b>${alb ? `L'album « ${esc(nom)} » n'a pas encore de pochette` : `Nouvel album « ${esc(nom)} »`}</b><br><span class="doux petit">La pochette choisie ci-dessus deviendra la pochette de l'album : les titres suivants la reprendront automatiquement.</span></div>`;
+      $('#lbl-pochette').textContent = 'Pochette de l\'album (image carrée, 5 Mo max.)';
+    }
+    dessinerApercu();
+  };
   $('#d-album').oninput = () => {
     $('#d-piste').placeholder = String(debutPiste());
     if (plusieurs) afficherLot();
+    clearTimeout(majInfoAlbum.t); majInfoAlbum.t = setTimeout(majInfoAlbum, 250);
   };
   $('#d-piste').oninput = () => { if (plusieurs) afficherLot(); };
 
@@ -1675,7 +1723,7 @@ async function vueDeposer(param) {
       plusieurs = !!f.plusieurs;
       $('input[name=mode][value=audio]').checked = true;
       $('#d-genre').value = f.genre || $('#d-genre').value;
-      $('#d-album').value = f.album || ''; $('#d-piste').value = f.piste || '';
+      $('#d-album').value = f.album || ''; $('#d-piste').value = f.piste || ''; majInfoAlbum();
       if (f.prix) $('#d-prix').value = f.prix;
       if (f.prixVideo) $('#d-prix-video').value = f.prixVideo;
       $('#d-titre').value = f.titre || ''; $('#d-paroles').value = f.paroles || '';
@@ -1702,7 +1750,7 @@ async function vueDeposer(param) {
     if (fImg && fImg.size > 5 * 1024 * 1024) return toast('Image trop lourde (5 Mo max.).', true);
     const album = $('#d-album').value.trim() || null;
     const commun = {
-      mode: modeDepot(), genre: $('#d-genre').value, album, pochette: fImg,
+      mode: modeDepot(), genre: $('#d-genre').value, album, pochette: fImg || pochetteAlbumFichier,
       prix: Number($('#d-prix').value), prixVideo: Number($('#d-prix-video').value || prixVideoDefaut)
     };
     const bouton = $('#btn-depot'); bouton.disabled = true;
@@ -3963,6 +4011,14 @@ const CATEGORIES_AFFAIRES = {
   marches_services: ['🏗', 'Marchés et services', 'Prestations proposées : construction, transport, sonorisation, traiteur, entretien…'],
   ventes_achats: ['🛒', 'Ventes et achats', 'Objets ou biens à vendre, ou recherchés pour achat.']
 };
+// Exemples du formulaire, adaptés à chaque catégorie
+const EXEMPLES_AFFAIRES = {
+  appel_offres: { titre: 'Ex. : Sonorisation du culte de Noël · Construction d\'un mur de clôture', desc: 'Travail ou fourniture à réaliser, quantités, délai, documents à fournir, critères de choix…', prix: 'Budget prévu (facultatif)', lieu: 'Ex. : Église Theway, Ngaliema', limite: 'Date limite des offres' },
+  offre_emploi: { titre: 'Ex. : Recherche comptable · Chauffeur pour une école', desc: 'Missions du poste, profil recherché, horaires, type de contrat, avantages…', prix: 'Salaire proposé (facultatif)', lieu: 'Ex. : Gombe, Kinshasa', limite: 'Date limite de candidature' },
+  expertise: { titre: 'Ex. : Consultant en fiscalité · Formation Excel avancé', desc: 'Vos compétences, diplômes, années d\'expérience, ce que vous proposez et pour qui…', prix: 'Tarif (facultatif)', lieu: 'Ex. : Limete, ou en ligne', limite: 'Disponible jusqu\'au (facultatif)' },
+  marches_services: { titre: 'Ex. : Traiteur pour mariages · Transport de marchandises', desc: 'Service proposé, zone couverte, délais, références de travaux déjà réalisés…', prix: 'Prix ou à partir de (facultatif)', lieu: 'Ex. : Masina, tout Kinshasa', limite: 'Offre valable jusqu\'au (facultatif)' },
+  ventes_achats: { titre: 'Ex. : Clavier Yamaha à vendre · Achète groupe électrogène', desc: 'État, marque, quantité, conditions de vente ou d\'achat…', prix: 'Prix (facultatif)', lieu: 'Ex. : Kinsuka, Ngaliema', limite: 'Date limite (facultatif)' }
+};
 const urlsAnnonce = (a) => (a.images || []).map((c) => sb.storage.from('publications').getPublicUrl(c).data.publicUrl);
 const CAT_CANDIDATURE = ['appel_offres', 'offre_emploi'];
 function carteAnnonce(a, mienne = false, extra = {}) {
@@ -3983,6 +4039,7 @@ function carteAnnonce(a, mienne = false, extra = {}) {
 }
 async function vueAffaires(param) {
   if (param === 'mes') return vueMesAnnonces();
+  if (param === 'carnet') return vueCarnet();
   chargement();
   const cat = CATEGORIES_AFFAIRES[param] ? param : 'tout';
   let q = sb.from('annonces').select('*, profils!auteur_id(nom_complet, photo_path)').eq('statut', 'publie');
@@ -4001,10 +4058,12 @@ async function vueAffaires(param) {
     <div class="puces-filtre">
       <a href="#/affaires" class="${cat === 'tout' ? 'actif' : ''}">Tout</a>
       ${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<a href="#/affaires/${k}" class="${cat === k ? 'actif' : ''}">${i} ${n}</a>`).join('')}
+      <a href="#/affaires/carnet">📒 Carnet de références</a>
     </div>
     ${cat !== 'tout' ? `<p class="doux petit explication-cat">${CATEGORIES_AFFAIRES[cat][2]}</p>` : ''}
     <div class="recherche"><input id="cherche-annonce" type="search" placeholder="Rechercher une annonce, un lieu…"></div>
     <div id="liste-annonces" class="grille-annonces">${annonces.map((a) => carteAnnonce(a, false, { postule: postule.has(a.id) })).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Aucune annonce ${cat === 'tout' ? '' : 'dans cette catégorie '}pour le moment.<br><span class="petit">Soyez le premier à publier !</span></div>`}</div>`;
+  const puceActive = $('.puces-filtre a.actif'); if (puceActive) puceActive.parentElement.scrollLeft = puceActive.offsetLeft - 16;
   $('#nouvelle-annonce').onclick = () => formulaireAnnonce(null, cat !== 'tout' ? cat : null);
   $('#cherche-annonce').oninput = (e) => {
     const t = e.target.value.trim().toLowerCase();
@@ -4106,6 +4165,66 @@ async function vueCandidatures(param) {
     }
   };
 }
+
+// ---------- Carnet de références : trouver un professionnel par activité et par lieu ----------
+const PROVINCES_RDC = ['Kinshasa', 'Kongo-Central', 'Kwango', 'Kwilu', 'Mai-Ndombe', 'Kasaï', 'Kasaï-Central', 'Kasaï-Oriental', 'Lomami', 'Sankuru',
+  'Maniema', 'Sud-Kivu', 'Nord-Kivu', 'Ituri', 'Haut-Uele', 'Bas-Uele', 'Tshopo', 'Mongala', 'Nord-Ubangi', 'Sud-Ubangi', 'Équateur', 'Tshuapa',
+  'Tanganyika', 'Haut-Lomami', 'Lualaba', 'Haut-Katanga'];
+const COMMUNES_KINSHASA = ['Bandalungwa', 'Barumbu', 'Bumbu', 'Gombe', 'Kalamu', 'Kasa-Vubu', 'Kimbanseke', 'Kinshasa', 'Kintambo', 'Kisenso', 'Lemba', 'Limete',
+  'Lingwala', 'Makala', 'Maluku', 'Masina', 'Matete', 'Mont-Ngafula', 'Ndjili', 'Ngaba', 'Ngaliema', 'Ngiri-Ngiri', 'Nsele', 'Selembao'];
+const lieuActivite = (a) => [a.quartier, a.commune, a.province].filter(Boolean).map(esc).join(', ');
+async function vueCarnet() {
+  chargement();
+  const { data: sugg } = await sb.rpc('activites_du_carnet');
+  const memo = vueCarnet.memo || { act: '', province: '', lieu: '' };
+  vue.innerHTML = `
+    <div class="tete-affaires">
+      <div><h1 style="margin:0">Affaires</h1><p class="doux" style="margin:4px 0 0">Les opportunités entre enfants de Dieu</p></div>
+      <div class="boutons"><a class="btn secondaire petit" href="#/pro">Figurer dans le carnet</a></div>
+    </div>
+    <div class="puces-filtre">
+      <a href="#/affaires">Tout</a>
+      ${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<a href="#/affaires/${k}">${i} ${n}</a>`).join('')}
+      <a href="#/affaires/carnet" class="actif">📒 Carnet de références</a>
+    </div>
+    <p class="doux petit explication-cat">Trouvez un professionnel parmi les croyants (couturier, maçon, comptable, coiffeuse…) près de chez vous. Une faute de frappe n'empêche pas de trouver.</p>
+    <form id="form-carnet" class="carte filtres-carnet" autocomplete="off">
+      <label for="c-act">Activité ou métier</label>
+      <input id="c-act" type="search" list="liste-act" maxlength="80" placeholder="Ex. : couturier, maçon, coiffeuse…" value="${esc(memo.act)}">
+      <datalist id="liste-act">${(sugg || []).map((x) => `<option value="${esc(x.activite)}">`).join('')}</datalist>
+      <div class="deux-col">
+        <div><label for="c-province">Province</label><select id="c-province"><option value="">Toutes</option>${PROVINCES_RDC.map((p) => `<option ${p === memo.province ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
+        <div><label for="c-lieu">Commune ou quartier</label><input id="c-lieu" type="search" list="liste-communes" maxlength="80" placeholder="Ex. : Ngaliema, Kinsuka" value="${esc(memo.lieu)}"></div>
+      </div>
+      <datalist id="liste-communes">${COMMUNES_KINSHASA.map((c) => `<option value="${c}">`).join('')}</datalist>
+      <button class="btn plein" type="submit" style="margin-top:12px">🔎 Rechercher</button>
+    </form>
+    ${(sugg || []).length ? `<div class="puces suggestions-carnet">${sugg.slice(0, 12).map((x) => `<button type="button" class="puce" data-sugg="${esc(x.activite)}">${esc(x.activite)} <small>${x.nb}</small></button>`).join('')}</div>` : ''}
+    <div id="res-carnet" class="grille-annonces"></div>`;
+  const chercher = async () => {
+    const act = $('#c-act').value.trim(), province = $('#c-province').value, lieu = $('#c-lieu').value.trim();
+    vueCarnet.memo = { act, province, lieu };
+    const zone = $('#res-carnet'); if (!zone) return;
+    zone.innerHTML = '<div class="chargement" style="grid-column:1/-1">Recherche…</div>';
+    const { data, error } = await sb.rpc('chercher_carnet', { p_activite: act || null, p_lieu: lieu || null, p_province: province || null });
+    if (!$('#res-carnet')) return;
+    if (error) { zone.innerHTML = ''; return erreur(error); }
+    const uid = etat.session.user.id;
+    zone.innerHTML = (data || []).map((r) => `<article class="carte annonce carnet-fiche">
+      <div class="annonce-pied" style="border:0;padding:0;margin:0">${avatar(r.nom_complet, r.photo_path)}<div style="flex:1;min-width:0"><b>${esc(r.nom_complet || 'Membre')}</b>${r.titre ? `<div class="doux petit">${esc(r.titre)}</div>` : ''}</div></div>
+      <h3 style="margin:10px 0 2px">${esc(r.activite)}</h3>
+      ${r.details ? `<p class="annonce-texte" style="margin:0 0 4px">${esc(r.details)}</p>` : ''}
+      <div class="doux petit">📍 ${lieuActivite(r)}</div>
+      <div class="boutons" style="margin-top:10px">${r.profil_id === uid ? '<span class="badge publie">C\'est vous</span>' : `<a class="btn petit" href="#/messages/${r.profil_id}">✉ Contacter</a>${r.dossier_visible ? `<a class="btn secondaire petit" href="#/cv/${r.profil_id}">📄 Dossier</a>` : ''}`}</div>
+    </article>`).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">📒</span>${act || lieu || province ? `Aucun résultat${act ? ` pour « ${esc(act)} »` : ''}${lieu ? ` à ${esc(lieu)}` : ''}${province ? ` (${esc(province)})` : ''}.<br><span class="petit">Essayez un mot proche, ou élargissez le lieu.</span>` : 'Le carnet est encore vide.'}<br><a class="btn petit" href="#/pro" style="margin-top:12px">Ajouter mes activités</a></div>`;
+  };
+  const actif = $('.puces-filtre a.actif'); if (actif) actif.parentElement.scrollLeft = actif.offsetLeft - 16;
+  $('#form-carnet').onsubmit = (e) => { e.preventDefault(); chercher(); };
+  $('#c-province').onchange = chercher;
+  $$('[data-sugg]').forEach((b) => b.onclick = () => { $('#c-act').value = b.dataset.sugg; chercher(); });
+  $('#c-act').oninput = $('#c-lieu').oninput = () => { clearTimeout(vueCarnet.t); vueCarnet.t = setTimeout(chercher, 450); };
+  chercher();
+}
 async function vueMesAnnonces() {
   chargement();
   const { data, error } = await sb.from('annonces').select('*, candidatures(count)').eq('auteur_id', etat.session.user.id).order('cree_le', { ascending: false });
@@ -4142,12 +4261,12 @@ function formulaireAnnonce(a = null, categorie = null) {
     <label for="an-desc">Description</label>
     <textarea id="an-desc" maxlength="3000" rows="5" placeholder="Détails, conditions, profil recherché, état du produit…">${esc(a?.description || '')}</textarea>
     <div class="deux-col">
-      <div><label for="an-prix">Prix / budget (facultatif)</label><input id="an-prix" type="number" min="0" step="1" value="${a?.prix ?? ''}"></div>
+      <div><label for="an-prix" id="an-prix-lbl">Prix / budget (facultatif)</label><input id="an-prix" type="number" min="0" step="1" value="${a?.prix ?? ''}"></div>
       <div><label for="an-devise">Devise</label><select id="an-devise"><option value="CDF" ${a?.devise !== 'USD' ? 'selected' : ''}>FC</option><option value="USD" ${a?.devise === 'USD' ? 'selected' : ''}>USD</option></select></div>
     </div>
     <div class="deux-col">
       <div><label for="an-lieu">Lieu (facultatif)</label><input id="an-lieu" maxlength="150" value="${esc(a?.lieu || '')}" placeholder="Ex. : Ngaliema, Kinshasa"></div>
-      <div><label for="an-limite">Date limite (facultatif)</label><input id="an-limite" type="date" min="${new Date().toISOString().slice(0, 10)}" value="${esc(a?.date_limite || '')}"></div>
+      <div><label for="an-limite" id="an-limite-lbl">Date limite (facultatif)</label><input id="an-limite" type="date" min="${new Date().toISOString().slice(0, 10)}" value="${esc(a?.date_limite || '')}"></div>
     </div>
     ${a ? '' : `<label>Photos (6 max., facultatif)</label>
     <label class="lien-photo" style="display:inline-block;margin:0">📷 Choisir des photos<input type="file" id="an-photos" accept="image/*" multiple class="cache"></label>
@@ -4155,7 +4274,12 @@ function formulaireAnnonce(a = null, categorie = null) {
     <p class="doux petit">On vous contacte par la messagerie de MongongoWay : votre numéro n'est jamais affiché.${estAdmin() ? '' : ' Votre annonce est publiée après validation par l\'administrateur.'}</p>
     <button class="btn plein" id="ok-annonce">${a ? 'Enregistrer' : estAdmin() ? 'Publier' : 'Envoyer pour validation'}</button>
     <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
-  const aideCat = () => { $('#an-cat-aide').textContent = CATEGORIES_AFFAIRES[$('#an-cat').value]?.[2] || ''; };
+  const aideCat = () => {
+    const k = $('#an-cat').value, ex = EXEMPLES_AFFAIRES[k] || {};
+    $('#an-cat-aide').textContent = CATEGORIES_AFFAIRES[k]?.[2] || '';
+    $('#an-titre').placeholder = ex.titre || ''; $('#an-desc').placeholder = ex.desc || '';
+    $('#an-lieu').placeholder = ex.lieu || ''; $('#an-prix-lbl').textContent = ex.prix || 'Prix (facultatif)'; $('#an-limite-lbl').textContent = ex.limite || 'Date limite (facultatif)';
+  };
   $('#an-cat').onchange = aideCat; aideCat();
   const photos = a ? null : selecteurPhotos($('#an-photos'), $('#an-apercu'));
   $('#ok-annonce').onclick = async () => {
@@ -4528,6 +4652,7 @@ async function vuePro() {
     sb.from('langues').select('*').eq('profil_id', uid).order('langue'),
     sb.from('recommandations').select('*, profils!auteur_id(nom_complet)').eq('profil_id', uid).order('cree_le', { ascending: false })
   ]);
+  const { data: acts } = await sb.from('activites_pro').select('*').eq('profil_id', uid).order('ordre').order('cree_le');
   const p = pp || { visibilite: 'cache', disponibilite: 'disponible', types_poste: [] };
   const photo = await urlFichierPro(p.photo_path);
   const [formules, { data: galeriePro }] = await Promise.all([mesFormules(), sb.from('photos_profil_pro').select('*').eq('profil_id', uid).order('ordre').order('cree_le')]);
@@ -4578,6 +4703,11 @@ async function vuePro() {
 
     <div id="sections-pro" class="${pp ? '' : 'grise'}">
       ${pp ? '' : '<p class="doux petit" style="text-align:center">Enregistrez d\'abord la présentation ci-dessus pour ajouter votre parcours.</p>'}
+      <div class="carte" id="bloc-activites">
+        <div class="titre-section"><h3>Mes activités et lieux d'exercice</h3><button class="btn petit secondaire" data-ajout="activite" ${(acts || []).length >= 10 ? 'disabled' : ''}>+ Ajouter</button></div>
+        <p class="doux petit" style="margin-top:0">Ce que vous faites (couturier, maçon, comptable…) et où vous l'exercez. ${formules.dossierPublic || formules.dossierRecruteurs ? 'Vous apparaissez dans le <a href="#/affaires/carnet">carnet de références</a> de l\'espace Affaires.' : 'Pour apparaître dans le <a href="#/affaires/carnet">carnet de références</a>, activez votre dossier (<a href="#/formules">formule</a>).'}</p>
+        ${(acts || []).map((x) => ligneListe('🛠 ' + esc(x.activite), lieuActivite(x) + (x.details ? ' · ' + esc(x.details) : ''), `data-act="${x.id}" data-a`)).join('') || '<p class="doux petit">Aucune activité pour le moment.</p>'}
+      </div>
       <div class="carte">
         <div class="titre-section"><h3>Expériences</h3><button class="btn petit secondaire" data-ajout="experience">+ Ajouter</button></div>
         ${(exps || []).map((x) => ligneListe(esc(x.poste) + (x.employeur ? ` · ${esc(x.employeur)}` : ''), esc([periode(x), x.ville].filter(Boolean).join(' · ')), `data-exp="${x.id}" data-a`)).join('') || '<p class="doux petit">Aucune expérience pour le moment.</p>'}
@@ -4777,6 +4907,42 @@ async function vuePro() {
       } catch (err) { erreur(err); }
     };
   };
+  // Activité : le lieu de la première activité est proposé par défaut (modifiable)
+  const formActivite = (x = null) => {
+    const defaut = x || (acts || [])[0] || { province: 'Kinshasa' };
+    ouvrirModale(`<h2 style="margin-top:0">${x ? 'Modifier l\'activité' : 'Ajouter une activité'}</h2>
+      <label for="ac-nom">Activité ou métier</label>
+      <input id="ac-nom" maxlength="80" value="${esc(x?.activite || '')}" placeholder="Ex. : Couturier, Maçon, Coiffeuse, Comptable…">
+      <label for="ac-details">Précisions (facultatif)</label>
+      <input id="ac-details" maxlength="300" value="${esc(x?.details || '')}" placeholder="Ex. : Robes, pagnes et retouches · Travaux de finition">
+      <h3 style="margin:16px 0 0">Lieu de l'activité</h3>
+      ${!x && (acts || []).length ? '<p class="doux petit" style="margin:4px 0 0">Repris de votre première activité : modifiez-le si cette activité s\'exerce ailleurs.</p>' : ''}
+      <label for="ac-province">Province</label>
+      <select id="ac-province">${PROVINCES_RDC.map((pv) => `<option ${pv === (defaut.province || 'Kinshasa') ? 'selected' : ''}>${pv}</option>`).join('')}</select>
+      <label for="ac-commune">Commune (ou ville / territoire)</label>
+      <input id="ac-commune" list="ac-communes" maxlength="80" value="${esc(defaut.commune || '')}" placeholder="Ex. : Ngaliema">
+      <datalist id="ac-communes">${COMMUNES_KINSHASA.map((c) => `<option value="${c}">`).join('')}</datalist>
+      <label for="ac-quartier">Quartier</label>
+      <input id="ac-quartier" maxlength="80" value="${esc(defaut.quartier || '')}" placeholder="Ex. : Kinsuka Pêcheur">
+      <button class="btn plein" id="ok-act" style="margin-top:14px">Enregistrer</button>
+      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+    $('#ac-province').onchange = () => { $('#ac-communes').innerHTML = $('#ac-province').value === 'Kinshasa' ? COMMUNES_KINSHASA.map((c) => `<option value="${c}">`).join('') : ''; };
+    $('#ok-act').onclick = async () => {
+      const activite = $('#ac-nom').value.trim().replace(/\s+/g, ' ');
+      if (activite.length < 2) return toast('Indiquez votre activité.', true);
+      if (!$('#ac-commune').value.trim()) return toast('Indiquez la commune (ou la ville) de votre activité.', true);
+      const d = { profil_id: uid, activite: activite.charAt(0).toUpperCase() + activite.slice(1), details: $('#ac-details').value.trim() || null,
+        province: $('#ac-province').value, commune: $('#ac-commune').value.trim(), quartier: $('#ac-quartier').value.trim() || null };
+      const b = $('#ok-act'); b.disabled = true;
+      try {
+        await assurerProfil();
+        const { error } = x ? await sb.from('activites_pro').update({ ...d, modifie_le: new Date().toISOString() }).eq('id', x.id)
+          : await sb.from('activites_pro').insert({ ...d, ordre: (acts || []).length });
+        if (error) throw error;
+        fermerModale(); toast(x ? 'Activité modifiée.' : '✓ Activité ajoutée.'); vuePro();
+      } catch (err) { b.disabled = false; erreur(err); }
+    };
+  };
   const confirmerSuppression = (quoi, action) => {
     ouvrirModale(`<h2 style="margin-top:0">Supprimer ${quoi} ?</h2>
       <button class="btn danger plein" id="ok-suppr">Supprimer</button><button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
@@ -4787,6 +4953,13 @@ async function vuePro() {
     const t = e.target;
     if (t.closest('[data-ajout="experience"]')) return formExperience();
     if (t.closest('[data-ajout="formation"]')) return formFormation();
+    if (t.closest('[data-ajout="activite"]')) return formActivite();
+    const act = t.closest('[data-act]');
+    if (act) {
+      const x = acts.find((y) => y.id === act.dataset.act);
+      if (t.closest('[data-a-modif]')) return formActivite(x);
+      if (t.closest('[data-a-suppr]')) return confirmerSuppression('cette activité', () => sb.from('activites_pro').delete().eq('id', x.id));
+    }
     const exp = t.closest('[data-exp]'), frm = t.closest('[data-form]');
     if (exp) {
       const x = exps.find((y) => y.id === exp.dataset.exp);
@@ -4839,7 +5012,9 @@ async function vueCv(id) {
     sb.from('recommandations').select('*, profils!auteur_id(nom_complet)').eq('profil_id', id).order('cree_le', { ascending: false }),
     sb.from('artistes').select('id, nom_scene, titres(id, titre, nb_ecoutes, statut)').eq('profil_id', id).eq('statut', 'valide').maybeSingle()
   ]);
-  const { data: galeriePro } = await sb.from('photos_profil_pro').select('*').eq('profil_id', id).order('ordre').order('cree_le');
+  const [{ data: galeriePro }, { data: actsCv }] = await Promise.all([
+    sb.from('photos_profil_pro').select('*').eq('profil_id', id).order('ordre').order('cree_le'),
+    sb.from('activites_pro').select('*').eq('profil_id', id).order('ordre').order('cree_le')]);
   const urlsGalerie = [];
   if (galeriePro?.length) {
     const { data: liens } = await sb.storage.from('profils-pro').createSignedUrls(galeriePro.map((g) => g.chemin), 3600);
@@ -4873,6 +5048,7 @@ async function vueCv(id) {
       ${!dejaRecommande ? '<button class="btn secondaire" id="recommander">👍 Recommander</button>' : ''}
     </div>` : pp.cv_path ? '<div class="actions" style="justify-content:flex-start"><button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button></div>' : ''}
     ${pp.resume ? `<div class="carte"><h3 style="margin-top:0">Présentation</h3><p style="margin:0">${texteRiche(pp.resume)}</p></div>` : ''}
+    ${actsCv?.length ? `<div class="carte"><h3 style="margin-top:0">Activités</h3>${actsCv.map((a) => `<div class="cv-element"><b>🛠 ${esc(a.activite)}</b>${a.details ? ` <span class="doux petit">· ${esc(a.details)}</span>` : ''}<div class="doux petit">📍 ${lieuActivite(a)}</div></div>`).join('')}</div>` : ''}
     ${urlsGalerie.length ? `<div class="carte"><h3 style="margin-top:0">En images</h3><div class="galerie-pro lecture">${urlsGalerie.map((g, i) => `<figure><img src="${esc(g.url)}" alt="" data-galerie-i="${i}">${g.legende ? `<figcaption>${esc(g.legende)}</figcaption>` : ''}</figure>`).join('')}</div></div>` : ''}
     <div class="deux-col-cv">
       <div>
@@ -5571,8 +5747,8 @@ sb.auth.onAuthStateChange((evenement, session) => {
   if (!ouv) return;
   const debut = performance.now();
   const dejaVu = ouv.classList.contains('deja');
-  // La devise est entièrement visible à 2,1 s (0 s si animations réduites) et reste au moins 4 secondes
-  const duree = dejaVu ? 0 : matchMedia('(prefers-reduced-motion: reduce)').matches ? 4000 : 6200;
+  // 6 secondes en tout : devise entièrement visible à 2 s (≈ 4 s à l'écran), slogan à 4 s (≈ 2 s à l'écran)
+  const duree = dejaVu ? 0 : 6000;
   let fini = false;
   const fermer = () => {
     if (fini) return; fini = true;

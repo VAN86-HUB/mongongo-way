@@ -459,7 +459,7 @@ body.en-lecture .logo .o-onde line:nth-child(5) { animation-duration: 1s; }
 .ouv-o line:nth-child(4) { animation-duration: .85s; }
 .ouv-o line:nth-child(5) { animation-duration: .75s; }
 .ouv-way { opacity: 0; transform: translateX(-.25em); animation: lettre .6s ease-out 1.05s forwards; }
-.ouv-devise { font-size: 14px; letter-spacing: .25em; text-transform: uppercase; color: var(--doux); text-align: center; padding: 0 20px; opacity: 0; animation: lettre .7s ease-out 1.4s forwards; }
+.ouv-devise { font-size: 14px; letter-spacing: .25em; text-transform: uppercase; color: var(--doux); text-align: center; padding: 0 20px; opacity: 0; animation: lettre .6s ease-out 1.4s forwards; }
 @media (prefers-reduced-motion: reduce) {
   .ouv-lettres span, .ouv-o, .ouv-way, .ouv-devise { animation-duration: .01s; animation-delay: 0s; }
   .ouv-o line, body.en-lecture .logo .o-onde line { animation: none; transform: none; }
@@ -801,3 +801,18 @@ button.annonce-action { width: 100%; }
 .cand-texte .boutons { display: flex; flex-wrap: wrap; gap: 6px; }
 .explication-cat { margin: -2px 0 10px; }
 .ouv-devise { max-width: 620px; line-height: 1.6; }
+/* v49 : pochette d'album */
+.info-album { display: flex; gap: 12px; align-items: center; padding: 10px 12px; margin-top: 10px; border-radius: 12px; background: var(--carte, rgba(255,255,255,.04)); border: 1px dashed var(--bord, rgba(255,255,255,.15)); }
+.info-album img { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; flex: none; }
+.info-album .grand-icone { font-size: 32px; flex: none; }
+/* v50 : slogan de l'écran d'ouverture */
+.ouv-slogan { font-size: 17px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--or); text-align: center; padding: 0 20px; margin-top: -6px; opacity: 0; transform: translateY(8px); animation: lettre .7s ease-out 3.3s forwards; }
+@media (prefers-reduced-motion: reduce) { .ouv-slogan { animation-duration: .01s; animation-delay: 0s; } }
+.ouv-slogan { white-space: nowrap; font-size: clamp(14px, 4.4vw, 18px); letter-spacing: .1em; }
+/* v51 : carnet de références */
+.filtres-carnet { margin-bottom: 12px; }
+.filtres-carnet label:first-child { margin-top: 0; }
+.suggestions-carnet { margin-bottom: 12px; }
+.suggestions-carnet .puce { cursor: pointer; border: 1px solid var(--bord, rgba(255,255,255,.12)); background: transparent; color: var(--texte); }
+.suggestions-carnet .puce small { color: var(--or); margin-left: 4px; }
+.carnet-fiche h3 { color: var(--or); }
