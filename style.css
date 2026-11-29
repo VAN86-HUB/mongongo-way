@@ -792,3 +792,12 @@ body.en-appel { overflow: hidden; }
 .bandeau-anniv { flex-wrap: wrap; }
 .anniv-noms { flex: 1 1 190px; }
 .bandeau-anniv > .btn, .bandeau-anniv > a.btn { margin-left: auto; }
+/* v47 : candidatures */
+.annonce-action { margin-top: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+button.annonce-action { width: 100%; }
+.ligne-cand { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--bord, rgba(255,255,255,.08)); }
+.ligne-cand:first-of-type { border-top: 0; }
+.cand-texte { flex: 1; min-width: 0; }
+.cand-texte .boutons { display: flex; flex-wrap: wrap; gap: 6px; }
+.explication-cat { margin: -2px 0 10px; }
+.ouv-devise { max-width: 620px; line-height: 1.6; }

@@ -35,9 +35,8 @@ const etat = {
 };
 const estAbonne = () => !!etat.finAbo && new Date(etat.finAbo) > new Date();
 const FORMULES = {
-  mensuel: { nom: '1 mois', cle: 'abonnement_mensuel', defaut: 20 },
-  trimestriel: { nom: '3 mois', cle: 'abonnement_trimestriel', defaut: 50 },
-  annuel: { nom: '1 an', cle: 'abonnement_annuel', defaut: 250 }
+  trimestriel: { nom: '3 mois', cle: 'abonnement_trimestriel', defaut: 15 },
+  annuel: { nom: '1 an', cle: 'abonnement_annuel', defaut: 25 }
 };
 const prixFormule = (f) => Number(etat.tarifs[FORMULES[f].cle]?.montant ?? FORMULES[f].defaut);
 
@@ -182,6 +181,7 @@ const routes = {
   archives: vueArchives,
   affaires: vueAffaires,
   formules: vueFormules,
+  candidatures: vueCandidatures,
   appel: vueAppel,
   fil: vueFil,
   messages: vueMessages,
@@ -231,8 +231,8 @@ window.addEventListener('hashchange', router);
 
 // ---------- À chaque ouverture, l'application commence par l'Accueil ----------
 // Sauf si on l'ouvre par un lien précis (chanson partagée, notification, direct, profil…).
-const LIENS_PRECIS = /^#\/(titre|direct|appel|affaires|formules|a|album|membre|messages|notifications|accueil|fil|cv|deposer)\/./;
-const DEPUIS_NOTIF = /^#\/(notifications|admin)/;
+const LIENS_PRECIS = /^#\/(titre|direct|appel|affaires|formules|candidatures|a|album|membre|messages|notifications|accueil|fil|cv|deposer)\/./;
+const DEPUIS_NOTIF = /^#\/(notifications|admin|candidatures)/;
 let ouvertureFraiche = false;
 (function ouvrirSurAccueil() {
   const h = location.hash;
@@ -347,7 +347,7 @@ function vueConnexion() {
       <div class="accueil-connexion">
         <img src="icon-512.png" alt="">
         <h1>Mongongo<span style="color:var(--or)">Way</span></h1>
-        <p class="doux">La plateforme de la musique et des affaires des enfants de Dieu.<br>Écoute gratuite, partout.</p>
+        <p class="doux">Se rassembler en tant que croyants, louer, travailler et entreprendre ensemble.<br>Écoute gratuite, partout.</p>
         <div class="onglets">
           <button data-mode="connexion" class="${mode === 'connexion' ? 'actif' : ''}">Se connecter</button>
           <button data-mode="inscription" class="${mode === 'inscription' ? 'actif' : ''}">Créer un compte</button>
@@ -2035,6 +2035,7 @@ async function vueProfil() {
       ${estAdmin() ? '<a href="#/admin"><span>Administration <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
       <a href="#/formules">Mes formules <span class="doux petit">· dossier et recruteur</span></a>
       <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
+      <a href="#/candidatures">Mes candidatures <span class="doux petit">· dossiers envoyés et reçus</span></a>
       <a href="#/archives">Mes événements passés <span class="doux petit">· archives et récits</span></a>
       <button id="modif-nom">Modifier mon nom</button>
       <button id="modif-naissance">Date de naissance <span class="doux" id="naiss-actuelle">${naiss ? esc(dateNaissanceTexte(naiss)) : 'à renseigner'}</span></button>
@@ -2049,7 +2050,7 @@ async function vueProfil() {
     <div class="apropos">
       <img src="icon-192.png" width="40" height="40" alt="" style="border-radius:10px"><br>
       <b style="color:var(--texte)">MongongoWay</b> · version 1.0<br>
-      La plateforme de la musique et des affaires des enfants de Dieu<br>
+      Se rassembler en tant que croyants, louer, travailler et entreprendre ensemble<br>
       Conception : <b style="color:var(--texte)">Danny Tshiamalenge</b><br>
       Développé par <b style="color:var(--texte)">BVM</b>
     </div>`;
@@ -2502,13 +2503,12 @@ async function vueAdmin(onglet = 'artistes') {
       part_artiste_pourcent: 'Part de l\'artiste sur un téléchargement (%)',
       part_artiste_soutien_pourcent: 'Part de l\'artiste sur un soutien (%) — le reste revient à l\'administration',
       soutien_minimum: 'Montant minimum d\'un soutien ($)',
-      abonnement_mensuel: 'Abonnement 1 mois ($)',
-      abonnement_trimestriel: 'Abonnement 3 mois ($)',
-      abonnement_annuel: 'Abonnement 1 an ($)'
+      abonnement_trimestriel: 'Abonnement Premium 3 mois ($)',
+      abonnement_annuel: 'Abonnement Premium 1 an ($)'
     };
     zone.innerHTML = `
       <form id="form-tarifs" class="carte">
-        ${(tarifs || []).map((t) => `
+        ${(tarifs || []).filter((t) => t.cle !== 'abonnement_mensuel').map((t) => `
           <label for="tarif-${t.cle}">${esc(libelles[t.cle] || t.description || t.cle)}</label>
           <input id="tarif-${t.cle}" data-cle="${t.cle}" type="number" min="0" step="0.01" value="${t.montant}">`).join('')}
         <button class="btn plein" type="submit">Enregistrer les tarifs</button>
@@ -2630,17 +2630,17 @@ async function vueAbonnement() {
   ];
   vue.innerHTML = `
     <div class="banniere">
-      <h1>Abonnement MongongoWay</h1>
+      <h1>Abonnement Premium</h1>
       <p>${abo ? `Votre abonnement est actif jusqu'au <b>${dateCourte(etat.finAbo)}</b>.` : 'Sans abonnement : écoute gratuite en lecture aléatoire, téléchargements payants.'}</p>
     </div>
     <div class="carte">
-      <h3>Avec l'abonnement</h3>
+      <h3>Avec Premium</h3>
       ${avantages.map((x) => `<div style="display:flex;gap:10px;margin-top:8px"><span style="color:var(--or)">✓</span><span>${x}</span></div>`).join('')}
     </div>
     <h2>Choisir une formule</h2>
     ${Object.entries(FORMULES).map(([k, f]) => {
       const prix = prixFormule(k);
-      const parMois = k === 'mensuel' ? '' : ` · soit ${montant(prix / (k === 'annuel' ? 12 : 3))} par mois`;
+      const parMois = ` · soit ${montant(prix / (k === 'annuel' ? 12 : 3))} par mois`;
       return `<div class="carte" style="display:flex;align-items:center;gap:12px">
         <div style="flex:1"><h3>${f.nom}</h3><div class="doux petit">${montant(prix)}${parMois}</div></div>
         <button class="btn petit" data-formule="${k}">${abo ? 'Prolonger' : 'S\'abonner'}</button>
@@ -3957,14 +3957,15 @@ function formulaireRecit(e) {
 // ESPACE AFFAIRES : appels d'offres, offres d'emploi, expertise, marchés et services, ventes et achats
 // =========================================================
 const CATEGORIES_AFFAIRES = {
-  appel_offres: ['📢', 'Appels d\'offres'],
-  offre_emploi: ['🧑‍💼', 'Offres d\'emploi'],
-  expertise: ['🎓', 'Expertise'],
-  marches_services: ['🏗', 'Marchés et services'],
-  ventes_achats: ['🛒', 'Ventes et achats']
+  appel_offres: ['📢', 'Appels d\'offres', 'Une organisation (église, entreprise, ONG…) a un travail ou une fourniture à confier et invite des prestataires à proposer leur prix avant une date limite.'],
+  offre_emploi: ['🧑‍💼', 'Offres d\'emploi', 'Un employeur cherche une personne à embaucher (poste salarié, stage, temps partiel).'],
+  expertise: ['🎓', 'Expertise', 'Un professionnel propose ses compétences : conseil, formation, consultance.'],
+  marches_services: ['🏗', 'Marchés et services', 'Prestations proposées : construction, transport, sonorisation, traiteur, entretien…'],
+  ventes_achats: ['🛒', 'Ventes et achats', 'Objets ou biens à vendre, ou recherchés pour achat.']
 };
 const urlsAnnonce = (a) => (a.images || []).map((c) => sb.storage.from('publications').getPublicUrl(c).data.publicUrl);
-function carteAnnonce(a, mienne = false) {
+const CAT_CANDIDATURE = ['appel_offres', 'offre_emploi'];
+function carteAnnonce(a, mienne = false, extra = {}) {
   const [ico, cat] = CATEGORIES_AFFAIRES[a.categorie] || ['💼', 'Annonce'];
   const photos = urlsAnnonce(a);
   const expire = a.date_limite && new Date(a.date_limite + 'T23:59:59') < new Date();
@@ -3975,8 +3976,9 @@ function carteAnnonce(a, mienne = false) {
     <div class="doux petit">${[a.prix != null ? `<b class="prix-annonce">${a.devise === 'CDF' ? fc(a.prix) : montant(a.prix, a.devise)}</b>` : '', a.lieu ? '📍 ' + esc(a.lieu) : '', momentPrecis(a.publie_le || a.cree_le)].filter(Boolean).join(' · ')}</div>
     <p class="annonce-texte">${texteRiche(a.description)}</p>
     ${mienne ? `${a.statut === 'en_attente' ? '<div class="badge en_attente">En attente de validation</div>' : a.statut === 'refuse' ? `<div class="badge refuse">Refusée${a.motif_refus ? ' : ' + esc(a.motif_refus) : ''}</div>` : '<div class="badge publie">Publiée</div>'}
+      ${CAT_CANDIDATURE.includes(a.categorie) && a.statut === 'publie' ? `<a class="btn plein petit" style="margin-top:10px" href="#/candidatures/${a.id}">📨 ${extra.nbCand ? `${extra.nbCand} dossier${extra.nbCand > 1 ? 's' : ''} reçu${extra.nbCand > 1 ? 's' : ''}` : 'Aucun dossier reçu pour le moment'}</a>` : ''}
       <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" data-modif-annonce>✎ Modifier</button><button class="btn danger petit" data-suppr-annonce>🗑 Supprimer</button></div>`
-      : a.auteur_id !== etat.session.user.id ? `<div class="annonce-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}">✉ Contacter</a></div>` : ''}
+      : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}">✉ Contacter</a></div>` : ''}
   </article>`;
 }
 async function vueAffaires(param) {
@@ -3985,8 +3987,10 @@ async function vueAffaires(param) {
   const cat = CATEGORIES_AFFAIRES[param] ? param : 'tout';
   let q = sb.from('annonces').select('*, profils!auteur_id(nom_complet, photo_path)').eq('statut', 'publie');
   if (cat !== 'tout') q = q.eq('categorie', cat);
-  const { data, error } = await q.order('publie_le', { ascending: false }).limit(200);
+  const [{ data, error }, { data: mesCand }] = await Promise.all([q.order('publie_le', { ascending: false }).limit(200),
+    sb.from('candidatures').select('annonce_id').eq('candidat_id', etat.session.user.id)]);
   if (error) throw error;
+  const postule = new Set((mesCand || []).map((c) => c.annonce_id));
   const aujourdhui = new Date().toISOString().slice(0, 10);
   const annonces = (data || []).filter((a) => !a.date_limite || a.date_limite >= aujourdhui);
   vue.innerHTML = `
@@ -3998,25 +4002,117 @@ async function vueAffaires(param) {
       <a href="#/affaires" class="${cat === 'tout' ? 'actif' : ''}">Tout</a>
       ${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<a href="#/affaires/${k}" class="${cat === k ? 'actif' : ''}">${i} ${n}</a>`).join('')}
     </div>
+    ${cat !== 'tout' ? `<p class="doux petit explication-cat">${CATEGORIES_AFFAIRES[cat][2]}</p>` : ''}
     <div class="recherche"><input id="cherche-annonce" type="search" placeholder="Rechercher une annonce, un lieu…"></div>
-    <div id="liste-annonces" class="grille-annonces">${annonces.map((a) => carteAnnonce(a)).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Aucune annonce ${cat === 'tout' ? '' : 'dans cette catégorie '}pour le moment.<br><span class="petit">Soyez le premier à publier !</span></div>`}</div>`;
+    <div id="liste-annonces" class="grille-annonces">${annonces.map((a) => carteAnnonce(a, false, { postule: postule.has(a.id) })).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Aucune annonce ${cat === 'tout' ? '' : 'dans cette catégorie '}pour le moment.<br><span class="petit">Soyez le premier à publier !</span></div>`}</div>`;
   $('#nouvelle-annonce').onclick = () => formulaireAnnonce(null, cat !== 'tout' ? cat : null);
   $('#cherche-annonce').oninput = (e) => {
     const t = e.target.value.trim().toLowerCase();
     $$('#liste-annonces .annonce').forEach((c) => { c.style.display = !t || c.innerText.toLowerCase().includes(t) ? '' : 'none'; });
   };
   $('#liste-annonces').onclick = (e) => {
+    if (e.target.closest('[data-postuler]')) return postuler(annonces.find((x) => x.id === e.target.closest('[data-annonce]').dataset.annonce));
     const img = e.target.closest('[data-photos-annonce]');
     if (img) { const a = annonces.find((x) => x.id === img.closest('[data-annonce]').dataset.annonce); visionneuse(urlsAnnonce(a), 0); }
   };
 }
+
+// ---------- Candidatures : envoyer son dossier en réponse à un appel d'offres / une offre d'emploi ----------
+const STATUTS_CAND = { envoyee: ['Envoyé', 'en_attente'], vue: ['Vu par l\'annonceur', 'en_attente'], retenue: ['Retenu 🎉', 'publie'], non_retenue: ['Non retenu', 'refuse'] };
+async function postuler(a) {
+  if (!a) return;
+  const uid = etat.session.user.id;
+  const quoi = a.categorie === 'appel_offres' ? 'répondre à cet appel d\'offres' : 'postuler à cette offre d\'emploi';
+  const [{ data: pp }, f] = await Promise.all([sb.from('profils_pro').select('profil_id').eq('profil_id', uid).maybeSingle(), mesFormules()]);
+  if (!pp) {
+    ouvrirModale(`<h2 style="margin-top:0">📄 Créez d'abord votre dossier</h2>
+      <p>Pour ${quoi}, vous envoyez votre dossier professionnel : CV, expériences, compétences et photos. Vous n'en avez pas encore.</p>
+      <a class="btn plein" href="#/pro" data-fermer>Créer mon dossier</a>
+      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Plus tard</button>`);
+    return;
+  }
+  if (!f.dossierPublic && !f.dossierRecruteurs) {
+    const enAttente = f.demandes.some((d) => FORMULES_PRO[d.formule]?.genre.startsWith('dossier'));
+    ouvrirModale(`<h2 style="margin-top:0">🔓 Activez votre dossier</h2>
+      <p>Votre dossier est prêt, mais il n'est pas encore activé. Pour ${quoi}, activez une formule de visibilité (soutien aux concepteurs) :</p>
+      <div class="ligne-prix"><span>Visible par les recruteurs</span><b>${fc(prixPro('dossier_recruteurs_trimestre'))} / 3 mois · ${fc(prixPro('dossier_recruteurs_annee'))} / an</b></div>
+      <div class="ligne-prix"><span>Visible par tout le monde</span><b>${fc(prixPro('dossier_public_trimestre'))} / 3 mois · ${fc(prixPro('dossier_public_annee'))} / an</b></div>
+      <p class="doux petit">Pendant toute la durée de la formule, vous pourrez envoyer votre dossier à toutes les annonces de l'espace Affaires.</p>
+      ${enAttente ? '<div class="badge en_attente">Demande envoyée · en attente de paiement</div><p class="doux petit">Dès que l\'administrateur aura reçu votre paiement, vous pourrez envoyer votre dossier.</p>' : '<button class="btn plein" id="activer-dossier">Activer mon dossier</button>'}
+      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Plus tard</button>`);
+    $('#activer-dossier')?.addEventListener('click', () => modaleFormule(['dossier_recruteurs', 'dossier_public'], 'Activer mon dossier'));
+    return;
+  }
+  ouvrirModale(`<h2 style="margin-top:0">📨 Envoyer mon dossier</h2>
+    <p class="doux petit">Pour « <b>${esc(a.titre)}</b> »${a.profils?.nom_complet ? ' · ' + esc(a.profils.nom_complet) : ''}. L'annonceur pourra consulter votre dossier complet (CV, expériences, photos) et vous écrire. Votre téléphone n'est pas affiché.</p>
+    <label for="msg-cand">Message (facultatif)</label>
+    <textarea id="msg-cand" rows="4" maxlength="1000" placeholder="${a.categorie === 'appel_offres' ? 'Ex. : Bonjour, nous pouvons réaliser ce travail. Notre proposition…' : 'Ex. : Bonjour, ce poste m\'intéresse. J\'ai déjà travaillé…'}"></textarea>
+    <button class="btn plein" id="ok-cand" style="margin-top:10px">Envoyer mon dossier</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  $('#ok-cand').onclick = async () => {
+    const b = $('#ok-cand'); b.disabled = true;
+    const { error } = await sb.from('candidatures').insert({ annonce_id: a.id, candidat_id: uid, message: $('#msg-cand').value.trim() || null });
+    if (error) {
+      b.disabled = false;
+      if (error.code === '23505') { fermerModale(); return toast('Vous avez déjà envoyé votre dossier pour cette annonce.'); }
+      return erreur(error);
+    }
+    fermerModale(); toast('✓ Dossier envoyé. Vous serez prévenu de la réponse.'); router();
+  };
+}
+async function vueCandidatures(param) {
+  chargement();
+  const uid = etat.session.user.id;
+  const { data, error } = await sb.from('candidatures').select('*, profils!candidat_id(nom_complet, photo_path), annonces(id, titre, categorie, auteur_id, date_limite, profils!auteur_id(nom_complet))').order('cree_le', { ascending: false });
+  if (error) throw error;
+  const recues = (data || []).filter((c) => c.annonces?.auteur_id === uid && (!param || c.annonce_id === param));
+  const envoyees = (data || []).filter((c) => c.candidat_id === uid && !param);
+  // L'annonceur ouvre la liste : les nouveaux dossiers passent en « vu »
+  const nouvelles = recues.filter((c) => c.statut === 'envoyee').map((c) => c.id);
+  if (nouvelles.length) sb.from('candidatures').update({ statut: 'vue' }).in('id', nouvelles).then(() => {});
+  const groupes = {};
+  recues.forEach((c) => { (groupes[c.annonce_id] ||= { a: c.annonces, l: [] }).l.push(c); });
+  const badge = (st) => `<span class="badge ${STATUTS_CAND[st]?.[1] || ''}">${STATUTS_CAND[st]?.[0] || st}</span>`;
+  vue.innerHTML = `<div id="page-cand">
+    <div class="tete-affaires"><h1 style="margin:0">${param ? 'Dossiers reçus' : 'Mes candidatures'}</h1><div class="boutons"><a class="btn secondaire petit" href="#/affaires/mes">Mes annonces</a><a class="btn secondaire petit" href="#/affaires">Affaires</a></div></div>
+    <h2>📥 Dossiers reçus</h2>
+    ${Object.values(groupes).map(({ a, l }) => `<div class="carte">
+      <div class="annonce-cat">${(CATEGORIES_AFFAIRES[a?.categorie] || ['💼'])[0]} ${esc(a?.titre || 'Annonce')}</div>
+      ${l.map((c) => `<div class="ligne-cand" data-cand="${c.id}">
+        ${avatar(c.profils?.nom_complet, c.profils?.photo_path)}
+        <div class="cand-texte"><b>${esc(c.profils?.nom_complet || 'Membre')}</b> ${badge(c.statut === 'envoyee' ? 'vue' : c.statut)}<div class="doux petit">${momentPrecis(c.cree_le)}</div>
+          ${c.message ? `<p class="petit" style="margin:6px 0 0">${texteRiche(c.message)}</p>` : ''}
+          <div class="boutons" style="margin-top:8px"><a class="btn petit" href="#/cv/${c.candidat_id}">📄 Voir le dossier</a><a class="btn secondaire petit" href="#/messages/${c.candidat_id}">✉ Écrire</a>
+            ${c.statut !== 'retenue' ? '<button class="btn secondaire petit" data-statut="retenue">✓ Retenir</button>' : ''}${c.statut !== 'non_retenue' ? '<button class="btn secondaire petit" data-statut="non_retenue">Non retenu</button>' : ''}</div>
+        </div></div>`).join('')}
+    </div>`).join('') || `<div class="vide"><span class="grand">📥</span>${param ? 'Aucun dossier reçu pour cette annonce pour le moment.' : 'Aucun dossier reçu. Publiez un appel d\'offres ou une offre d\'emploi dans l\'espace Affaires.'}</div>`}
+    ${param ? '' : `<h2>📤 Dossiers envoyés</h2>
+    ${envoyees.map((c) => `<div class="carte ligne-formule" data-cand="${c.id}">
+      <div><b>${esc(c.annonces?.titre || 'Annonce supprimée')}</b><div class="doux petit">${(CATEGORIES_AFFAIRES[c.annonces?.categorie] || ['', ''])[1]}${c.annonces?.profils?.nom_complet ? ' · ' + esc(c.annonces.profils.nom_complet) : ''} · envoyé ${momentPrecis(c.cree_le)}</div></div>
+      <div class="droite-formule">${badge(c.statut)}${['envoyee', 'vue'].includes(c.statut) ? '<button class="btn secondaire petit" data-retirer>Retirer</button>' : ''}</div>
+    </div>`).join('') || '<div class="vide"><span class="grand">📤</span>Vous n\'avez pas encore envoyé votre dossier.<br><a class="btn petit" href="#/affaires/offre_emploi" style="margin-top:10px">Voir les offres d\'emploi</a></div>'}`}</div>`;
+  $('#page-cand').onclick = async (e) => {
+    const ligne = e.target.closest('[data-cand]'); if (!ligne) return;
+    const st = e.target.closest('[data-statut]');
+    if (st) {
+      const { error: e2 } = await sb.from('candidatures').update({ statut: st.dataset.statut }).eq('id', ligne.dataset.cand);
+      if (e2) return erreur(e2);
+      toast(st.dataset.statut === 'retenue' ? '✓ Dossier retenu : le candidat est prévenu.' : 'Le candidat est prévenu.'); return vueCandidatures(param);
+    }
+    if (e.target.closest('[data-retirer]')) {
+      const { error: e2 } = await sb.from('candidatures').delete().eq('id', ligne.dataset.cand);
+      if (e2) return erreur(e2);
+      toast('Candidature retirée.'); vueCandidatures(param);
+    }
+  };
+}
 async function vueMesAnnonces() {
   chargement();
-  const { data, error } = await sb.from('annonces').select('*').eq('auteur_id', etat.session.user.id).order('cree_le', { ascending: false });
+  const { data, error } = await sb.from('annonces').select('*, candidatures(count)').eq('auteur_id', etat.session.user.id).order('cree_le', { ascending: false });
   if (error) throw error;
   vue.innerHTML = `
     <div class="tete-affaires"><h1 style="margin:0">Mes annonces</h1><div class="boutons"><a class="btn secondaire petit" href="#/affaires">← Affaires</a><button class="btn petit" id="nouvelle-annonce">＋ Publier</button></div></div>
-    <div id="liste-annonces" class="grille-annonces">${(data || []).map((a) => carteAnnonce(a, true)).join('') || '<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Vous n\'avez pas encore publié d\'annonce.</div>'}</div>`;
+    <div id="liste-annonces" class="grille-annonces">${(data || []).map((a) => carteAnnonce(a, true, { nbCand: a.candidatures?.[0]?.count || 0 })).join('') || '<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Vous n\'avez pas encore publié d\'annonce.</div>'}</div>`;
   $('#nouvelle-annonce').onclick = () => formulaireAnnonce();
   $('#liste-annonces').onclick = async (e) => {
     const carte = e.target.closest('[data-annonce]'); if (!carte) return;
@@ -4040,6 +4136,7 @@ function formulaireAnnonce(a = null, categorie = null) {
     <h2 style="margin-top:0">${a ? 'Modifier l\'annonce' : 'Publier une annonce'}</h2>
     <label>Catégorie</label>
     <select id="an-cat">${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<option value="${k}" ${k === cat ? 'selected' : ''}>${i} ${n}</option>`).join('')}</select>
+    <p class="doux petit" id="an-cat-aide" style="margin-top:6px"></p>
     <label for="an-titre">Titre</label>
     <input id="an-titre" maxlength="150" value="${esc(a?.titre || '')}" placeholder="Ex. : Recherche comptable · Vente de terrain à Kinsuka">
     <label for="an-desc">Description</label>
@@ -4058,6 +4155,8 @@ function formulaireAnnonce(a = null, categorie = null) {
     <p class="doux petit">On vous contacte par la messagerie de MongongoWay : votre numéro n'est jamais affiché.${estAdmin() ? '' : ' Votre annonce est publiée après validation par l\'administrateur.'}</p>
     <button class="btn plein" id="ok-annonce">${a ? 'Enregistrer' : estAdmin() ? 'Publier' : 'Envoyer pour validation'}</button>
     <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  const aideCat = () => { $('#an-cat-aide').textContent = CATEGORIES_AFFAIRES[$('#an-cat').value]?.[2] || ''; };
+  $('#an-cat').onchange = aideCat; aideCat();
   const photos = a ? null : selecteurPhotos($('#an-photos'), $('#an-apercu'));
   $('#ok-annonce').onclick = async () => {
     const titre = $('#an-titre').value.trim(), description = $('#an-desc').value.trim();
@@ -4094,7 +4193,7 @@ async function changerPhotoProfil(f) {
   const uid = etat.session.user.id;
   const chemin = `${uid}/${Date.now()}.jpg`;
   toast('Envoi de la photo…');
-  const up = await sb.storage.from('avatars').upload(chemin, fichier, { contentType: fichier.type || 'image/jpeg', upsert: true });
+  const up = await sb.storage.from('avatars').upload(chemin, fichier, { contentType: fichier.type || 'image/jpeg' });
   if (up.error) throw up.error;
   const ancienne = etat.profil?.photo_path;
   const { error } = await sb.from('profils').update({ photo_path: chemin }).eq('id', uid);
@@ -4361,7 +4460,7 @@ function modaleFormule(genres, titre = 'Choisir une formule') {
     const { error } = await sb.from('abonnements_pro').insert({ profil_id: etat.session.user.id, formule: $('input[name=formule]:checked').value, telephone_paiement: $('#tel-formule').value.trim() || null });
     if (error) { b.disabled = false; return erreur(error); }
     fermerModale(); toast('✓ Demande envoyée. L\'administrateur vous contactera pour le paiement.');
-    if (location.hash.startsWith('#/formules')) vueFormules(); else if (location.hash.startsWith('#/pro')) vuePro(); else if (location.hash.startsWith('#/recruteur')) vueRecruteur();
+    if (location.hash.startsWith('#/formules')) vueFormules(); else if (location.hash.startsWith('#/pro')) vuePro(); else if (location.hash.startsWith('#/recruteur')) vueRecruteur(); else if (location.hash.startsWith('#/affaires')) router();
   };
 }
 async function vueFormules() {
@@ -5056,7 +5155,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
@@ -5077,6 +5176,7 @@ async function vueNotifications() {
     if (n.genre === 'appel' && n.acteur_id) { location.hash = `#/messages/${n.acteur_id}`; return; }
     if (n.genre === 'abonnement' || n.genre === 'echeance') { location.hash = '#/formules'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
+    if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
     if (n.publication_id) {
       try { sessionStorage.setItem('mw-cible', n.publication_id); } catch (_) {}
       location.hash = n.publications?.type === 'evenement' ? '#/accueil/evenements' : '#/accueil/actualites';
@@ -5471,7 +5571,8 @@ sb.auth.onAuthStateChange((evenement, session) => {
   if (!ouv) return;
   const debut = performance.now();
   const dejaVu = ouv.classList.contains('deja');
-  const duree = dejaVu ? 0 : matchMedia('(prefers-reduced-motion: reduce)').matches ? 700 : 2300;
+  // La devise est entièrement visible à 2,1 s (0 s si animations réduites) et reste au moins 4 secondes
+  const duree = dejaVu ? 0 : matchMedia('(prefers-reduced-motion: reduce)').matches ? 4000 : 6200;
   let fini = false;
   const fermer = () => {
     if (fini) return; fini = true;
@@ -5480,9 +5581,9 @@ sb.auth.onAuthStateChange((evenement, session) => {
     setTimeout(() => ouv.remove(), 600);
   };
   const quandPret = () => setTimeout(fermer, Math.max(0, duree - (performance.now() - debut)));
-  // Prête = la première page affichée (ou au plus tard 6 secondes, même sans réseau)
+  // Prête = la première page affichée (ou au plus tard 3 s après la durée prévue, même sans réseau)
   const obs = new MutationObserver(() => { if (vue.children.length && !vue.querySelector('.chargement')) { obs.disconnect(); quandPret(); } });
   obs.observe(vue, { childList: true, subtree: true });
-  setTimeout(fermer, 6000);
-  ouv.addEventListener('click', () => { if (performance.now() - debut > 900) fermer(); });
+  setTimeout(fermer, duree + 3000);
+  ouv.addEventListener('click', () => { if (performance.now() - debut > duree) fermer(); });
 })();

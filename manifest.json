@@ -2,7 +2,7 @@
   "id": "./",
   "name": "MongongoWay",
   "short_name": "MongongoWay",
-  "description": "La plateforme de la musique et des affaires des enfants de Dieu",
+  "description": "Se rassembler en tant que croyants, louer, travailler et entreprendre ensemble",
   "start_url": "./#/accueil",
   "scope": "./",
   "display": "standalone",
