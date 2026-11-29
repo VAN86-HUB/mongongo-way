@@ -2281,7 +2281,9 @@ async function vueAdmin(onglet = 'artistes') {
     };
   }
   if (onglet === 'formules') {
-    const { data: ab } = await sb.from('abonnements_pro').select('*, profils(nom_complet, telephone)').in('statut', ['demande', 'actif']).order('cree_le', { ascending: false });
+    // Deux liens vers « profils » (le membre et l'administrateur qui active) : on précise lequel
+    const { data: ab, error: errAb } = await sb.from('abonnements_pro').select('*, profils!profil_id(nom_complet, telephone)').in('statut', ['demande', 'actif']).order('cree_le', { ascending: false });
+    if (errAb) erreur(errAb);
     const dem = (ab || []).filter((a) => a.statut === 'demande'), act = (ab || []).filter((a) => a.statut === 'actif');
     zone.innerHTML = `<h3>Demandes à encaisser (${dem.length})</h3>
       ${dem.map((a) => `<div class="carte"><b>${esc(a.profils?.nom_complet || 'Membre')}</b> · ${esc(FORMULES_PRO[a.formule]?.libelle || a.formule)} · ${FORMULES_PRO[a.formule]?.duree || ''}
