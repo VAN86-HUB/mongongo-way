@@ -33,7 +33,8 @@ const etat = {
   historique: [],    // titres déjà joués (bouton précédent)
   finAbo: null       // fin de l'abonnement en cours
 };
-const estAbonne = () => !!etat.finAbo && new Date(etat.finAbo) > new Date();
+// L'administrateur a toujours accès à tout (écoute dans l'ordre, albums, clips à la suite, téléchargements)
+const estAbonne = () => estAdmin() || (!!etat.finAbo && new Date(etat.finAbo) > new Date());
 const FORMULES = {
   trimestriel: { nom: '3 mois', cle: 'abonnement_trimestriel', defaut: 15 },
   annuel: { nom: '1 an', cle: 'abonnement_annuel', defaut: 25 }
@@ -166,9 +167,9 @@ async function chargerProfil() {
     sb.rpc('fin_abonnement')
   ]);
   etat.finAbo = finAbo || null;
-  majModeLecture();
   etat.profil = profil;
   etat.artiste = artiste;
+  majModeLecture();
   etat.tarifs = Object.fromEntries((tarifs || []).map((t) => [t.cle, t]));
 }
 
@@ -2085,7 +2086,7 @@ async function vueProfil() {
     </div>
     <div class="menu">
       <a href="#/membre/${etat.session.user.id}"><span>⭐ Mon profil <span class="doux petit">· publications, priorités</span></span></a>
-      <a href="#/abonnement">${estAbonne() ? `Mon abonnement · jusqu'au ${dateCourte(etat.finAbo)}` : 'S\'abonner'}</a>
+      <a href="#/abonnement">${estAdmin() ? 'Premium · accès complet (administrateur)' : estAbonne() ? `Mon abonnement · jusqu'au ${dateCourte(etat.finAbo)}` : 'S\'abonner'}</a>
       <a href="#/pro"><span>Mon profil professionnel <span class="doux petit">· CV pour les recruteurs</span></span></a>
       <a href="#/notifications">Notifications</a>
       <a href="#/messages">Mes messages</a>
@@ -2693,7 +2694,7 @@ async function vueAbonnement() {
   vue.innerHTML = `
     <div class="banniere">
       <h1>Abonnement Premium</h1>
-      <p>${abo ? `Votre abonnement est actif jusqu'au <b>${dateCourte(etat.finAbo)}</b>.` : 'Sans abonnement : écoute gratuite en lecture aléatoire, téléchargements payants.'}</p>
+      <p>${estAdmin() && !etat.finAbo ? 'En tant qu\'administrateur, vous avez accès à tout : écoute dans l\'ordre, albums, clips à la suite et téléchargements.' : abo ? `Votre abonnement est actif jusqu'au <b>${dateCourte(etat.finAbo)}</b>.` : 'Sans abonnement : écoute gratuite en lecture aléatoire, téléchargements payants.'}</p>
     </div>
     <div class="carte">
       <h3>Avec Premium</h3>
