@@ -87,6 +87,12 @@ function urlPochette(path) {
   if (!path) return '';
   return sb.storage.from('pochettes').getPublicUrl(path).data.publicUrl;
 }
+// Photo de profil (ou initiale si pas de photo)
+const urlPhotoProfil = (path) => (path ? sb.storage.from('avatars').getPublicUrl(path).data.publicUrl : '');
+function avatar(nom, photo, classe = 'avatar petit-avatar') {
+  const u = urlPhotoProfil(photo);
+  return `<div class="${classe}">${u ? `<img src="${esc(u)}" alt="" loading="lazy">` : esc((nom || '?').trim().charAt(0).toUpperCase())}</div>`;
+}
 function imgPochette(path, classe = 'pochette') {
   const u = urlPochette(path);
   return u ? `<img class="${classe}" src="${esc(u)}" alt="" loading="lazy">` : `<div class="${classe}"></div>`;
@@ -173,6 +179,9 @@ const routes = {
   soutien: vueSoutien,
   a: vuePageArtiste,
   album: vueAlbum,
+  archives: vueArchives,
+  affaires: vueAffaires,
+  formules: vueFormules,
   appel: vueAppel,
   fil: vueFil,
   messages: vueMessages,
@@ -222,7 +231,7 @@ window.addEventListener('hashchange', router);
 
 // ---------- À chaque ouverture, l'application commence par l'Accueil ----------
 // Sauf si on l'ouvre par un lien précis (chanson partagée, notification, direct, profil…).
-const LIENS_PRECIS = /^#\/(titre|direct|appel|a|album|membre|messages|notifications|accueil|fil|cv|deposer)\/./;
+const LIENS_PRECIS = /^#\/(titre|direct|appel|affaires|formules|a|album|membre|messages|notifications|accueil|fil|cv|deposer)\/./;
 const DEPUIS_NOTIF = /^#\/(notifications|admin)/;
 let ouvertureFraiche = false;
 (function ouvrirSurAccueil() {
@@ -2002,10 +2011,14 @@ function lireDuree(fichier) {
 async function vueProfil() {
   await chargerProfil();
   const p = etat.profil || {};
-  const initiale = (p.nom_complet || '?').trim().charAt(0).toUpperCase();
+  const { data: naiss } = await sb.from('naissances').select('date_naissance, affichage').eq('profil_id', p.id).maybeSingle();
   vue.innerHTML = `
     <div class="profil-tete">
-      <div class="avatar">${esc(initiale)}</div>
+      <button class="photo-profil" id="changer-photo" title="Changer ma photo de profil">
+        ${avatar(p.nom_complet, p.photo_path, 'avatar')}
+        <span class="photo-crayon">📷</span>
+      </button>
+      <input type="file" id="fichier-photo" accept="image/*" class="cache">
       <div>
         <h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
         <div class="doux">${esc(p.telephone || '')}${estAdmin() ? ' · <span style="color:var(--or)">Administrateur</span>' : ''}</div>
@@ -2020,21 +2033,38 @@ async function vueProfil() {
       <a href="#/artiste">${etat.artiste ? 'Mon espace artiste' : 'Devenir artiste'}</a>
       <a href="#/recruteur">Espace recruteur <span class="doux petit">· trouver des candidats</span></a>
       ${estAdmin() ? '<a href="#/admin"><span>Administration <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
+      <a href="#/formules">Mes formules <span class="doux petit">· dossier et recruteur</span></a>
+      <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
+      <a href="#/archives">Mes événements passés <span class="doux petit">· archives et récits</span></a>
       <button id="modif-nom">Modifier mon nom</button>
+      <button id="modif-naissance">Date de naissance <span class="doux" id="naiss-actuelle">${naiss ? esc(dateNaissanceTexte(naiss)) : 'à renseigner'}</span></button>
       <button id="choix-theme">Apparence <span class="doux" id="theme-actuel">${themeActuel() === 'jour' ? '☀ Jour' : '☾ Nuit'}</span></button>
       <button id="installer" class="cache">Installer l'application sur ce téléphone</button>
       <button id="deconnexion" style="color:var(--rouge)">Se déconnecter</button>
+    </div>
+    <div class="liens-legaux">
+      <a href="confidentialite.html" target="_blank" rel="noopener">Confidentialité</a> ·
+      <button class="lien-bouton" id="supprimer-compte">Supprimer mon compte</button>
     </div>
     <div class="apropos">
       <img src="icon-192.png" width="40" height="40" alt="" style="border-radius:10px"><br>
       <b style="color:var(--texte)">MongongoWay</b> · version 1.0<br>
       La plateforme de la musique et des affaires des enfants de Dieu<br>
-      Conçue et développée par <b style="color:var(--texte)">Ingénieur Van MUFWAR</b>
+      Conception : <b style="color:var(--texte)">Danny Tshiamalenge</b><br>
+      Développé par <b style="color:var(--texte)">BVM</b>
     </div>`;
+  $('#changer-photo').onclick = () => $('#fichier-photo').click();
+  $('#fichier-photo').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try { await changerPhotoProfil(f); vueProfil(); } catch (err) { erreur(err); }
+  };
+  $('#modif-naissance').onclick = () => formulaireNaissance(naiss, () => vueProfil());
 
   majAlertesAdmin();
   $('#choix-theme').onclick = () => { basculerTheme(); $('#theme-actuel').textContent = themeActuel() === 'jour' ? '☀ Jour' : '☾ Nuit'; };
   $('#deconnexion').onclick = async () => { audio.pause(); await sb.auth.signOut(); };
+  $('#supprimer-compte').onclick = demanderSuppressionCompte;
   $('#modif-nom').onclick = () => {
     ouvrirModale(`
       <h2 style="margin-top:0">Modifier mon nom</h2>
@@ -2141,6 +2171,10 @@ async function vueAdmin(onglet = 'artistes') {
     sb.from('publications').select('*, profils!auteur_id(nom_complet, telephone)').eq('statut', 'en_attente').order('cree_le'),
     sb.from('recruteurs').select('*, profils(nom_complet, telephone)').order('cree_le', { ascending: false })
   ]);
+  const [{ count: nbAnnonces }, { count: nbFormules }] = await Promise.all([
+    sb.from('annonces').select('*', { count: 'exact', head: true }).eq('statut', 'en_attente'),
+    sb.from('abonnements_pro').select('*', { count: 'exact', head: true }).eq('statut', 'demande')
+  ]);
   const recAttente = (recruteursTous || []).filter((r) => r.statut === 'en_attente');
 
   vue.innerHTML = `
@@ -2149,13 +2183,15 @@ async function vueAdmin(onglet = 'artistes') {
     <div class="chiffres">
       <div class="chiffre"><b>${nbMembres ?? 0}</b><span>membres</span></div>
       <div class="chiffre"><b>${nbPublies ?? 0}</b><span>titres publiés</span></div>
-      <div class="chiffre"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length}</b><span>à valider</span></div>
+      <div class="chiffre"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0)}</b><span>à valider</span></div>
     </div>
     <div class="onglets" style="margin-top:0">
       <button data-o="artistes" class="${onglet === 'artistes' ? 'actif' : ''}">Artistes (${artistes?.length || 0})</button>
       <button data-o="titres" class="${onglet === 'titres' ? 'actif' : ''}">Titres (${titres?.length || 0})</button>
       <button data-o="publications" class="${onglet === 'publications' ? 'actif' : ''}">Publications (${pubsAttente?.length || 0})</button>
       <button data-o="recruteurs" class="${onglet === 'recruteurs' ? 'actif' : ''}">Recruteurs (${recAttente.length})</button>
+      <button data-o="annonces" class="${onglet === 'annonces' ? 'actif' : ''}">Annonces (${nbAnnonces || 0})</button>
+      <button data-o="formules" class="${onglet === 'formules' ? 'actif' : ''}">Formules (${nbFormules || 0})</button>
       <button data-o="membres" class="${onglet === 'membres' ? 'actif' : ''}">Membres</button>
       <button data-o="ecoutes" class="${onglet === 'ecoutes' ? 'actif' : ''}">Écoutes</button>
       <button data-o="soutiens" class="${onglet === 'soutiens' ? 'actif' : ''}">Soutiens</button>
@@ -2167,6 +2203,40 @@ async function vueAdmin(onglet = 'artistes') {
   majAlertesAdmin();
   const zone = $('#admin-contenu');
 
+  if (onglet === 'annonces') {
+    const { data: ann } = await sb.from('annonces').select('*, profils!auteur_id(nom_complet, telephone, photo_path)').eq('statut', 'en_attente').order('cree_le');
+    zone.innerHTML = ann?.length ? ann.map((a) => `<div class="carte">${carteAnnonce(a).replace('<article class="carte annonce"', '<article class="annonce"')}
+        <div class="doux petit">${esc(a.profils?.telephone || '')} · envoyée le ${dateCourte(a.cree_le)}</div>
+        <div class="boutons" style="margin-top:10px"><button class="btn petit" data-annonce-ok="${a.id}">✓ Publier</button><button class="btn danger petit" data-annonce-refus="${a.id}">Refuser</button></div></div>`).join('')
+      : '<div class="vide">Aucune annonce en attente.</div>';
+    zone.onclick = async (e) => {
+      const ok = e.target.closest('[data-annonce-ok]'), ko = e.target.closest('[data-annonce-refus]');
+      if (!ok && !ko) return;
+      let motif = null;
+      if (ko) { motif = prompt('Motif du refus (facultatif) :', '') ?? null; if (motif === null) return; }
+      const { error } = await sb.from('annonces').update(ok ? { statut: 'publie' } : { statut: 'refuse', motif_refus: motif || null }).eq('id', (ok || ko).dataset[ok ? 'annonceOk' : 'annonceRefus']);
+      if (error) return erreur(error);
+      toast(ok ? 'Annonce publiée.' : 'Annonce refusée.'); vueAdmin('annonces');
+    };
+  }
+  if (onglet === 'formules') {
+    const { data: ab } = await sb.from('abonnements_pro').select('*, profils(nom_complet, telephone)').in('statut', ['demande', 'actif']).order('cree_le', { ascending: false });
+    const dem = (ab || []).filter((a) => a.statut === 'demande'), act = (ab || []).filter((a) => a.statut === 'actif');
+    zone.innerHTML = `<h3>Demandes à encaisser (${dem.length})</h3>
+      ${dem.map((a) => `<div class="carte"><b>${esc(a.profils?.nom_complet || 'Membre')}</b> · ${esc(FORMULES_PRO[a.formule]?.libelle || a.formule)} · ${FORMULES_PRO[a.formule]?.duree || ''}
+        <div class="doux petit">${fc(a.montant)} · Mobile Money : ${esc(a.telephone_paiement || a.profils?.telephone || '—')} · demandée le ${dateCourte(a.cree_le)}</div>
+        <div class="boutons" style="margin-top:10px"><button class="btn petit" data-activer="${a.id}">✓ Paiement reçu · activer</button><button class="btn danger petit" data-refuser-formule="${a.id}">Refuser</button></div></div>`).join('') || '<div class="vide petit">Aucune demande.</div>'}
+      <h3>Formules actives (${act.length})</h3>
+      ${act.map((a) => `<div class="ligne-formule"><div><b>${esc(a.profils?.nom_complet || 'Membre')}</b><div class="doux petit">${esc(FORMULES_PRO[a.formule]?.libelle || a.formule)} · ${fc(a.montant)}</div></div><span class="badge publie">jusqu'au ${dateCourte(a.fin)}</span></div>`).join('') || '<div class="vide petit">Aucune formule active.</div>'}`;
+    zone.onclick = async (e) => {
+      const ok = e.target.closest('[data-activer]'), ko = e.target.closest('[data-refuser-formule]');
+      if (!ok && !ko) return;
+      (ok || ko).disabled = true;
+      const { error } = ok ? await sb.rpc('activer_abonnement_pro', { p_id: ok.dataset.activer }) : await sb.rpc('refuser_abonnement_pro', { p_id: ko.dataset.refuserFormule });
+      if (error) { (ok || ko).disabled = false; return erreur(error); }
+      toast(ok ? '✓ Formule activée : le membre est prévenu.' : 'Demande refusée.'); vueAdmin('formules');
+    };
+  }
   if (onglet === 'artistes') {
     zone.innerHTML = artistes?.length ? artistes.map((a) => `
       <div class="carte">
@@ -2575,7 +2645,30 @@ async function vueAbonnement() {
         <div style="flex:1"><h3>${f.nom}</h3><div class="doux petit">${montant(prix)}${parMois}</div></div>
         <button class="btn petit" data-formule="${k}">${abo ? 'Prolonger' : 'S\'abonner'}</button>
       </div>`;
-    }).join('')}`;
+    }).join('')}
+    <h2>Dossier professionnel et recrutement</h2>
+    <div class="grille-formules">
+      <div class="carte formule">
+        <h3>💼 Je cherche un emploi</h3>
+        <p class="doux petit">Votre dossier (CV, photos, compétences) est en « Moi uniquement » par défaut. Rendez-le visible :</p>
+        <div class="ligne-prix"><span>Par les recruteurs</span><b>${fc(prixPro('dossier_recruteurs_trimestre'))} / 3 mois · ${fc(prixPro('dossier_recruteurs_annee'))} / an</b></div>
+        <div class="ligne-prix"><span>Par tout le monde</span><b>${fc(prixPro('dossier_public_trimestre'))} / trimestre · ${fc(prixPro('dossier_public_annee'))} / an</b></div>
+        <a class="btn secondaire plein" href="#/pro" style="margin-top:10px">Mon dossier professionnel</a>
+      </div>
+      <div class="carte formule">
+        <h3>🔎 Je recrute</h3>
+        <p class="doux petit">Consultez les dossiers des candidats et contactez-les par message (recruteur validé par l'administrateur) :</p>
+        <div class="ligne-prix"><span>1 semaine</span><b>${fc(prixPro('recruteur_semaine'))}</b></div>
+        <div class="ligne-prix"><span>1 mois</span><b>${fc(prixPro('recruteur_mois'))}</b></div>
+        <a class="btn secondaire plein" href="#/recruteur" style="margin-top:10px">Espace recruteur</a>
+      </div>
+    </div>
+    <div class="carte">
+      <h3>💼 Espace Affaires · gratuit pour tous les membres</h3>
+      ${['📢 Appels d\'offres', '🧑‍💼 Offres d\'emploi', '🎓 Expertise et conseils', '🏗 Marchés et services', '🛒 Ventes et achats'].map((x) => `<div style="display:flex;gap:10px;margin-top:8px"><span style="color:var(--or)">✓</span><span>${x}</span></div>`).join('')}
+      <a class="btn plein" href="#/affaires" style="margin-top:12px">Ouvrir l'espace Affaires</a>
+    </div>
+    <p class="doux petit">Les formules du dossier et du recruteur sont un soutien aux concepteurs. À l'échéance, un rappel est envoyé et le dossier repasse en « Moi uniquement ».</p>`;
   vue.querySelectorAll('[data-formule]').forEach((b) => b.onclick = () => {
     const k = b.dataset.formule;
     modalePaiement({ titre: `Abonnement ${FORMULES[k].nom}`, prix_telechargement: prixFormule(k), devise: 'USD' }, 'abonnement');
@@ -2622,8 +2715,8 @@ async function vueFil(onglet = 'actualites') {
   const [{ data: pubs, error }, { data: mesJaimes }, { data: nouveautes }, , { data: enCoursDirect }] = await Promise.all([
     (type === 'evenement'
       // Un événement disparaît à minuit, juste après sa date (il reste visible toute la journée de l'événement)
-      ? sb.from('publications').select('*, profils!auteur_id(nom_complet), categories_billets(id, nom, prix, devise, ordre)').eq('type', type).gte('evt_date', debutDuJour().toISOString())
-      : sb.from('publications').select('*, profils!auteur_id(nom_complet)').eq('type', type))
+      ? sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), categories_billets(id, nom, prix, devise, ordre)').eq('type', type).gte('evt_date', debutDuJour().toISOString())
+      : sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), evenement:publications!evenement_id(evt_titre, evt_date, evt_lieu)').eq('type', type))
       .or(`statut.eq.publie,auteur_id.eq.${uid}`)
       .order(type === 'evenement' ? 'evt_date' : 'cree_le', { ascending: type === 'evenement' }).limit(200),
     sb.from('publication_jaimes').select('publication_id').eq('profil_id', uid),
@@ -2655,12 +2748,13 @@ async function vueFil(onglet = 'actualites') {
   vue.innerHTML = `
     ${estAdmin() ? '<div id="alerte-admin"></div><div id="zone-notif-accueil"></div>' : ''}
     <div id="zone-directs"></div>
+    ${type === 'message' ? '<div id="zone-anniv"></div>' : ''}
     ${ongletsFil(type === 'message' ? 'actualites' : 'evenements', nbAutreOnglet, directEnCours)}
     ${liste.filter(estNouveau).length ? `<div class="bandeau-nouveautes">✦ <b>${liste.filter(estNouveau).length}</b> ${type === 'message' ? (liste.filter(estNouveau).length > 1 ? 'nouvelles actualités' : 'nouvelle actualité') : (liste.filter(estNouveau).length > 1 ? 'nouveaux événements' : 'nouvel événement')} depuis votre dernière visite</div>` : ''}
     ${type === 'message' ? `
     <form class="carte composeur" id="form-pub">
       <div style="display:flex;gap:12px">
-        <div class="avatar petit-avatar">${esc((etat.profil?.nom_complet || '?').charAt(0).toUpperCase())}</div>
+        ${avatar(etat.profil?.nom_complet, etat.profil?.photo_path)}
         <textarea id="pub-texte" maxlength="3000" placeholder="Partagez une nouvelle, un témoignage, une parole…" style="min-height:70px"></textarea>
       </div>
       <div id="pub-apercu" class="apercu-photos"></div>
@@ -2670,7 +2764,10 @@ async function vueFil(onglet = 'actualites') {
       </div>
       ${estAdmin() ? '' : '<p class="doux petit" style="margin:8px 0 0">Votre publication sera visible par tous après validation par l\'administrateur.</p>'}
     </form>` : `
-    <button class="btn plein" id="btn-annoncer" style="margin:0 0 14px">＋ Annoncer un événement</button>
+    <div class="deux-boutons" style="margin:0 0 14px">
+      <button class="btn" id="btn-annoncer">＋ Annoncer un événement</button>
+      <a class="btn secondaire" href="#/archives">📂 Mes archives<span class="pastille cache" id="nb-archives" style="margin-left:6px"></span></a>
+    </div>
     <form class="carte cache" id="form-evt">
       <h3>Nouvel événement</h3>
       <label for="evt-titre">Titre</label><input id="evt-titre" required maxlength="150" placeholder="Ex. Grand concert de louange">
@@ -2688,6 +2785,8 @@ async function vueFil(onglet = 'actualites') {
     <div id="fil">${html}</div>`;
 
   $$('[data-fil]').forEach((b) => b.onclick = () => { location.hash = `#/accueil/${b.dataset.fil}`; });
+  if (type === 'message') bandeauAnniversaires($('#zone-anniv'));
+  else compterArchives().then((n) => { const x = $('#nb-archives'); if (x && n) { x.textContent = n; x.classList.remove('cache'); } });
   if (estAdmin()) {
     majAlertesAdmin();
     if (notifPossibles() && Notification.permission === 'default') carteNotifications($('#zone-notif-accueil'));
@@ -2806,7 +2905,7 @@ async function vueFil(onglet = 'actualites') {
 
 function enteteAuteur(p) {
   return `<div class="pub-entete">
-    <div class="avatar petit-avatar">${esc((p.profils?.nom_complet || '?').charAt(0).toUpperCase())}</div>
+    ${avatar(p.profils?.nom_complet, p.profils?.photo_path)}
     <div style="flex:1;min-width:0"><a class="nom-auteur" href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'Membre')}</a><div class="doux petit">${momentPrecis(p.publie_le || p.cree_le)}${p.modifie_le ? ' · modifié' : ''}</div></div>
     ${boutonModifPub(p)}${boutonSupprPub(p)}
   </div>
@@ -2828,7 +2927,10 @@ function piedReactions(p, aimes) {
     <div class="zone-com cache"></div>`;
 }
 function cartePublication(p, aimes) {
-  return `<article class="carte pub" data-pub="${p.id}">
+  const anniv = p.anniversaire_de ? `<div class="pub-anniv">🎂 <b>Anniversaire</b> · ${dateCourte(p.anniversaire_jour)}</div>` : '';
+  const recit = p.evenement_id ? `<div class="pub-recit">📖 <b>Retour sur l'événement</b> · ${esc(p.evenement?.evt_titre || 'Événement')}${p.evenement?.evt_date ? ` · ${dateCourte(p.evenement.evt_date)}` : ''}${p.evenement?.evt_lieu ? ` · 📍 ${esc(p.evenement.evt_lieu)}` : ''}</div>` : '';
+  return `<article class="carte pub ${p.anniversaire_de ? 'carte-anniv' : ''} ${p.evenement_id ? 'carte-recit' : ''}" data-pub="${p.id}">
+    ${anniv}${recit}
     ${enteteAuteur(p)}
     ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
     ${galerie(p)}
@@ -3172,7 +3274,7 @@ async function vueMessages(autre) {
     <div id="resultats-dest" class="liste cache" style="margin-bottom:14px"></div>
     <div id="liste-convs" class="liste liste-simple">${(convs || []).map((c) => `
       <a class="ligne-titre conv ${c.non_lus ? 'non-lu' : ''}" href="#/messages/${c.autre_id}">
-        <div class="avatar petit-avatar">${esc((c.nom_complet || '?').charAt(0).toUpperCase())}</div>
+        ${avatar(c.nom_complet, c.photo_path)}
         <div class="lt-infos">
           <div class="lt-titre">${esc(c.nom_complet || 'Membre')}</div>
           <div class="lt-artiste">${c.dernier_de_moi ? 'Vous : ' : ''}${esc(c.dernier_contenu)}</div>
@@ -3186,12 +3288,12 @@ async function vueMessages(autre) {
     const q = e.target.value.trim(), zone = $('#resultats-dest');
     if (q.length < 2) { zone.classList.add('cache'); return; }
     t = setTimeout(async () => {
-      const { data, error: e2 } = await sb.from('profils').select('id, nom_complet').ilike('nom_complet', `%${q.replace(/[%_,()]/g, ' ')}%`)
+      const { data, error: e2 } = await sb.from('profils').select('id, nom_complet, photo_path').ilike('nom_complet', `%${q.replace(/[%_,()]/g, ' ')}%`)
         .neq('id', etat.session.user.id).order('nom_complet').limit(20);
       if (e2) return erreur(e2);
       zone.classList.remove('cache');
       zone.innerHTML = (data || []).map((m) => `
-        <a class="ligne-titre" href="#/messages/${m.id}"><div class="avatar petit-avatar">${esc((m.nom_complet || '?').charAt(0).toUpperCase())}</div>
+        <a class="ligne-titre" href="#/messages/${m.id}">${avatar(m.nom_complet, m.photo_path)}
         <div class="lt-infos"><div class="lt-titre">${esc(m.nom_complet || 'Membre')}</div></div><span class="btn petit">✉ Écrire</span></a>`).join('')
         || '<div class="vide" style="padding:14px">Aucun membre trouvé.</div>';
     }, 300);
@@ -3202,13 +3304,13 @@ async function vueConversation(autre) {
   const uid = etat.session.user.id;
   if (autre === uid) { location.hash = '#/messages'; return; }
   chargement();
-  const { data: p, error } = await sb.from('profils').select('id, nom_complet').eq('id', autre).maybeSingle();
+  const { data: p, error } = await sb.from('profils').select('id, nom_complet, photo_path').eq('id', autre).maybeSingle();
   if (error) throw error;
   if (!p) { vue.innerHTML = '<div class="vide">Membre introuvable.</div>'; return; }
   vue.innerHTML = `
     <div class="conv-entete">
       <a href="#/messages" class="lien-bouton" style="font-size:22px" title="Retour">‹</a>
-      <a href="#/membre/${p.id}" class="conv-qui"><div class="avatar petit-avatar">${esc((p.nom_complet || '?').charAt(0).toUpperCase())}</div><b>${esc(p.nom_complet || 'Membre')}</b></a>
+      <a href="#/membre/${p.id}" class="conv-qui">${avatar(p.nom_complet, p.photo_path)}<b>${esc(p.nom_complet || 'Membre')}</b></a>
       <button class="lien-bouton conv-appel" id="btn-appel-audio" title="Appel audio" aria-label="Appel audio">📞</button>
       <button class="lien-bouton conv-appel" id="btn-appel-video" title="Appel vidéo" aria-label="Appel vidéo">🎥</button>
       <button class="lien-bouton conv-suppr" id="btn-suppr-conv" title="Supprimer la conversation" aria-label="Supprimer la conversation">🗑</button>
@@ -3686,7 +3788,7 @@ async function appelEntrant(a) {
   if (!a || a.appele_id !== etat.session?.user?.id || a.statut !== 'sonne') return;
   if (Date.now() - new Date(a.cree_le).getTime() > DELAI_SONNERIE) return;
   if (appelEnCours) { if (appelEnCours.id !== a.id) sb.from('appels').update({ statut: 'manque' }).eq('id', a.id).then(() => {}); return; }
-  const { data: p } = await sb.from('profils').select('nom_complet').eq('id', a.appelant_id).maybeSingle();
+  const { data: p } = await sb.from('profils').select('nom_complet, photo_path').eq('id', a.appelant_id).maybeSingle();
   const c = { role: 'appele', id: a.id, autreId: a.appelant_id, nom: p?.nom_complet || 'Un membre', type: a.type };
   appelEnCours = c;
   ecranAppel(c);
@@ -3757,12 +3859,353 @@ async function vueAppel(id) {
   if (a) setTimeout(() => appelEntrant(a), 600);
 }
 
+// =========================================================
+// ENVOI DE PHOTOS (publications, récits, annonces)
+// =========================================================
+async function televerserPhotos(fichiers, bouton, prefixe = '') {
+  const uid = etat.session.user.id;
+  const chemins = [];
+  for (let i = 0; i < fichiers.length; i++) {
+    if (bouton) bouton.textContent = `Envoi des photos ${i + 1}/${fichiers.length}…`;
+    const f = fichiers[i];
+    if (f.size > 5 * 1024 * 1024) throw new Error('Une photo est trop lourde (5 Mo max.).');
+    const chemin = `${uid}/${prefixe}${Date.now()}-${i}.jpg`;
+    const { error } = await sb.storage.from('publications').upload(chemin, f, { contentType: f.type || 'image/jpeg', upsert: true });
+    if (error) { if (chemins.length) sb.storage.from('publications').remove(chemins); throw error; }
+    chemins.push(chemin);
+  }
+  return chemins;
+}
+
+// =========================================================
+// ARCHIVES : événements passés de l'auteur → récit (photos + texte) validé par l'administrateur
+// =========================================================
+async function evenementsArchives() {
+  const uid = etat.session.user.id;
+  const [{ data: evts }, { data: recits }] = await Promise.all([
+    sb.from('publications').select('id, evt_titre, evt_date, evt_lieu, images, image_path, statut').eq('type', 'evenement').eq('auteur_id', uid)
+      .eq('statut', 'publie').lt('evt_date', new Date().toISOString()).order('evt_date', { ascending: false }).limit(100),
+    sb.from('publications').select('id, evenement_id, statut, motif_refus, cree_le').eq('auteur_id', uid).not('evenement_id', 'is', null)
+  ]);
+  const parEvt = {};
+  (recits || []).forEach((r) => { if (!parEvt[r.evenement_id] || r.statut !== 'refuse') parEvt[r.evenement_id] = r; });
+  // Un événement quitte l'archive dès que son récit est publié
+  return (evts || []).map((e) => ({ ...e, recit: parEvt[e.id] || null })).filter((e) => e.recit?.statut !== 'publie');
+}
+async function compterArchives() {
+  try { return (await evenementsArchives()).filter((e) => !e.recit || e.recit.statut === 'refuse').length; } catch (_) { return 0; }
+}
+async function vueArchives() {
+  chargement();
+  const liste = await evenementsArchives();
+  vue.innerHTML = `
+    <h1>Mes événements passés</h1>
+    <p class="doux">Racontez comment s'est passé votre événement : ajoutez des photos et un texte. Après validation par l'administrateur, le récit est publié dans l'Actualité, et les membres peuvent le commenter.</p>
+    <div id="liste-archives">${liste.map((e) => `
+      <div class="carte archive" data-evt="${e.id}">
+        <div class="date-evt"><b>${new Date(e.evt_date).getDate()}</b><span>${new Date(e.evt_date).toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '')}</span></div>
+        <div style="flex:1;min-width:0">
+          <h3 style="margin:0">${esc(e.evt_titre)}</h3>
+          <div class="doux petit">${dateEvenement(e.evt_date)}${e.evt_lieu ? ' · 📍 ' + esc(e.evt_lieu) : ''}</div>
+          ${!e.recit ? '<button class="btn petit" data-raconter style="margin-top:10px">📖 Raconter l\'événement</button>'
+            : e.recit.statut === 'en_attente' ? '<div class="badge en_attente" style="margin-top:10px">Récit envoyé · en attente de validation</div>'
+            : `<div class="badge refuse" style="margin-top:10px">Récit refusé${e.recit.motif_refus ? ' : ' + esc(e.recit.motif_refus) : ''}</div><br><button class="btn petit" data-raconter style="margin-top:8px">📖 Raconter à nouveau</button>`}
+        </div>
+      </div>`).join('') || '<div class="vide"><span class="grand">📂</span>Aucun événement passé à raconter.<br><span class="petit">Vos événements apparaissent ici dès que leur date est passée.</span></div>'}</div>`;
+  $('#liste-archives').onclick = (ev) => {
+    const b = ev.target.closest('[data-raconter]');
+    if (!b) return;
+    const e = liste.find((x) => x.id === b.closest('[data-evt]').dataset.evt);
+    formulaireRecit(e);
+  };
+}
+function formulaireRecit(e) {
+  ouvrirModale(`
+    <h2 style="margin-top:0">📖 Raconter : ${esc(e.evt_titre)}</h2>
+    <p class="doux petit">${dateEvenement(e.evt_date)}${e.evt_lieu ? ' · 📍 ' + esc(e.evt_lieu) : ''}</p>
+    <label for="recit-texte">Comment s'est passé l'événement ?</label>
+    <textarea id="recit-texte" maxlength="3000" rows="6" placeholder="Le déroulement, les moments forts, les témoignages, les remerciements…"></textarea>
+    <label>Photos du déroulement (${MAX_PHOTOS} max.)</label>
+    <label class="lien-photo" style="display:inline-block;margin:0">📷 Choisir des photos<input type="file" id="recit-photos" accept="image/*" multiple class="cache"></label>
+    <div id="recit-apercu" class="apercu-photos"></div>
+    <button class="btn plein" id="ok-recit">${estAdmin() ? 'Publier dans l\'Actualité' : 'Envoyer pour validation'}</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  const photos = selecteurPhotos($('#recit-photos'), $('#recit-apercu'));
+  $('#ok-recit').onclick = async () => {
+    const texte = $('#recit-texte').value.trim();
+    const fichiers = photos.fichiers();
+    if (!texte) return toast('Écrivez quelques lignes sur le déroulement de l\'événement.', true);
+    if (!fichiers.length) return toast('Ajoutez au moins une photo du déroulement.', true);
+    const b = $('#ok-recit'); b.disabled = true;
+    let images = [];
+    try {
+      images = await televerserPhotos(fichiers, b, 'recit-');
+      const { error } = await sb.from('publications').insert({ auteur_id: etat.session.user.id, type: 'message', texte, images, image_path: images[0] || null, evenement_id: e.id });
+      if (error) throw error;
+      fermerModale();
+      toast(estAdmin() ? '✓ Récit publié dans l\'Actualité.' : '✓ Récit envoyé. Il sera publié après validation.');
+      vueArchives();
+    } catch (err) {
+      if (images.length) sb.storage.from('publications').remove(images);
+      b.disabled = false; b.textContent = estAdmin() ? 'Publier dans l\'Actualité' : 'Envoyer pour validation';
+      erreur(err);
+    }
+  };
+}
+
+// =========================================================
+// ESPACE AFFAIRES : appels d'offres, offres d'emploi, expertise, marchés et services, ventes et achats
+// =========================================================
+const CATEGORIES_AFFAIRES = {
+  appel_offres: ['📢', 'Appels d\'offres'],
+  offre_emploi: ['🧑‍💼', 'Offres d\'emploi'],
+  expertise: ['🎓', 'Expertise'],
+  marches_services: ['🏗', 'Marchés et services'],
+  ventes_achats: ['🛒', 'Ventes et achats']
+};
+const urlsAnnonce = (a) => (a.images || []).map((c) => sb.storage.from('publications').getPublicUrl(c).data.publicUrl);
+function carteAnnonce(a, mienne = false) {
+  const [ico, cat] = CATEGORIES_AFFAIRES[a.categorie] || ['💼', 'Annonce'];
+  const photos = urlsAnnonce(a);
+  const expire = a.date_limite && new Date(a.date_limite + 'T23:59:59') < new Date();
+  return `<article class="carte annonce" data-annonce="${a.id}">
+    <div class="annonce-cat">${ico} ${cat}${a.date_limite ? ` · <span class="${expire ? 'rouge' : ''}">${expire ? 'clôturée' : 'jusqu\'au ' + dateCourte(a.date_limite)}</span>` : ''}</div>
+    ${photos.length ? `<img class="annonce-photo" src="${esc(photos[0])}" alt="" data-photos-annonce>${photos.length > 1 ? `<span class="nb-photos-annonce">📷 ${photos.length}</span>` : ''}` : ''}
+    <h3 style="margin:8px 0 4px">${esc(a.titre)}</h3>
+    <div class="doux petit">${[a.prix != null ? `<b class="prix-annonce">${a.devise === 'CDF' ? fc(a.prix) : montant(a.prix, a.devise)}</b>` : '', a.lieu ? '📍 ' + esc(a.lieu) : '', momentPrecis(a.publie_le || a.cree_le)].filter(Boolean).join(' · ')}</div>
+    <p class="annonce-texte">${texteRiche(a.description)}</p>
+    ${mienne ? `${a.statut === 'en_attente' ? '<div class="badge en_attente">En attente de validation</div>' : a.statut === 'refuse' ? `<div class="badge refuse">Refusée${a.motif_refus ? ' : ' + esc(a.motif_refus) : ''}</div>` : '<div class="badge publie">Publiée</div>'}
+      <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" data-modif-annonce>✎ Modifier</button><button class="btn danger petit" data-suppr-annonce>🗑 Supprimer</button></div>`
+      : a.auteur_id !== etat.session.user.id ? `<div class="annonce-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}">✉ Contacter</a></div>` : ''}
+  </article>`;
+}
+async function vueAffaires(param) {
+  if (param === 'mes') return vueMesAnnonces();
+  chargement();
+  const cat = CATEGORIES_AFFAIRES[param] ? param : 'tout';
+  let q = sb.from('annonces').select('*, profils!auteur_id(nom_complet, photo_path)').eq('statut', 'publie');
+  if (cat !== 'tout') q = q.eq('categorie', cat);
+  const { data, error } = await q.order('publie_le', { ascending: false }).limit(200);
+  if (error) throw error;
+  const aujourdhui = new Date().toISOString().slice(0, 10);
+  const annonces = (data || []).filter((a) => !a.date_limite || a.date_limite >= aujourdhui);
+  vue.innerHTML = `
+    <div class="tete-affaires">
+      <div><h1 style="margin:0">Affaires</h1><p class="doux" style="margin:4px 0 0">Les opportunités entre enfants de Dieu</p></div>
+      <div class="boutons"><a class="btn secondaire petit" href="#/affaires/mes">Mes annonces</a><button class="btn petit" id="nouvelle-annonce">＋ Publier</button></div>
+    </div>
+    <div class="puces-filtre">
+      <a href="#/affaires" class="${cat === 'tout' ? 'actif' : ''}">Tout</a>
+      ${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<a href="#/affaires/${k}" class="${cat === k ? 'actif' : ''}">${i} ${n}</a>`).join('')}
+    </div>
+    <div class="recherche"><input id="cherche-annonce" type="search" placeholder="Rechercher une annonce, un lieu…"></div>
+    <div id="liste-annonces" class="grille-annonces">${annonces.map((a) => carteAnnonce(a)).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Aucune annonce ${cat === 'tout' ? '' : 'dans cette catégorie '}pour le moment.<br><span class="petit">Soyez le premier à publier !</span></div>`}</div>`;
+  $('#nouvelle-annonce').onclick = () => formulaireAnnonce(null, cat !== 'tout' ? cat : null);
+  $('#cherche-annonce').oninput = (e) => {
+    const t = e.target.value.trim().toLowerCase();
+    $$('#liste-annonces .annonce').forEach((c) => { c.style.display = !t || c.innerText.toLowerCase().includes(t) ? '' : 'none'; });
+  };
+  $('#liste-annonces').onclick = (e) => {
+    const img = e.target.closest('[data-photos-annonce]');
+    if (img) { const a = annonces.find((x) => x.id === img.closest('[data-annonce]').dataset.annonce); visionneuse(urlsAnnonce(a), 0); }
+  };
+}
+async function vueMesAnnonces() {
+  chargement();
+  const { data, error } = await sb.from('annonces').select('*').eq('auteur_id', etat.session.user.id).order('cree_le', { ascending: false });
+  if (error) throw error;
+  vue.innerHTML = `
+    <div class="tete-affaires"><h1 style="margin:0">Mes annonces</h1><div class="boutons"><a class="btn secondaire petit" href="#/affaires">← Affaires</a><button class="btn petit" id="nouvelle-annonce">＋ Publier</button></div></div>
+    <div id="liste-annonces" class="grille-annonces">${(data || []).map((a) => carteAnnonce(a, true)).join('') || '<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Vous n\'avez pas encore publié d\'annonce.</div>'}</div>`;
+  $('#nouvelle-annonce').onclick = () => formulaireAnnonce();
+  $('#liste-annonces').onclick = async (e) => {
+    const carte = e.target.closest('[data-annonce]'); if (!carte) return;
+    const a = data.find((x) => x.id === carte.dataset.annonce);
+    if (e.target.closest('[data-modif-annonce]')) return formulaireAnnonce(a);
+    if (e.target.closest('[data-suppr-annonce]')) {
+      ouvrirModale(`<h2 style="margin-top:0">Supprimer cette annonce ?</h2><p class="doux">« ${esc(a.titre)} » sera définitivement supprimée.</p>
+        <button class="btn danger plein" id="ok-suppr-annonce">Supprimer</button><button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+      $('#ok-suppr-annonce').onclick = async () => {
+        const { error: e2 } = await sb.from('annonces').delete().eq('id', a.id);
+        if (e2) return erreur(e2);
+        if (a.images?.length) sb.storage.from('publications').remove(a.images);
+        fermerModale(); toast('Annonce supprimée.'); vueMesAnnonces();
+      };
+    }
+  };
+}
+function formulaireAnnonce(a = null, categorie = null) {
+  const cat = a?.categorie || categorie || 'ventes_achats';
+  ouvrirModale(`
+    <h2 style="margin-top:0">${a ? 'Modifier l\'annonce' : 'Publier une annonce'}</h2>
+    <label>Catégorie</label>
+    <select id="an-cat">${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<option value="${k}" ${k === cat ? 'selected' : ''}>${i} ${n}</option>`).join('')}</select>
+    <label for="an-titre">Titre</label>
+    <input id="an-titre" maxlength="150" value="${esc(a?.titre || '')}" placeholder="Ex. : Recherche comptable · Vente de terrain à Kinsuka">
+    <label for="an-desc">Description</label>
+    <textarea id="an-desc" maxlength="3000" rows="5" placeholder="Détails, conditions, profil recherché, état du produit…">${esc(a?.description || '')}</textarea>
+    <div class="deux-col">
+      <div><label for="an-prix">Prix / budget (facultatif)</label><input id="an-prix" type="number" min="0" step="1" value="${a?.prix ?? ''}"></div>
+      <div><label for="an-devise">Devise</label><select id="an-devise"><option value="CDF" ${a?.devise !== 'USD' ? 'selected' : ''}>FC</option><option value="USD" ${a?.devise === 'USD' ? 'selected' : ''}>USD</option></select></div>
+    </div>
+    <div class="deux-col">
+      <div><label for="an-lieu">Lieu (facultatif)</label><input id="an-lieu" maxlength="150" value="${esc(a?.lieu || '')}" placeholder="Ex. : Ngaliema, Kinshasa"></div>
+      <div><label for="an-limite">Date limite (facultatif)</label><input id="an-limite" type="date" min="${new Date().toISOString().slice(0, 10)}" value="${esc(a?.date_limite || '')}"></div>
+    </div>
+    ${a ? '' : `<label>Photos (6 max., facultatif)</label>
+    <label class="lien-photo" style="display:inline-block;margin:0">📷 Choisir des photos<input type="file" id="an-photos" accept="image/*" multiple class="cache"></label>
+    <div id="an-apercu" class="apercu-photos"></div>`}
+    <p class="doux petit">On vous contacte par la messagerie de MongongoWay : votre numéro n'est jamais affiché.${estAdmin() ? '' : ' Votre annonce est publiée après validation par l\'administrateur.'}</p>
+    <button class="btn plein" id="ok-annonce">${a ? 'Enregistrer' : estAdmin() ? 'Publier' : 'Envoyer pour validation'}</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  const photos = a ? null : selecteurPhotos($('#an-photos'), $('#an-apercu'));
+  $('#ok-annonce').onclick = async () => {
+    const titre = $('#an-titre').value.trim(), description = $('#an-desc').value.trim();
+    if (titre.length < 3) return toast('Donnez un titre à votre annonce.', true);
+    if (!description) return toast('Ajoutez une description.', true);
+    const fichiers = photos ? photos.fichiers().slice(0, 6) : [];
+    const b = $('#ok-annonce'); b.disabled = true;
+    let images = [];
+    try {
+      if (fichiers.length) images = await televerserPhotos(fichiers, b, 'annonce-');
+      const donnees = {
+        categorie: $('#an-cat').value, titre, description,
+        prix: $('#an-prix').value === '' ? null : Number($('#an-prix').value), devise: $('#an-devise').value,
+        lieu: $('#an-lieu').value.trim() || null, date_limite: $('#an-limite').value || null
+      };
+      const { error } = a ? await sb.from('annonces').update(donnees).eq('id', a.id)
+        : await sb.from('annonces').insert({ ...donnees, auteur_id: etat.session.user.id, images });
+      if (error) throw error;
+      fermerModale();
+      toast(estAdmin() ? '✓ Annonce publiée.' : '✓ Annonce envoyée : elle sera publiée après validation.');
+      location.hash === '#/affaires/mes' ? vueMesAnnonces() : (location.hash = '#/affaires/mes');
+    } catch (err) {
+      if (images.length) sb.storage.from('publications').remove(images);
+      b.disabled = false; b.textContent = a ? 'Enregistrer' : 'Envoyer pour validation';
+      erreur(err);
+    }
+  };
+}
+
+// ---------- Photo de profil ----------
+async function changerPhotoProfil(f) {
+  const prete = await preparerPhoto(f);
+  const fichier = prete.fichier || prete;
+  const uid = etat.session.user.id;
+  const chemin = `${uid}/${Date.now()}.jpg`;
+  toast('Envoi de la photo…');
+  const up = await sb.storage.from('avatars').upload(chemin, fichier, { contentType: fichier.type || 'image/jpeg', upsert: true });
+  if (up.error) throw up.error;
+  const ancienne = etat.profil?.photo_path;
+  const { error } = await sb.from('profils').update({ photo_path: chemin }).eq('id', uid);
+  if (error) { sb.storage.from('avatars').remove([chemin]); throw error; }
+  if (ancienne) sb.storage.from('avatars').remove([ancienne]);
+  etat.profil.photo_path = chemin;
+  toast('✓ Photo de profil mise à jour.');
+}
+
+// ---------- Date de naissance et anniversaires ----------
+const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+function dateNaissanceTexte(n) {
+  const [a, m, j] = n.date_naissance.split('-').map(Number);
+  const base = `${j} ${MOIS[m - 1]} ${a}`;
+  return n.affichage === 'masque' ? base + ' · masquée' : n.affichage === 'sans_annee' ? base + ' · sans l\'année' : base;
+}
+function formulaireNaissance(n, apres, premiereFois = false) {
+  ouvrirModale(`
+    <h2 style="margin-top:0">🎂 Ma date de naissance</h2>
+    ${premiereFois ? '<p class="doux petit">Renseignez-la pour que la communauté puisse vous souhaiter votre anniversaire.</p>' : ''}
+    <label for="date-naiss">Date de naissance</label>
+    <input id="date-naiss" type="date" max="${new Date().toISOString().slice(0, 10)}" min="1900-01-01" value="${esc(n?.date_naissance || '')}">
+    <label>Le jour de mon anniversaire</label>
+    <div class="choix-categories">
+      <label><input type="radio" name="aff-naiss" value="avec_annee" ${!n || n.affichage === 'avec_annee' ? 'checked' : ''}><span><b>L'annoncer avec mon âge</b></span></label>
+      <label><input type="radio" name="aff-naiss" value="sans_annee" ${n?.affichage === 'sans_annee' ? 'checked' : ''}><span><b>L'annoncer sans mon âge</b></span></label>
+      <label><input type="radio" name="aff-naiss" value="masque" ${n?.affichage === 'masque' ? 'checked' : ''}><span><b>Ne pas l'annoncer</b> <span>date masquée</span></span></label>
+    </div>
+    <p class="doux petit">Votre date de naissance n'est jamais affichée à personne : seul l'anniversaire est annoncé, selon votre choix.</p>
+    <button class="btn plein" id="ok-naiss">Enregistrer</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>${premiereFois ? 'Plus tard' : 'Annuler'}</button>`);
+  $('#ok-naiss').onclick = async () => {
+    const d = $('#date-naiss').value;
+    if (!d) return toast('Choisissez votre date de naissance.', true);
+    const { error } = await sb.from('naissances').upsert({ profil_id: etat.session.user.id, date_naissance: d, affichage: $('input[name=aff-naiss]:checked').value, mis_a_jour_le: new Date().toISOString() });
+    if (error) return erreur(error);
+    fermerModale(); toast('✓ Date de naissance enregistrée.'); apres?.();
+  };
+}
+// À l'ouverture : demander la date de naissance si elle manque (une fois par jour au plus)
+async function proposerDateNaissance(essai = 0) {
+  try {
+    const cle = 'mw-naiss-' + new Date().toISOString().slice(0, 10);
+    if (localStorage.getItem(cle)) return;
+    // Une autre fenêtre est ouverte (rappel d'événement…) : on réessaie un peu plus tard
+    if (!$('#modale').classList.contains('cache')) { if (essai < 12) setTimeout(() => proposerDateNaissance(essai + 1), 5000); return; }
+    const { data } = await sb.from('naissances').select('profil_id').eq('profil_id', etat.session.user.id).maybeSingle();
+    if (data) return;
+    localStorage.setItem(cle, '1');
+    formulaireNaissance(null, null, true);
+  } catch (_) {}
+}
+// Bandeau « anniversaire du jour » sur l'Accueil
+async function bandeauAnniversaires(zone) {
+  try {
+    const { data } = await sb.rpc('anniversaires_du_jour');
+    if (!data?.length || !zone) return;
+    zone.innerHTML = `<div class="bandeau-anniv">
+      <span class="anniv-icone">🎂</span>
+      <div class="anniv-noms">${data.map((a) => `<a href="#/membre/${a.profil_id}" class="anniv-personne">${avatar(a.nom_complet, a.photo_path)}<span>Aujourd'hui, c'est l'anniversaire de <b>${esc(a.nom_complet)}</b>${a.age ? ` (${a.age} ans)` : ''} !</span></a>`).join('')}</div>
+      ${data.length === 1 && data[0].profil_id !== etat.session.user.id ? `<a class="btn petit" href="#/messages/${data[0].profil_id}">🎉 Souhaiter</a>` : ''}
+    </div>`;
+  } catch (_) {}
+}
+
+// ---------- Suppression définitive du compte (demandée par le membre) ----------
+function demanderSuppressionCompte() {
+  if (etat.profil?.role === 'admin') return toast('Un compte administrateur ne peut pas être supprimé depuis l\'application.', true);
+  ouvrirModale(`
+    <h2 style="margin-top:0;color:var(--rouge)">Supprimer mon compte</h2>
+    <p class="petit">La suppression est <b>définitive</b>. Seront effacés :</p>
+    <ul class="petit doux" style="margin:0 0 10px;padding-left:18px">
+      <li>votre profil, votre profil professionnel et votre CV ;</li>
+      <li>vos publications, commentaires, « j'aime » et messages (y compris les messages vocaux) ;</li>
+      <li>votre espace artiste, vos titres, audios, vidéos et pochettes ;</li>
+      <li>vos téléchargements, billets et abonnement en cours.</li>
+    </ul>
+    <p class="doux petit">Les paiements déjà faits sont gardés pour la comptabilité, sans votre nom.</p>
+    <label for="motif-suppr">Pourquoi partez-vous ? (facultatif)</label>
+    <input id="motif-suppr" maxlength="300" placeholder="Votre avis nous aide à améliorer MongongoWay">
+    <label for="confirme-suppr">Pour confirmer, écrivez <b>SUPPRIMER</b></label>
+    <input id="confirme-suppr" autocomplete="off" autocapitalize="characters">
+    <button class="btn danger plein" id="ok-suppr-compte" disabled>Supprimer définitivement</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  $('#confirme-suppr').oninput = (e) => { $('#ok-suppr-compte').disabled = e.target.value.trim().toUpperCase() !== 'SUPPRIMER'; };
+  $('#ok-suppr-compte').onclick = async () => {
+    const b = $('#ok-suppr-compte'); b.disabled = true; b.textContent = 'Suppression en cours…';
+    try {
+      const { data, error } = await sb.functions.invoke('supprimer-compte', { body: { confirmation: 'SUPPRIMER', motif: $('#motif-suppr').value.trim() } });
+      if (error || !data?.ok) throw new Error(data?.erreur || 'La suppression n\'a pas pu se faire. Réessayez plus tard.');
+      audio.pause();
+      try { await cacheVide(); } catch (_) {}
+      fermerModale();
+      await sb.auth.signOut();
+      toast('Votre compte a été supprimé. Merci d\'avoir utilisé MongongoWay.');
+      location.hash = '#/connexion';
+    } catch (err) { b.disabled = false; b.textContent = 'Supprimer définitivement'; toast(err.message, true); }
+  };
+}
+// Après suppression du compte : on efface aussi les téléchargements gardés sur ce téléphone
+async function cacheVide() {
+  await caches.delete(CACHE_HORS_LIGNE);
+  try { indexedDB.deleteDatabase('mongongo-coffre'); } catch (_) {}
+}
+
 // Page d'un membre : son nom, sa page artiste éventuelle, et le bouton « Envoyer un message »
 async function vueMembre(id) {
   if (id === etat.session.user.id) { location.hash = '#/profil'; return; }
   chargement();
   const [{ data: p, error }, { data: art }, { data: pro }] = await Promise.all([
-    sb.from('profils').select('id, nom_complet, role, cree_le').eq('id', id).maybeSingle(),
+    sb.from('profils').select('id, nom_complet, role, cree_le, photo_path').eq('id', id).maybeSingle(),
     sb.from('artistes').select('id, nom_scene').eq('profil_id', id).eq('statut', 'valide').maybeSingle(),
     sb.from('profils_pro').select('profil_id, titre').eq('profil_id', id).maybeSingle()
   ]);
@@ -3770,7 +4213,7 @@ async function vueMembre(id) {
   if (!p) { vue.innerHTML = '<div class="vide">Membre introuvable.</div>'; return; }
   vue.innerHTML = `
     <div class="profil-tete">
-      <div class="avatar">${esc((p.nom_complet || '?').charAt(0).toUpperCase())}</div>
+      ${avatar(p.nom_complet, p.photo_path, 'avatar')}
       <div><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
         <div class="doux">${p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div></div>
     </div>
@@ -3877,10 +4320,85 @@ const TYPES_POSTE = ['Temps plein', 'Temps partiel', 'Stage', 'Mission', 'Béné
 const NIVEAUX_COMP = { debutant: 'Débutant', intermediaire: 'Intermédiaire', confirme: 'Confirmé' };
 const NIVEAUX_LANGUE = { notions: 'Notions', courant: 'Courant', maternelle: 'Langue maternelle' };
 const VISIBILITES = {
-  recruteurs: ['Recruteurs validés', 'Seuls les recruteurs validés par l\'administrateur voient votre profil.'],
-  membres: ['Tous les membres', 'Tous les membres connectés de MongongoWay voient votre profil.'],
-  cache: ['Caché', 'Personne d\'autre que vous ne voit votre profil.']
+  cache: ['Moi uniquement', 'Gratuit · personne d\'autre que vous ne voit votre dossier.'],
+  recruteurs: ['Recruteurs', 'Soutien aux concepteurs : 4 875 FC pour 3 mois ou 12 000 FC pour 1 an. Les recruteurs validés voient votre dossier.'],
+  membres: ['Tout le monde', 'Soutien aux concepteurs : 8 315 FC par trimestre ou 21 160 FC pour 1 an. Tous les membres et les recruteurs voient votre dossier.']
 };
+// ---------- Formules : visibilité du dossier et accès recruteur (soutien aux concepteurs, en francs congolais) ----------
+const FORMULES_PRO = {
+  dossier_recruteurs_trimestre: { genre: 'dossier_recruteurs', libelle: 'Dossier visible par les recruteurs', duree: '3 mois' },
+  dossier_recruteurs_annee: { genre: 'dossier_recruteurs', libelle: 'Dossier visible par les recruteurs', duree: '1 an' },
+  dossier_public_trimestre: { genre: 'dossier_public', libelle: 'Dossier visible par tout le monde', duree: '3 mois' },
+  dossier_public_annee: { genre: 'dossier_public', libelle: 'Dossier visible par tout le monde', duree: '1 an' },
+  recruteur_semaine: { genre: 'recruteur', libelle: 'Accès recruteur aux dossiers', duree: '1 semaine' },
+  recruteur_mois: { genre: 'recruteur', libelle: 'Accès recruteur aux dossiers', duree: '1 mois' }
+};
+const PRIX_DEFAUT_FC = { dossier_recruteurs_trimestre: 4875, dossier_recruteurs_annee: 12000, dossier_public_trimestre: 8315, dossier_public_annee: 21160, recruteur_semaine: 11000, recruteur_mois: 30000 };
+const fc = (n) => `${Number(n).toLocaleString('fr-FR')} FC`;
+const prixPro = (cle) => etat.tarifs?.[cle]?.montant ?? PRIX_DEFAUT_FC[cle];
+async function mesFormules() {
+  const { data } = await sb.from('abonnements_pro').select('*').eq('profil_id', etat.session.user.id).order('cree_le', { ascending: false });
+  const liste = data || [];
+  const maintenant = new Date();
+  const fin = (genre) => liste.filter((a) => a.statut === 'actif' && new Date(a.fin) > maintenant && FORMULES_PRO[a.formule]?.genre === genre)
+    .reduce((m, a) => (!m || new Date(a.fin) > new Date(m) ? a.fin : m), null);
+  return { liste, dossierPublic: fin('dossier_public'), dossierRecruteurs: fin('dossier_recruteurs'), recruteur: fin('recruteur'),
+    demandes: liste.filter((a) => a.statut === 'demande') };
+}
+function modaleFormule(genres, titre = 'Choisir une formule') {
+  const cles = Object.keys(FORMULES_PRO).filter((k) => genres.includes(FORMULES_PRO[k].genre));
+  ouvrirModale(`
+    <h2 style="margin-top:0">${esc(titre)}</h2>
+    <p class="doux petit">Votre soutien aide les concepteurs à faire vivre MongongoWay.</p>
+    <div class="choix-categories">${cles.map((k, i) => `<label><input type="radio" name="formule" value="${k}" ${i === 0 ? 'checked' : ''}><span><b>${esc(FORMULES_PRO[k].libelle)} · ${FORMULES_PRO[k].duree}</b><span>${fc(prixPro(k))}</span></span></label>`).join('')}</div>
+    <label for="tel-formule">Votre numéro Mobile Money</label>
+    <input id="tel-formule" type="tel" inputmode="tel" maxlength="20" value="${esc((etat.profil?.telephone || '').replace('+243', '0'))}">
+    <p class="doux petit">L'administrateur vous contacte pour le paiement Mobile Money. Dès réception, votre formule est activée et vous recevez une notification.</p>
+    <button class="btn plein" id="ok-formule">Envoyer ma demande</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  $('#ok-formule').onclick = async () => {
+    const b = $('#ok-formule'); b.disabled = true;
+    const { error } = await sb.from('abonnements_pro').insert({ profil_id: etat.session.user.id, formule: $('input[name=formule]:checked').value, telephone_paiement: $('#tel-formule').value.trim() || null });
+    if (error) { b.disabled = false; return erreur(error); }
+    fermerModale(); toast('✓ Demande envoyée. L\'administrateur vous contactera pour le paiement.');
+    if (location.hash.startsWith('#/formules')) vueFormules(); else if (location.hash.startsWith('#/pro')) vuePro(); else if (location.hash.startsWith('#/recruteur')) vueRecruteur();
+  };
+}
+async function vueFormules() {
+  chargement();
+  const f = await mesFormules();
+  const etatLigne = (a) => a.statut === 'actif' && new Date(a.fin) > new Date() ? `<span class="badge publie">Active jusqu'au ${dateCourte(a.fin)}</span>`
+    : a.statut === 'demande' ? '<span class="badge en_attente">En attente de paiement</span>'
+    : a.statut === 'annule' ? '<span class="badge refuse">Annulée</span>' : `<span class="badge">Terminée le ${dateCourte(a.fin)}</span>`;
+  vue.innerHTML = `
+    <h1>Mes formules</h1>
+    <p class="doux">Soutien aux concepteurs pour rendre votre dossier professionnel visible, ou pour consulter les dossiers en tant que recruteur.</p>
+    <div class="grille-formules">
+      <div class="carte formule">
+        <h3>💼 Mon dossier</h3>
+        <p class="petit">Visibilité actuelle : <b>${f.dossierPublic ? `Tout le monde, jusqu'au ${dateCourte(f.dossierPublic)}` : f.dossierRecruteurs ? `Recruteurs, jusqu'au ${dateCourte(f.dossierRecruteurs)}` : 'Moi uniquement'}</b></p>
+        <ul class="petit doux"><li>Recruteurs : ${fc(prixPro('dossier_recruteurs_trimestre'))} / 3 mois · ${fc(prixPro('dossier_recruteurs_annee'))} / an</li><li>Tout le monde : ${fc(prixPro('dossier_public_trimestre'))} / trimestre · ${fc(prixPro('dossier_public_annee'))} / an</li></ul>
+        <button class="btn plein" id="f-dossier">${f.dossierPublic || f.dossierRecruteurs ? 'Prolonger ou changer' : 'Rendre mon dossier visible'}</button>
+      </div>
+      <div class="carte formule">
+        <h3>🔎 Accès recruteur</h3>
+        <p class="petit">Accès aux dossiers : <b>${f.recruteur ? `actif jusqu'au ${dateCourte(f.recruteur)}` : 'inactif'}</b></p>
+        <ul class="petit doux"><li>${fc(prixPro('recruteur_semaine'))} / semaine</li><li>${fc(prixPro('recruteur_mois'))} / mois</li><li>Il faut aussi être recruteur validé par l'administrateur.</li></ul>
+        <button class="btn plein" id="f-recruteur">${f.recruteur ? 'Prolonger' : 'Activer l\'accès recruteur'}</button>
+      </div>
+    </div>
+    <p class="doux petit">À l'échéance, un dossier repasse automatiquement en « Moi uniquement ». Un rappel est envoyé 10 jours avant (2 jours avant pour l'accès d'une semaine).</p>
+    <h2>Historique</h2>
+    <div class="liste liste-simple">${f.liste.map((a) => `<div class="ligne-formule"><div><b>${esc(FORMULES_PRO[a.formule]?.libelle || a.formule)} · ${FORMULES_PRO[a.formule]?.duree || ''}</b><div class="doux petit">${fc(a.montant)} · demandée le ${dateCourte(a.cree_le)}</div></div>
+      <div class="droite-formule">${etatLigne(a)}${a.statut === 'demande' ? `<button class="lien-bouton petit" data-annuler-formule="${a.id}">Annuler</button>` : ''}</div></div>`).join('') || '<div class="vide petit">Aucune formule pour le moment.</div>'}</div>`;
+  $('#f-dossier').onclick = () => modaleFormule(['dossier_recruteurs', 'dossier_public'], 'Visibilité de mon dossier');
+  $('#f-recruteur').onclick = () => modaleFormule(['recruteur'], 'Accès recruteur');
+  $$('[data-annuler-formule]').forEach((b) => b.onclick = async () => {
+    const { error } = await sb.from('abonnements_pro').update({ statut: 'annule' }).eq('id', b.dataset.annulerFormule);
+    if (error) return erreur(error);
+    toast('Demande annulée.'); vueFormules();
+  });
+}
 const moisAnnee = (d) => d ? new Date(d).toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' }) : '';
 const periode = (x) => [moisAnnee(x.debut), x.en_cours ? 'aujourd\'hui' : moisAnnee(x.fin)].filter(Boolean).join(' – ');
 async function urlFichierPro(path) {
@@ -3911,8 +4429,15 @@ async function vuePro() {
     sb.from('langues').select('*').eq('profil_id', uid).order('langue'),
     sb.from('recommandations').select('*, profils!auteur_id(nom_complet)').eq('profil_id', uid).order('cree_le', { ascending: false })
   ]);
-  const p = pp || { visibilite: 'recruteurs', disponibilite: 'disponible', types_poste: [] };
+  const p = pp || { visibilite: 'cache', disponibilite: 'disponible', types_poste: [] };
   const photo = await urlFichierPro(p.photo_path);
+  const [formules, { data: galeriePro }] = await Promise.all([mesFormules(), sb.from('photos_profil_pro').select('*').eq('profil_id', uid).order('ordre').order('cree_le')]);
+  const urlsGalerie = {};
+  if (galeriePro?.length) {
+    const { data: liens } = await sb.storage.from('profils-pro').createSignedUrls(galeriePro.map((g) => g.chemin), 3600);
+    (liens || []).forEach((l, i) => { urlsGalerie[galeriePro[i].id] = l?.signedUrl; });
+  }
+  const visibiliteActuelle = formules.dossierPublic ? `Tout le monde, jusqu'au ${dateCourte(formules.dossierPublic)}` : formules.dossierRecruteurs ? `Recruteurs, jusqu'au ${dateCourte(formules.dossierRecruteurs)}` : 'Moi uniquement';
   const ligneListe = (txt, sous, attrs) => `<div class="pro-ligne"><div style="flex:1;min-width:0"><b>${txt}</b>${sous ? `<div class="doux petit">${sous}</div>` : ''}</div>
       <button class="lien-bouton" ${attrs}-modif title="Modifier">✎</button><button class="lien-bouton" ${attrs}-suppr title="Supprimer" style="color:var(--rouge)">🗑</button></div>`;
 
@@ -3945,7 +4470,8 @@ async function vuePro() {
       <input id="pro-linkedin" maxlength="200" value="${esc(p.lien_linkedin || '')}" placeholder="LinkedIn">
       <input id="pro-site" maxlength="200" value="${esc(p.lien_site || '')}" placeholder="Site ou portfolio" style="margin-top:8px">
       <input id="pro-youtube" maxlength="200" value="${esc(p.lien_youtube || '')}" placeholder="YouTube" style="margin-top:8px">
-      <label>Qui peut voir mon profil professionnel ?</label>
+      <label>Qui peut voir mon dossier ?</label>
+      <div class="bandeau-info petit">👁 Aujourd'hui : <b>${visibiliteActuelle}</b>${formules.demandes.length ? ' · demande de formule en attente de paiement' : ''} · <a href="#/formules">Mes formules</a></div>
       <div class="choix-visibilite">${Object.entries(VISIBILITES).map(([k, [t, d]]) => `
         <label class="option-radio"><input type="radio" name="visi" value="${k}" ${p.visibilite === k ? 'checked' : ''}><span><b>${t}</b><span class="doux petit">${d}</span></span></label>`).join('')}</div>
       <button class="btn plein" type="submit" style="margin-top:14px">${pp ? 'Enregistrer' : 'Créer mon profil professionnel'}</button>
@@ -3982,6 +4508,11 @@ async function vuePro() {
         </form>
       </div>
       <div class="carte">
+        <div class="titre-section"><h3>Photos d'illustration</h3><label class="btn petit secondaire ${(galeriePro || []).length >= 8 ? 'cache' : ''}">+ Ajouter<input type="file" id="galerie-pro" accept="image/*" multiple class="cache"></label></div>
+        <p class="doux petit" style="margin-top:0">Montrez votre travail : réalisations, chantiers, prestations, ateliers… (8 photos au maximum).</p>
+        <div class="galerie-pro">${(galeriePro || []).map((g) => `<figure><img src="${esc(urlsGalerie[g.id] || '')}" alt="" data-voir-galerie="${g.id}"><figcaption class="${g.legende ? '' : 'doux'}" data-legende-galerie="${g.id}" title="Modifier la légende">${g.legende ? esc(g.legende) : '+ légende'}</figcaption><button data-suppr-galerie="${g.id}" title="Retirer">×</button></figure>`).join('') || '<span class="doux petit">Aucune photo pour le moment.</span>'}</div>
+      </div>
+      <div class="carte">
         <h3 style="margin-top:0">CV en PDF</h3>
         ${p.cv_path ? `<p>📄 Un CV est joint à votre profil.</p><div class="boutons"><button class="btn secondaire petit" id="voir-cv">Ouvrir</button><button class="btn danger petit" id="suppr-cv">Retirer</button></div>` : '<p class="doux petit">Facultatif : joignez votre CV complet (PDF, 5 Mo maximum).</p>'}
         <label class="btn secondaire petit" style="display:inline-block;margin-top:8px">${p.cv_path ? 'Remplacer le CV' : '+ Joindre mon CV (PDF)'}<input type="file" id="cv-fichier" accept="application/pdf,.pdf" class="cache"></label>
@@ -4007,13 +4538,17 @@ async function vuePro() {
       disponibilite: $('#pro-dispo').value, types_poste: $$('[name=types]:checked').map((x) => x.value),
       resume: $('#pro-resume').value.trim() || null, permis: $('#pro-permis').value.trim() || null,
       lien_linkedin: $('#pro-linkedin').value.trim() || null, lien_site: $('#pro-site').value.trim() || null, lien_youtube: $('#pro-youtube').value.trim() || null,
-      visibilite: ($('[name=visi]:checked') || {}).value || 'recruteurs'
+      visibilite: ($('[name=visi]:checked') || {}).value || 'cache'
     };
+    // Un niveau payant sans formule en cours : on propose la formule
+    const voulu = donnees.visibilite;
+    const couvert = voulu === 'cache' || (voulu === 'membres' ? !!formules.dossierPublic : !!(formules.dossierRecruteurs || formules.dossierPublic));
     const { error } = await sb.from('profils_pro').upsert(donnees, { onConflict: 'profil_id' });
     b.disabled = false;
     if (error) return erreur(error);
     toast(pp ? 'Profil enregistré.' : 'Profil professionnel créé. Ajoutez maintenant votre parcours.');
-    vuePro();
+    await vuePro();
+    if (!couvert) modaleFormule(voulu === 'membres' ? ['dossier_public'] : ['dossier_recruteurs', 'dossier_public'], voulu === 'membres' ? 'Dossier visible par tout le monde' : 'Dossier visible par les recruteurs');
   };
   // Photo
   $('#pro-photo').onchange = async (e) => {
@@ -4031,6 +4566,41 @@ async function vuePro() {
       toast('Photo enregistrée.'); vuePro();
     } catch (err) { erreur(err); }
   };
+  // Photos d'illustration
+  $('#galerie-pro')?.addEventListener('change', async (e) => {
+    const fichiers = [...e.target.files].slice(0, 8 - (galeriePro || []).length); e.target.value = '';
+    if (!fichiers.length) return;
+    try {
+      await assurerProfil();
+      let i = 0;
+      for (const f of fichiers) {
+        i++; toast(`Envoi de la photo ${i}/${fichiers.length}…`);
+        const img = await preparerPhoto(f);
+        const chemin = `${uid}/galerie-${Date.now()}-${i}.jpg`;
+        const { error } = await sb.storage.from('profils-pro').upload(chemin, img, { contentType: 'image/jpeg' });
+        if (error) throw error;
+        const { error: e2 } = await sb.from('photos_profil_pro').insert({ profil_id: uid, chemin, ordre: (galeriePro || []).length + i });
+        if (e2) { sb.storage.from('profils-pro').remove([chemin]); throw e2; }
+      }
+      toast('✓ Photos ajoutées.'); vuePro();
+    } catch (err) { erreur(err); vuePro(); }
+  });
+  $$('[data-suppr-galerie]').forEach((b) => b.onclick = async () => {
+    const g = galeriePro.find((x) => x.id === b.dataset.supprGalerie);
+    const { error } = await sb.from('photos_profil_pro').delete().eq('id', g.id);
+    if (error) return erreur(error);
+    sb.storage.from('profils-pro').remove([g.chemin]); vuePro();
+  });
+  $$('[data-legende-galerie]').forEach((x) => x.onclick = () => {
+    const g = galeriePro.find((y) => y.id === x.dataset.legendeGalerie);
+    ouvrirModale(`<h2 style="margin-top:0">Légende de la photo</h2><input id="leg-galerie" maxlength="120" value="${esc(g.legende || '')}" placeholder="Ex. : Chantier de Limete, 2025"><button class="btn plein" id="ok-leg">Enregistrer</button>`);
+    $('#ok-leg').onclick = async () => {
+      const { error } = await sb.from('photos_profil_pro').update({ legende: $('#leg-galerie').value.trim() || null }).eq('id', g.id);
+      if (error) return erreur(error);
+      fermerModale(); vuePro();
+    };
+  });
+  $$('[data-voir-galerie]').forEach((im) => im.onclick = () => visionneuse(galeriePro.map((g) => urlsGalerie[g.id]).filter(Boolean), galeriePro.findIndex((g) => g.id === im.dataset.voirGalerie)));
   // CV PDF
   $('#cv-fichier').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -4170,6 +4740,12 @@ async function vueCv(id) {
     sb.from('recommandations').select('*, profils!auteur_id(nom_complet)').eq('profil_id', id).order('cree_le', { ascending: false }),
     sb.from('artistes').select('id, nom_scene, titres(id, titre, nb_ecoutes, statut)').eq('profil_id', id).eq('statut', 'valide').maybeSingle()
   ]);
+  const { data: galeriePro } = await sb.from('photos_profil_pro').select('*').eq('profil_id', id).order('ordre').order('cree_le');
+  const urlsGalerie = [];
+  if (galeriePro?.length) {
+    const { data: liens } = await sb.storage.from('profils-pro').createSignedUrls(galeriePro.map((g) => g.chemin), 3600);
+    (liens || []).forEach((l, i) => { if (l?.signedUrl) urlsGalerie.push({ url: l.signedUrl, legende: galeriePro[i].legende }); });
+  }
   if (error) throw error;
   if (!pp) {
     vue.innerHTML = `<div class="vide"><span class="grand">🔒</span>${id === uid ? 'Vous n\'avez pas encore de profil professionnel.<br><a class="btn" href="#/pro" style="margin-top:12px">Créer mon profil</a>' : 'Ce profil professionnel n\'est pas visible pour vous.'}</div>`;
@@ -4198,6 +4774,7 @@ async function vueCv(id) {
       ${!dejaRecommande ? '<button class="btn secondaire" id="recommander">👍 Recommander</button>' : ''}
     </div>` : pp.cv_path ? '<div class="actions" style="justify-content:flex-start"><button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button></div>' : ''}
     ${pp.resume ? `<div class="carte"><h3 style="margin-top:0">Présentation</h3><p style="margin:0">${texteRiche(pp.resume)}</p></div>` : ''}
+    ${urlsGalerie.length ? `<div class="carte"><h3 style="margin-top:0">En images</h3><div class="galerie-pro lecture">${urlsGalerie.map((g, i) => `<figure><img src="${esc(g.url)}" alt="" data-galerie-i="${i}">${g.legende ? `<figcaption>${esc(g.legende)}</figcaption>` : ''}</figure>`).join('')}</div></div>` : ''}
     <div class="deux-col-cv">
       <div>
         ${exps?.length ? `<div class="carte"><h3 style="margin-top:0">Expériences</h3>${exps.map((x) => `
@@ -4220,6 +4797,7 @@ async function vueCv(id) {
     </div>
     <p class="doux petit" style="text-align:center">Profil mis à jour le ${dateCourte(pp.mis_a_jour_le)}</p>`;
 
+  $$('[data-galerie-i]').forEach((im) => im.onclick = () => visionneuse(urlsGalerie.map((g) => g.url), +im.dataset.galerieI));
   $('#ouvrir-cv')?.addEventListener('click', async () => { const u = await urlFichierPro(pp.cv_path); if (u) window.open(u, '_blank'); else toast('CV indisponible.', true); });
   $('#recommander')?.addEventListener('click', () => {
     ouvrirModale(`<h2 style="margin-top:0">Recommander ${esc(nom)}</h2>
@@ -4240,7 +4818,24 @@ async function vueCv(id) {
 async function vueRecruteur() {
   chargement();
   const demande = await monStatutRecruteur();
-  if (estAdmin() || demande?.statut === 'valide') return rechercheCandidats(demande);
+  if (estAdmin()) return rechercheCandidats(demande);
+  if (demande?.statut === 'valide') {
+    const f = await mesFormules();
+    if (f.recruteur) {
+      await rechercheCandidats(demande);
+      vue.insertAdjacentHTML('afterbegin', `<div class="bandeau-info petit">🔎 Accès recruteur actif jusqu'au <b>${dateCourte(f.recruteur)}</b> · <a href="#/formules">Prolonger</a></div>`);
+      return;
+    }
+    vue.innerHTML = `<h1>Espace recruteur</h1>
+      <div class="carte"><h3 style="margin-top:0">✓ Vous êtes recruteur validé</h3>
+        <p>Pour consulter les dossiers des candidats, activez votre accès recruteur (soutien aux concepteurs) :</p>
+        <ul class="petit"><li><b>${fc(prixPro('recruteur_semaine'))}</b> pour une semaine</li><li><b>${fc(prixPro('recruteur_mois'))}</b> pour un mois</li></ul>
+        ${f.demandes.some((d) => FORMULES_PRO[d.formule]?.genre === 'recruteur') ? '<div class="badge en_attente">Demande envoyée · en attente de paiement</div>' : '<button class="btn plein" id="activer-acces">Activer mon accès</button>'}
+        <p class="doux petit">Un rappel vous est envoyé avant l'échéance (2 jours avant pour une semaine, 10 jours avant pour un mois).</p>
+      </div>`;
+    $('#activer-acces')?.addEventListener('click', () => modaleFormule(['recruteur'], 'Accès recruteur'));
+    return;
+  }
   if (demande?.statut === 'en_attente') {
     vue.innerHTML = `<h1>Espace recruteur</h1>
       <div class="carte"><h3 style="margin-top:0">⏳ Demande en cours de validation</h3>
@@ -4461,7 +5056,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
@@ -4480,6 +5075,8 @@ async function vueNotifications() {
     const n = liste.find((x) => x.id === b.dataset.notif);
     if (n.genre === 'direct' && n.direct_id) { location.hash = `#/direct/${n.direct_id}`; return; }
     if (n.genre === 'appel' && n.acteur_id) { location.hash = `#/messages/${n.acteur_id}`; return; }
+    if (n.genre === 'abonnement' || n.genre === 'echeance') { location.hash = '#/formules'; return; }
+    if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.publication_id) {
       try { sessionStorage.setItem('mw-cible', n.publication_id); } catch (_) {}
       location.hash = n.publications?.type === 'evenement' ? '#/accueil/evenements' : '#/accueil/actualites';
@@ -4861,7 +5458,7 @@ sb.auth.onAuthStateChange((evenement, session) => {
       }
       await router();
       if (session) { try { ecouterAppelsEntrants(); } catch (e) { console.warn(e); } }
-      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(rappelEvenements, 1500); }
+      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(rappelEvenements, 1500); setTimeout(proposerDateNaissance, 6000); }
     }, 0);
   }
 });
