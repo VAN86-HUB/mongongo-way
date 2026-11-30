@@ -852,3 +852,6 @@ button.annonce-action { width: 100%; }
 .carte.annonce.cible { box-shadow: 0 0 0 2px var(--or); transition: box-shadow .4s; }
 .reglage-nouveautes { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin: 0 0 12px; border-radius: 12px; background: var(--carte, rgba(255,255,255,.04)); font-size: 14px; cursor: pointer; }
 .reglage-nouveautes input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--or); flex: none; }
+
+/* v61 : version Google Play — pas d'achats numériques */
+.mode-play [data-o="soutien"] { display: none !important; }

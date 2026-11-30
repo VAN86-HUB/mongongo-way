@@ -45,6 +45,21 @@ const prixFormule = (f) => Number(etat.tarifs[FORMULES[f].cle]?.montant ?? FORMU
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const vue = $('#vue');
+// Version Google Play (application Android) : les achats numériques n'y sont pas proposés (règles de Google Play).
+// L'application Android s'ouvre sur « ?source=play » ; on retient ce mode pendant toute la séance.
+const MODE_PLAY = (() => {
+  try {
+    if (new URLSearchParams(location.search).get('source') === 'play' || document.referrer.startsWith('android-app://io.github.van86hub.mongongoway')) sessionStorage.setItem('mw-play', '1');
+    return sessionStorage.getItem('mw-play') === '1';
+  } catch (_) { return false; }
+})();
+if (MODE_PLAY) document.documentElement.classList.add('mode-play');
+function achatIndisponible() {
+  ouvrirModale(`<div class="quitter-app"><div class="quitter-icone">ⓘ</div>
+    <h2 style="margin:6px 0 4px">Non disponible dans l'application Android</h2>
+    <p class="doux petit" style="margin:0 0 16px">Les achats, abonnements, formules et dons ne sont pas proposés dans cette version de MongongoWay. Si vous en avez déjà un, il reste actif ici.</p>
+    <button class="btn plein" data-fermer>J'ai compris</button></div>`);
+}
 
 function esc(t) {
   return String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -435,7 +450,7 @@ async function vueAccueil() {
   vue.innerHTML = `
     <div class="banniere">
       <h1>${prenom ? `Mbote ${esc(prenom)} !` : 'Mbote !'}</h1>
-      <p>${estAbonne() ? 'Vous êtes abonné : écoute dans l\'ordre, clips à la suite et téléchargements gratuits.' : 'Écoute gratuite en lecture aléatoire. <a href="#/abonnement" style="color:#fff;text-decoration:underline">Abonnez-vous</a> pour écouter dans l\'ordre et télécharger gratuitement.'}</p>
+      <p>${estAbonne() ? 'Vous êtes abonné : écoute dans l\'ordre, clips à la suite et téléchargements gratuits.' : (MODE_PLAY ? 'Écoute gratuite de tous les titres, en lecture aléatoire.' : 'Écoute gratuite en lecture aléatoire. <a href="#/abonnement" style="color:#fff;text-decoration:underline">Abonnez-vous</a> pour écouter dans l\'ordre et télécharger gratuitement.')}</p>
     </div>
     <div class="recherche"><input id="cherche" type="search" placeholder="Rechercher un titre, un artiste, un genre…"></div>
     <div class="onglets onglets-4" style="margin:6px 0 14px">
@@ -558,7 +573,7 @@ async function vueAlbum(param) {
       <button class="btn secondaire" id="album-partager">↗ Partager</button>
       ${peutModifier ? `<button class="btn secondaire" id="album-pochette">🖼 ${a.pochette ? 'Changer la pochette' : 'Ajouter une pochette'}</button><input type="file" id="fichier-pochette-album" accept="image/jpeg,image/png,image/webp" class="cache">` : ''}
     </div>
-    ${!abo ? '<p class="doux petit">Sans abonnement, chaque titre s\'écoute gratuitement, puis la lecture continue au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter l\'album dans l\'ordre.</p>' : ''}
+    ${!abo && !MODE_PLAY ? '<p class="doux petit">Sans abonnement, chaque titre s\'écoute gratuitement, puis la lecture continue au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter l\'album dans l\'ordre.</p>' : ''}
     <div class="liste" id="liste-album">${a.titres.map((t, i) => ligneTitre(t).replace('<div class="lt-infos">', `<div class="num-piste">${t.piste || i + 1}</div><div class="lt-infos">`)).join('')}</div>`;
   etat.file = a.titres;
   brancherLignes($('#liste-album'));
@@ -1212,6 +1227,7 @@ function commentaireHtml(c) {
 
 // Paiement Mobile Money (branché sur l'agrégateur à l'étape suivante)
 function modalePaiement(t, type = 'telechargement', format = 'audio') {
+  if (MODE_PLAY) return achatIndisponible();
   const prix = type === 'depot' ? etat.tarifs.frais_depot_titre
     : { montant: format === 'video' ? t.prix_video : t.prix_telechargement, devise: t.devise };
   ouvrirModale(`
@@ -2099,7 +2115,7 @@ async function vueProfil() {
     </div>
     <div class="menu">
       <a href="#/membre/${etat.session.user.id}"><span>⭐ Mon profil <span class="doux petit">· publications, priorités</span></span></a>
-      <a href="#/abonnement">${estAdmin() ? 'Premium · accès complet (administrateur)' : estAbonne() ? `Mon abonnement · jusqu'au ${dateCourte(etat.finAbo)}` : 'S\'abonner'}</a>
+      ${MODE_PLAY && !estAbonne() ? '' : `<a href="#/abonnement">${estAdmin() ? 'Premium · accès complet (administrateur)' : estAbonne() ? `Mon abonnement · jusqu'au ${dateCourte(etat.finAbo)}` : 'S\'abonner'}</a>`}
       <a href="#/pro"><span>Mon profil professionnel <span class="doux petit">· CV pour les recruteurs</span></span></a>
       <a href="#/notifications">Notifications</a>
       <a href="#/messages">Mes messages</a>
@@ -2636,7 +2652,7 @@ async function vuePageArtiste(id) {
       ${ordre.some((t) => t.video_path) ? `<button class="btn secondaire" data-tout="video">▶ Clips à la suite${verrou}</button>` : ''}
       ${a.profil_id !== etat.session.user.id ? `<button class="btn secondaire" data-soutenir>♥ Soutenir</button><a class="btn secondaire" href="#/messages/${a.profil_id}">✉ Message</a>` : ''}
     </div>
-    ${!abo ? '<p class="doux petit">Sans abonnement, la lecture se poursuit au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter dans l\'ordre et enchaîner les clips.</p>' : ''}
+    ${!abo && !MODE_PLAY ? '<p class="doux petit">Sans abonnement, la lecture se poursuit au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter dans l\'ordre et enchaîner les clips.</p>' : ''}
     ${noms.map((n) => `
       <h2>${n ? esc(n) : 'Singles'} ${abo ? `<button class="lien-bouton petit" data-album="${esc(n)}" style="margin-left:6px">▶ Lire</button>` : ''}</h2>
       <div class="liste" data-groupe="${esc(n)}">${groupes[n].map(ligneTitre).join('')}</div>`).join('') || '<div class="vide">Aucun titre publié pour le moment.</div>'}`;
@@ -2698,6 +2714,11 @@ async function regarderClips(clips, index) {
 async function vueAbonnement() {
   await chargerProfil();
   const abo = estAbonne();
+  if (MODE_PLAY) {
+    vue.innerHTML = `<div class="banniere"><h1>Premium</h1>
+      <p>${estAdmin() && !etat.finAbo ? 'En tant qu\'administrateur, vous avez accès à tout.' : abo ? `Votre accès Premium est actif jusqu'au <b>${dateCourte(etat.finAbo)}</b> : écoute dans l'ordre, clips à la suite et téléchargements.` : 'Écoute gratuite de tous les titres, en lecture aléatoire.'}</p></div>`;
+    return;
+  }
   const avantages = [
     'Écoute dans l\'ordre : par artiste ou par album',
     'Clips vidéo à la suite, sans interruption',
@@ -4732,6 +4753,7 @@ async function mesFormules() {
     demandes: liste.filter((a) => a.statut === 'demande') };
 }
 function modaleFormule(genres, titre = 'Choisir une formule') {
+  if (MODE_PLAY) return achatIndisponible();
   const cles = Object.keys(FORMULES_PRO).filter((k) => genres.includes(FORMULES_PRO[k].genre));
   ouvrirModale(`
     <h2 style="margin-top:0">${esc(titre)}</h2>
@@ -5781,6 +5803,7 @@ function ongletsFil(actif, nbAutre, enDirect, nouveautes = null) {
 const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 async function vueSoutien() {
+  if (MODE_PLAY) { location.replace('#/musique'); return; }
   chargement();
   await chargerProfil();
   const { data, error } = await sb.from('artistes')
