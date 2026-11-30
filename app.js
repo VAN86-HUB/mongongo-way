@@ -5526,7 +5526,7 @@ const minutesRestantes = (d) => Math.max(1, Math.ceil((DELAI_MODIF - (Date.now()
 
 async function chargerCommentaires(p, zone) {
   zone.innerHTML = '<div class="doux petit">Chargement…</div>';
-  const { data, error } = await sb.from('publication_commentaires').select('id, contenu, cree_le, modifie_le, profil_id, parent_id, profils(nom_complet), commentaire_jaimes(profil_id)')
+  const { data, error } = await sb.from('publication_commentaires').select('id, contenu, cree_le, modifie_le, profil_id, parent_id, profils!profil_id(nom_complet), commentaire_jaimes(profil_id)')
     .eq('publication_id', p.id).order('cree_le', { ascending: true }).limit(300);
   if (error) return erreur(error);
   const uid = etat.session.user.id;
