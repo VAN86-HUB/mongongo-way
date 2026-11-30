@@ -3117,7 +3117,7 @@ function enteteAuteur(p) {
   ${badgeStatutPub(p)}`;
 }
 const boutonModifPub = (p) => (!lectureSeule && p.auteur_id === etat.session.user.id && modifiable(p.cree_le)
-  ? `<button class="lien-bouton petit" data-modif-pub title="Modifiable pendant 10 minutes après la publication">✎ ${minutesRestantes(p.cree_le)} min</button>` : '');
+  ? `<button class="lien-bouton petit" data-modif-pub title="Modifiable pendant 10 minutes après la publication">✎ Modifier</button>` : '');
 const boutonSupprPub = (p) => (!lectureSeule && (p.auteur_id === etat.session.user.id || estAdmin()) ? `<button class="lien-bouton petit" style="color:var(--doux)" data-suppr-pub title="Supprimer">🗑</button>` : '');
 function badgeStatutPub(p) {
   if (p.statut === 'en_attente') return '<div class="badge en_attente" style="margin-top:8px">En attente de validation · visible par vous seul</div>';
@@ -5549,7 +5549,7 @@ async function chargerCommentaires(p, zone) {
       <div class="com-actions">
         ${boutonJaimeCom(c)}
         <button class="lien-bouton petit" data-repondre="${c.id}">Répondre</button>
-        ${aMoi && modifiable(c.cree_le) ? `<button class="lien-bouton petit" data-modif-com="${c.id}" title="Modifiable pendant 10 minutes">Modifier · ${minutesRestantes(c.cree_le)} min</button>` : ''}
+        ${aMoi && modifiable(c.cree_le) ? `<button class="lien-bouton petit" data-modif-com="${c.id}" title="Modifiable pendant 10 minutes">Modifier</button>` : ''}
         ${aMoi || estAdmin() ? `<button class="lien-bouton petit" style="color:var(--doux)" data-suppr-com="${c.id}">Supprimer</button>` : ''}
       </div>
     </div>`;
