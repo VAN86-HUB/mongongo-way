@@ -193,6 +193,8 @@ const routes = {
   archives: vueArchives,
   affaires: vueAffaires,
   formules: vueFormules,
+  pub: vueLienPublication,
+  annonce: vueLienAnnonce,
   candidatures: vueCandidatures,
   appel: vueAppel,
   fil: vueFil,
@@ -243,7 +245,7 @@ window.addEventListener('hashchange', router);
 
 // ---------- À chaque ouverture, l'application commence par l'Accueil ----------
 // Sauf si on l'ouvre par un lien précis (chanson partagée, notification, direct, profil…).
-const LIENS_PRECIS = /^#\/(titre|direct|appel|affaires|formules|candidatures|a|album|membre|messages|notifications|accueil|fil|cv|deposer)\/./;
+const LIENS_PRECIS = /^#\/(pub|annonce|titre|direct|appel|affaires|formules|candidatures|a|album|membre|messages|notifications|accueil|fil|cv|deposer)\/./;
 const DEPUIS_NOTIF = /^#\/(notifications|admin|candidatures)/;
 let ouvertureFraiche = false;
 (function ouvrirSurAccueil() {
@@ -4131,6 +4133,13 @@ async function vueAffaires(param) {
     <div class="recherche"><input id="cherche-annonce" type="search" placeholder="Rechercher une annonce, un lieu…"></div>
     <div id="liste-annonces" class="grille-annonces">${annonces.map((a) => carteAnnonce(a, false, { postule: postule.has(a.id) })).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Aucune annonce ${cat === 'tout' ? '' : 'dans cette catégorie '}pour le moment.<br><span class="petit">Soyez le premier à publier !</span></div>`}</div>`;
   const puceActive = $('.puces-filtre a.actif'); if (puceActive) puceActive.parentElement.scrollLeft = puceActive.offsetLeft - 16;
+  // Annonce visée par une notification : défilement et mise en évidence
+  let cibleAnnonce = null;
+  try { cibleAnnonce = sessionStorage.getItem('mw-annonce'); sessionStorage.removeItem('mw-annonce'); } catch (_) {}
+  if (cibleAnnonce) {
+    const carte = $(`[data-annonce="${cibleAnnonce}"]`);
+    if (carte) { carte.scrollIntoView({ behavior: 'smooth', block: 'center' }); carte.classList.add('cible'); setTimeout(() => carte.classList.remove('cible'), 2500); }
+  }
   $('#nouvelle-annonce').onclick = () => formulaireAnnonce(null, cat !== 'tout' ? cat : null);
   $('#cherche-annonce').oninput = (e) => {
     const t = e.target.value.trim().toLowerCase();
@@ -5496,13 +5505,14 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', nouveaute: '✦' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
       ${liste.length ? '<button class="btn secondaire petit" id="vider-notifs">Tout effacer</button>' : ''}
     </div>
-    <p class="doux petit">Réponses à vos commentaires, commentaires sur vos publications, directs et appels.</p>
+    <p class="doux petit">Nouvelles publications, événements, annonces et musiques, réponses, commentaires, directs et appels.</p>
+    <label class="reglage-nouveautes"><input type="checkbox" id="chk-nouveautes" checked> <span>M'avertir de chaque nouvelle publication, annonce ou musique</span></label>
     <div class="liste liste-simple" id="liste-notifs">${liste.map((n) => `
       <button class="ligne-titre notif ${n.lu_le ? '' : 'non-lu'}" data-notif="${n.id}">
         <span class="notif-ico">${icone[n.genre] || '🔔'}</span>
@@ -5519,10 +5529,20 @@ async function vueNotifications() {
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
     if (n.genre === 'priorite' && n.acteur_id) { location.hash = '#/membre/' + n.acteur_id; return; }
+    if (n.annonce_id) { location.hash = '#/annonce/' + n.annonce_id; return; }
+    if (n.titre_id) { location.hash = '#/titre/' + n.titre_id; return; }
     if (n.publication_id) {
       try { sessionStorage.setItem('mw-cible', n.publication_id); } catch (_) {}
       location.hash = n.publications?.type === 'evenement' ? '#/accueil/evenements' : '#/accueil/actualites';
     }
+  };
+  // Réglage : recevoir ou non les nouveautés
+  sb.from('reglages_notifications').select('nouveautes').eq('profil_id', etat.session.user.id).maybeSingle()
+    .then(({ data: r }) => { if (r && $('#chk-nouveautes')) $('#chk-nouveautes').checked = r.nouveautes; });
+  $('#chk-nouveautes').onchange = async (e) => {
+    const { error: e2 } = await sb.from('reglages_notifications').upsert({ profil_id: etat.session.user.id, nouveautes: e.target.checked, mis_a_jour_le: new Date().toISOString() });
+    if (e2) { e.target.checked = !e.target.checked; return erreur(e2); }
+    toast(e.target.checked ? 'Vous serez averti de chaque nouveauté.' : 'Vous ne recevrez plus les nouveautés (seulement ce qui vous concerne).');
   };
   $('#vider-notifs')?.addEventListener('click', async () => {
     const { error: e2 } = await sb.from('notifications').delete().eq('destinataire_id', etat.session.user.id);
@@ -5532,6 +5552,22 @@ async function vueNotifications() {
   if (liste.some((n) => !n.lu_le)) { await sb.rpc('marquer_notifications_lues'); majBadgeNotifs(); }
 }
 
+// Lien direct vers une publication : ouvre le bon onglet de l'Accueil et la met en évidence
+async function vueLienPublication(id) {
+  chargement();
+  const { data: p } = await sb.from('publications').select('id, type').eq('id', id).maybeSingle();
+  if (!p) { vue.innerHTML = '<div class="vide"><span class="grand">✦</span>Cette publication n\'est plus disponible.</div>'; return; }
+  try { sessionStorage.setItem('mw-cible', p.id); } catch (_) {}
+  location.replace(p.type === 'evenement' ? '#/accueil/evenements' : '#/accueil/actualites');
+}
+// Lien direct vers une annonce de l'espace Affaires
+async function vueLienAnnonce(id) {
+  chargement();
+  const { data: a } = await sb.from('annonces').select('id, categorie, statut').eq('id', id).maybeSingle();
+  if (!a || a.statut !== 'publie') { vue.innerHTML = '<div class="vide"><span class="grand">💼</span>Cette annonce n\'est plus disponible.</div>'; return; }
+  try { sessionStorage.setItem('mw-annonce', a.id); } catch (_) {}
+  location.replace('#/affaires/' + a.categorie);
+}
 // Ouvre la publication visée par une notification (défilement + commentaires ouverts)
 function ouvrirCibleFil() {
   let cible = null;

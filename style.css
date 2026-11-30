@@ -847,3 +847,8 @@ button.annonce-action { width: 100%; }
 @keyframes retour-pousse { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-10px); } }
 @media (prefers-reduced-motion: reduce) { .retour-anime { animation: none; } }
 .ouv-slogan { font-size: clamp(12px, 3.9vw, 18px); letter-spacing: .08em; }
+
+/* v60 : notifications des nouveautés */
+.carte.annonce.cible { box-shadow: 0 0 0 2px var(--or); transition: box-shadow .4s; }
+.reglage-nouveautes { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin: 0 0 12px; border-radius: 12px; background: var(--carte, rgba(255,255,255,.04)); font-size: 14px; cursor: pointer; }
+.reglage-nouveautes input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--or); flex: none; }
