@@ -569,6 +569,11 @@ html[data-theme=nuit] .carte.pub.evenement { background: rgba(36, 29, 59, .92); 
 .com-tete { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .com-actions { display: flex; gap: 14px; margin-top: 2px; }
 .com-actions .lien-bouton { padding: 4px 0; min-height: 32px; }
+.com-actions { align-items: center; }
+.jaime-com { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 4px 2px; background: none; border: 0; color: var(--doux); font: inherit; font-size: 17px; cursor: pointer; }
+.jaime-com span { font-size: 13px; }
+.jaime-com.aime { color: #e0466b; }
+.jaime-com:disabled { opacity: .5; }
 .form-reponse, .form-modif { margin-top: 6px; }
 .carte.pub.cible { box-shadow: 0 0 0 2px var(--or); transition: box-shadow .4s; }
 

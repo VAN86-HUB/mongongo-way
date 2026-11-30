@@ -5526,7 +5526,7 @@ const minutesRestantes = (d) => Math.max(1, Math.ceil((DELAI_MODIF - (Date.now()
 
 async function chargerCommentaires(p, zone) {
   zone.innerHTML = '<div class="doux petit">Chargement…</div>';
-  const { data, error } = await sb.from('publication_commentaires').select('id, contenu, cree_le, modifie_le, profil_id, parent_id, profils(nom_complet)')
+  const { data, error } = await sb.from('publication_commentaires').select('id, contenu, cree_le, modifie_le, profil_id, parent_id, profils(nom_complet), commentaire_jaimes(profil_id)')
     .eq('publication_id', p.id).order('cree_le', { ascending: true }).limit(300);
   if (error) return erreur(error);
   const uid = etat.session.user.id;
@@ -5534,6 +5534,10 @@ async function chargerCommentaires(p, zone) {
   const parId = Object.fromEntries(tous.map((c) => [c.id, c]));
   const racine = (c) => { let x = c, n = 0; while (x.parent_id && parId[x.parent_id] && n++ < 50) x = parId[x.parent_id]; return x.id; };
   const racines = tous.filter((c) => !c.parent_id || !parId[c.parent_id]);
+  const boutonJaimeCom = (c) => {
+    const j = c.commentaire_jaimes || [], moi = j.some((x) => x.profil_id === uid);
+    return `<button class="jaime-com ${moi ? 'aime' : ''}" data-jaime-com="${c.id}" aria-pressed="${moi}" title="${moi ? 'Je n\'aime plus' : 'J\'aime'}">${moi ? '♥' : '♡'}<span>${j.length || ''}</span></button>`;
+  };
   const ligne = (c, estReponse) => {
     const visé = c.parent_id && parId[c.parent_id];
     const aMoi = c.profil_id === uid;
@@ -5543,6 +5547,7 @@ async function chargerCommentaires(p, zone) {
       ${estReponse && visé && visé.parent_id ? `<div class="doux petit">↪ en réponse à ${esc(visé.profils?.nom_complet || 'Membre')}</div>` : ''}
       <p class="com-texte">${texteRiche(c.contenu)}</p>
       <div class="com-actions">
+        ${boutonJaimeCom(c)}
         <button class="lien-bouton petit" data-repondre="${c.id}">Répondre</button>
         ${aMoi && modifiable(c.cree_le) ? `<button class="lien-bouton petit" data-modif-com="${c.id}" title="Modifiable pendant 10 minutes">Modifier · ${minutesRestantes(c.cree_le)} min</button>` : ''}
         ${aMoi || estAdmin() ? `<button class="lien-bouton petit" style="color:var(--doux)" data-suppr-com="${c.id}">Supprimer</button>` : ''}
@@ -5567,6 +5572,21 @@ async function chargerCommentaires(p, zone) {
   };
   zone.onclick = async (e) => {
     const rep = e.target.closest('[data-repondre]'), mod = e.target.closest('[data-modif-com]'), sup = e.target.closest('[data-suppr-com]');
+    const jc = e.target.closest('[data-jaime-com]');
+    if (jc) {
+      if (jc.disabled) return;
+      const c = parId[jc.dataset.jaimeCom]; c.commentaire_jaimes = c.commentaire_jaimes || [];
+      const moi = c.commentaire_jaimes.some((x) => x.profil_id === uid);
+      jc.disabled = true;
+      const { error: ej } = moi
+        ? await sb.from('commentaire_jaimes').delete().eq('commentaire_id', c.id).eq('profil_id', uid)
+        : await sb.from('commentaire_jaimes').insert({ commentaire_id: c.id, profil_id: uid });
+      jc.disabled = false;
+      if (ej) return erreur(ej);
+      c.commentaire_jaimes = moi ? c.commentaire_jaimes.filter((x) => x.profil_id !== uid) : [...c.commentaire_jaimes, { profil_id: uid }];
+      jc.outerHTML = boutonJaimeCom(c);
+      return;
+    }
     if (rep) {
       const c = parId[rep.dataset.repondre], bloc = rep.closest('.commentaire');
       $$('.form-reponse', zone).forEach((f) => f.remove());
@@ -5649,7 +5669,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', nouveaute: '✦' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', nouveaute: '✦' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
