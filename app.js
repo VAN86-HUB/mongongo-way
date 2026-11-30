@@ -109,6 +109,67 @@ function avatar(nom, photo, classe = 'avatar petit-avatar', lien = null) {
   const a = `<div class="${classe}">${u ? `<img src="${esc(u)}" alt="" loading="lazy">` : esc((nom || '?').trim().charAt(0).toUpperCase())}</div>`;
   return lien ? `<a class="lien-avatar" href="#/membre/${lien}" title="Voir le profil">${a}</a>` : a;
 }
+// ---------- Bloquer et signaler (règles de Google Play pour les contenus des membres) ----------
+let mesBlocages = new Set();
+async function chargerMesBlocages() {
+  if (!etat.session) return mesBlocages;
+  const { data } = await sb.from('blocages').select('bloque_id').eq('profil_id', etat.session.user.id);
+  mesBlocages = new Set((data || []).map((x) => x.bloque_id));
+  return mesBlocages;
+}
+async function basculerBlocage(id, nom, apres) {
+  const uid = etat.session.user.id;
+  if (mesBlocages.has(id)) {
+    const { error } = await sb.from('blocages').delete().eq('profil_id', uid).eq('bloque_id', id);
+    if (error) return erreur(error);
+    mesBlocages.delete(id); toast(`${nom || 'Ce membre'} est débloqué.`); return apres?.();
+  }
+  ouvrirModale(`<h2 style="margin-top:0">🚫 Bloquer ${esc(nom || 'ce membre')} ?</h2>
+    <p class="doux petit">Vous ne verrez plus ses publications. Il (elle) ne pourra plus vous écrire ni vous appeler. Il (elle) n'est pas prévenu(e). Vous pourrez le (la) débloquer à tout moment depuis Profil → Membres bloqués.</p>
+    <button class="btn danger plein" id="ok-bloquer">Bloquer</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  $('#ok-bloquer').onclick = async () => {
+    const { error } = await sb.from('blocages').insert({ profil_id: uid, bloque_id: id });
+    if (error && error.code !== '23505') return erreur(error);
+    mesBlocages.add(id); fermerModale(); toast(`${nom || 'Ce membre'} est bloqué.`); apres?.();
+  };
+}
+const MOTIFS_SIGNALEMENT = { inapproprie: 'Contenu choquant ou inapproprié', harcelement: 'Harcèlement, insultes ou menaces', arnaque: 'Arnaque ou fausse annonce', faux_profil: 'Faux profil ou usurpation', droits_auteur: 'Musique ou image volée (droits d\'auteur)', autre: 'Autre raison' };
+function signaler(cible, quoi = 'ce contenu') {
+  ouvrirModale(`<h2 style="margin-top:0">⚑ Signaler ${esc(quoi)}</h2>
+    <p class="doux petit">Votre signalement est envoyé à l'administrateur, qui l'examinera. La personne signalée ne sait pas qui l'a signalée.</p>
+    ${Object.entries(MOTIFS_SIGNALEMENT).map(([k, l], i) => `<label class="ligne-radio"><input type="radio" name="motif-sig" value="${k}" ${i === 0 ? 'checked' : ''}> ${l}</label>`).join('')}
+    <label for="sig-details">Précisions (facultatif)</label>
+    <textarea id="sig-details" rows="3" maxlength="500" placeholder="Expliquez ce qui ne va pas…"></textarea>
+    <button class="btn plein" id="ok-signaler" style="margin-top:12px">Envoyer le signalement</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  $('#ok-signaler').onclick = async () => {
+    const b = $('#ok-signaler'); b.disabled = true;
+    const { error } = await sb.from('signalements').insert({ auteur_id: etat.session.user.id, motif: $('input[name="motif-sig"]:checked').value, details: $('#sig-details').value.trim() || null, ...cible });
+    if (error) { b.disabled = false; return erreur(error); }
+    fermerModale(); toast('✓ Merci, votre signalement a été envoyé à l\'administrateur.');
+  };
+}
+// Boutons « Signaler » des cartes (publications, annonces) : un seul écouteur pour toute l'application
+document.addEventListener('click', (e) => {
+  const sp = e.target.closest('[data-signaler-pub]');
+  if (sp) { e.preventDefault(); e.stopPropagation(); return signaler({ publication_id: sp.dataset.signalerPub, cible_profil_id: sp.dataset.auteur || null }, 'cette publication'); }
+  const sa = e.target.closest('[data-signaler-annonce]');
+  if (sa) { e.preventDefault(); e.stopPropagation(); return signaler({ annonce_id: sa.dataset.signalerAnnonce, cible_profil_id: sa.dataset.auteur || null }, 'cette annonce'); }
+}, true);
+async function vueBloques() {
+  chargement();
+  const { data, error } = await sb.from('blocages').select('bloque_id, cree_le, profils!bloque_id(nom_complet, photo_path)').eq('profil_id', etat.session.user.id).order('cree_le', { ascending: false });
+  if (error) throw error;
+  vue.innerHTML = `<h1>Membres bloqués</h1>
+    <p class="doux petit">Ils ne peuvent plus vous écrire ni vous appeler, et vous ne voyez plus leurs publications.</p>
+    <div class="carte" id="liste-bloques">${(data || []).map((b) => `<div class="ligne-priorite">${avatar(b.profils?.nom_complet, b.profils?.photo_path)}<span style="flex:1;min-width:0"><b>${esc(b.profils?.nom_complet || 'Membre')}</b><div class="doux petit">bloqué ${momentPrecis(b.cree_le)}</div></span><button class="btn secondaire petit" data-debloquer="${b.bloque_id}" data-nom="${esc(b.profils?.nom_complet || '')}">Débloquer</button></div>`).join('') || '<p class="doux petit">Vous n\'avez bloqué personne.</p>'}</div>`;
+  $('#liste-bloques').onclick = (e) => {
+    const b = e.target.closest('[data-debloquer]'); if (!b) return;
+    mesBlocages.add(b.dataset.debloquer);
+    basculerBlocage(b.dataset.debloquer, b.dataset.nom, vueBloques);
+  };
+}
 // Affichage en lecture seule (page d'un membre) : pas de boutons Modifier / Supprimer
 let lectureSeule = false;
 // Mes priorités (personnes que j'ai choisies) : leurs actualités passent en premier
@@ -211,6 +272,7 @@ const routes = {
   pub: vueLienPublication,
   annonce: vueLienAnnonce,
   candidatures: vueCandidatures,
+  bloques: vueBloques,
   appel: vueAppel,
   fil: vueFil,
   messages: vueMessages,
@@ -2126,6 +2188,7 @@ async function vueProfil() {
       <a href="#/formules">Mes formules <span class="doux petit">· dossier et recruteur</span></a>
       <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
       <a href="#/candidatures">Mes candidatures <span class="doux petit">· dossiers envoyés et reçus</span></a>
+      <a href="#/bloques">Membres bloqués <span class="doux petit">· gérer</span></a>
       <a href="#/archives">Mes événements passés <span class="doux petit">· archives et récits</span></a>
       <button id="modif-nom">Modifier mon nom</button>
       <button id="modif-naissance">Date de naissance <span class="doux" id="naiss-actuelle">${naiss ? esc(dateNaissanceTexte(naiss)) : 'à renseigner'}</span></button>
@@ -2262,9 +2325,10 @@ async function vueAdmin(onglet = 'artistes') {
     sb.from('publications').select('*, profils!auteur_id(nom_complet, telephone)').eq('statut', 'en_attente').order('cree_le'),
     sb.from('recruteurs').select('*, profils(nom_complet, telephone)').order('cree_le', { ascending: false })
   ]);
-  const [{ count: nbAnnonces }, { count: nbFormules }] = await Promise.all([
+  const [{ count: nbAnnonces }, { count: nbFormules }, { count: nbSignalements }] = await Promise.all([
     sb.from('annonces').select('*', { count: 'exact', head: true }).eq('statut', 'en_attente'),
-    sb.from('abonnements_pro').select('*', { count: 'exact', head: true }).eq('statut', 'demande')
+    sb.from('abonnements_pro').select('*', { count: 'exact', head: true }).eq('statut', 'demande'),
+    sb.from('signalements').select('*', { count: 'exact', head: true }).eq('statut', 'nouveau')
   ]);
   const recAttente = (recruteursTous || []).filter((r) => r.statut === 'en_attente');
 
@@ -2274,7 +2338,7 @@ async function vueAdmin(onglet = 'artistes') {
     <div class="chiffres">
       <div class="chiffre"><b>${nbMembres ?? 0}</b><span>membres</span></div>
       <div class="chiffre"><b>${nbPublies ?? 0}</b><span>titres publiés</span></div>
-      <div class="chiffre"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0)}</b><span>à valider</span></div>
+      <div class="chiffre"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0) + (nbSignalements || 0)}</b><span>à valider</span></div>
     </div>
     <div class="onglets" style="margin-top:0">
       <button data-o="artistes" class="${onglet === 'artistes' ? 'actif' : ''}">Artistes (${artistes?.length || 0})</button>
@@ -2283,6 +2347,7 @@ async function vueAdmin(onglet = 'artistes') {
       <button data-o="recruteurs" class="${onglet === 'recruteurs' ? 'actif' : ''}">Recruteurs (${recAttente.length})</button>
       <button data-o="annonces" class="${onglet === 'annonces' ? 'actif' : ''}">Annonces (${nbAnnonces || 0})</button>
       <button data-o="formules" class="${onglet === 'formules' ? 'actif' : ''}">Formules (${nbFormules || 0})</button>
+      <button data-o="signalements" class="${onglet === 'signalements' ? 'actif' : ''}">Signalements (${nbSignalements || 0})</button>
       <button data-o="membres" class="${onglet === 'membres' ? 'actif' : ''}">Membres</button>
       <button data-o="ecoutes" class="${onglet === 'ecoutes' ? 'actif' : ''}">Écoutes</button>
       <button data-o="soutiens" class="${onglet === 'soutiens' ? 'actif' : ''}">Soutiens</button>
@@ -2309,6 +2374,45 @@ async function vueAdmin(onglet = 'artistes') {
       if (error) return erreur(error);
       toast(ok ? 'Annonce publiée.' : 'Annonce refusée.'); vueAdmin('annonces');
     };
+  }
+  if (onglet === 'signalements') {
+    const { data: sig, error: errSig } = await sb.from('signalements')
+      .select('*, auteur:profils!auteur_id(nom_complet), cible:profils!cible_profil_id(nom_complet), publications(id, texte, evt_titre, statut), annonces(id, titre, statut)')
+      .order('statut').order('cree_le', { ascending: false }).limit(100);
+    if (errSig) erreur(errSig);
+    const liste = sig || [];
+    zone.innerHTML = liste.map((x) => `<div class="carte ${x.statut !== 'nouveau' ? 'traite' : ''}" data-sig="${x.id}">
+        <div style="display:flex;justify-content:space-between;gap:10px"><b>⚑ ${esc(MOTIFS_SIGNALEMENT[x.motif] || x.motif)}</b><span class="badge ${x.statut === 'nouveau' ? 'en_attente' : x.statut === 'traite' ? 'publie' : 'refuse'}">${x.statut === 'nouveau' ? 'Nouveau' : x.statut === 'traite' ? 'Traité' : 'Rejeté'}</span></div>
+        <div class="doux petit">Signalé par ${esc(x.auteur?.nom_complet || 'un membre')} · ${momentPrecis(x.cree_le)}</div>
+        ${x.details ? `<p class="petit" style="margin:6px 0">« ${esc(x.details)} »</p>` : ''}
+        <div class="petit" style="margin:6px 0">
+          ${x.cible_profil_id ? `Membre : <a href="#/membre/${x.cible_profil_id}">${esc(x.cible?.nom_complet || 'voir le profil')}</a><br>` : ''}
+          ${x.publications ? `Publication : <a href="#/pub/${x.publications.id}">${esc((x.publications.evt_titre || x.publications.texte || 'Photo').slice(0, 80))}</a>${x.publications.statut === 'refuse' ? ' <span class="doux">(masquée)</span>' : ''}<br>` : ''}
+          ${x.annonces ? `Annonce : <a href="#/annonce/${x.annonces.id}">${esc(x.annonces.titre)}</a>${x.annonces.statut === 'refuse' ? ' <span class="doux">(masquée)</span>' : ''}<br>` : ''}
+        </div>
+        ${x.statut === 'nouveau' ? `<div class="boutons">
+          ${x.publications?.statut === 'publie' || x.annonces?.statut === 'publie' ? '<button class="btn danger petit" data-masquer>Masquer le contenu</button>' : ''}
+          <button class="btn petit" data-sig-statut="traite">✓ Traité</button>
+          <button class="btn secondaire petit" data-sig-statut="rejete">Rejeter</button></div>` : ''}
+      </div>`).join('') || '<div class="vide"><span class="grand">⚑</span>Aucun signalement.</div>';
+    zone.onclick = async (e) => {
+      const c = e.target.closest('[data-sig]'); if (!c) return;
+      const x = liste.find((y) => y.id === c.dataset.sig);
+      if (e.target.closest('[data-masquer]')) {
+        const r = x.publications ? await sb.from('publications').update({ statut: 'refuse' }).eq('id', x.publications.id)
+          : await sb.from('annonces').update({ statut: 'refuse', motif_refus: 'Retirée après un signalement' }).eq('id', x.annonces.id);
+        if (r.error) return erreur(r.error);
+        await sb.from('signalements').update({ statut: 'traite', traite_le: new Date().toISOString(), traite_par: etat.session.user.id }).eq('id', x.id);
+        toast('Contenu masqué, signalement traité.'); return vueAdmin('signalements');
+      }
+      const st = e.target.closest('[data-sig-statut]');
+      if (st) {
+        const { error: e2 } = await sb.from('signalements').update({ statut: st.dataset.sigStatut, traite_le: new Date().toISOString(), traite_par: etat.session.user.id }).eq('id', x.id);
+        if (e2) return erreur(e2);
+        vueAdmin('signalements');
+      }
+    };
+    return;
   }
   if (onglet === 'formules') {
     // Deux liens vers « profils » (le membre et l'administrateur qui active) : on précise lequel
@@ -2820,7 +2924,8 @@ async function vueFil(onglet = 'actualites') {
     sb.rpc('nouveautes_fil'),
     chargerMesBillets(),
     sb.from('directs').select('id').eq('statut', 'en_direct').limit(1),
-    chargerMesPriorites()
+    chargerMesPriorites(),
+    chargerMesBlocages()
   ]);
   const directEnCours = !!enCoursDirect?.length;
   if (error) throw error;
@@ -2830,7 +2935,7 @@ async function vueFil(onglet = 'actualites') {
   const estNouveau = (p) => p.statut === 'publie' && p.auteur_id !== uid && p.publie_le && new Date(p.publie_le) > vuAvant;
   const nbAutreOnglet = Number((type === 'message' ? nouveautes?.evenements : nouveautes?.actualites) || 0);
   const maintenant = Date.now();
-  let liste = pubs || [];
+  let liste = (pubs || []).filter((p) => !mesBlocages.has(p.auteur_id));
   let html = '';
   if (type === 'message') {
     // Mes publications en attente d'abord, puis les actualités de mes priorités, puis les autres : chaque groupe du plus récent au plus ancien
@@ -3007,7 +3112,7 @@ function enteteAuteur(p) {
   return `<div class="pub-entete">
     ${avatar(p.profils?.nom_complet, p.profils?.photo_path, undefined, p.auteur_id)}
     <div style="flex:1;min-width:0"><a class="nom-auteur" href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'Membre')}</a>${!lectureSeule && mesPriorites.has(p.auteur_id) ? ' <span class="badge-priorite" title="Dans vos priorités">⭐</span>' : ''}<div class="doux petit">${momentPrecis(p.publie_le || p.cree_le)}${p.modifie_le ? ' · modifié' : ''}</div></div>
-    ${boutonModifPub(p)}${boutonSupprPub(p)}
+    ${boutonModifPub(p)}${boutonSupprPub(p)}${p.auteur_id !== etat.session?.user.id && p.statut === 'publie' ? `<button class="lien-bouton bouton-signaler" data-signaler-pub="${p.id}" data-auteur="${p.auteur_id}" title="Signaler" aria-label="Signaler">⚑</button>` : ''}
   </div>
   ${badgeStatutPub(p)}`;
 }
@@ -3196,7 +3301,7 @@ function carteEvenement(p, aimes, passe = false) {
     </div>
     ${p.billetterie && !passe ? blocBillet(p) : ''}
     ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
-    <div class="doux petit" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center"><span>Annoncé par <a href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'un membre')}</a>${p.modifie_le ? ' · modifié' : ''}</span><span>${boutonModifPub(p)}${boutonSupprPub(p)}</span></div>
+    <div class="doux petit" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center"><span>Annoncé par <a href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'un membre')}</a>${p.modifie_le ? ' · modifié' : ''}</span><span>${boutonModifPub(p)}${boutonSupprPub(p)}${p.auteur_id !== etat.session?.user.id && p.statut === 'publie' ? `<button class="lien-bouton bouton-signaler" data-signaler-pub="${p.id}" data-auteur="${p.auteur_id}" title="Signaler" aria-label="Signaler">⚑</button>` : ''}</span></div>
     ${badgeStatutPub(p)}
     ${piedReactions(p, aimes)}
   </article>`;
@@ -3402,6 +3507,7 @@ async function vueMessages(autre) {
 
 async function vueConversation(autre) {
   const uid = etat.session.user.id;
+  chargerMesBlocages();
   if (autre === uid) { location.hash = '#/messages'; return; }
   chargement();
   const { data: p, error } = await sb.from('profils').select('id, nom_complet, photo_path').eq('id', autre).maybeSingle();
@@ -3415,6 +3521,7 @@ async function vueConversation(autre) {
       <button class="lien-bouton conv-appel" id="btn-appel-video" title="Appel vidéo" aria-label="Appel vidéo">🎥</button>
       <button class="lien-bouton conv-suppr" id="btn-suppr-conv" title="Supprimer la conversation" aria-label="Supprimer la conversation">🗑</button>
     </div>
+    <div id="bandeau-blocage" class="bandeau-priorite cache"></div>
     <div id="fil-messages" class="fil-messages"><div class="doux petit" style="text-align:center">Chargement…</div></div>
     <div id="barre-reponse" class="barre-reponse cache"><div class="citation" id="citation-reponse"></div><button type="button" class="lien-bouton" id="annuler-reponse" title="Annuler la réponse">✕</button></div>
     <div id="zone-enreg" class="zone-enreg cache">
@@ -3580,6 +3687,16 @@ async function vueConversation(autre) {
   window.addEventListener('hashchange', function quitter() { window.removeEventListener('hashchange', quitter); if (enreg && enreg.rec.state !== 'inactive') { enreg.annule = true; try { enreg.rec.stop(); } catch (_) {} } });
 
   // ---------- Supprimer la conversation : pour moi seul ou pour nous deux ----------
+  // Blocage entre les deux membres : plus de messages ni d'appels
+  sb.rpc('blocage_entre', { a: uid, b: autre }).then(({ data: bloque }) => {
+    if (!bloque || !$('#bandeau-blocage')) return;
+    const moiQuiBloque = mesBlocages.has(autre);
+    $('#bandeau-blocage').innerHTML = `🚫 <span style="flex:1">${moiQuiBloque ? 'Vous avez bloqué ce membre.' : 'Vous ne pouvez pas écrire à ce membre.'}</span>${moiQuiBloque ? '<button class="btn secondaire petit" id="btn-debloquer-conv">Débloquer</button>' : ''}`;
+    $('#bandeau-blocage').classList.remove('cache');
+    $('#form-msg')?.classList.add('cache');
+    ['#btn-appel-audio', '#btn-appel-video'].forEach((x) => $(x)?.classList.add('cache'));
+    $('#btn-debloquer-conv')?.addEventListener('click', () => basculerBlocage(autre, p.nom_complet, () => vueConversation(autre)));
+  });
   $('#btn-suppr-conv').onclick = () => {
     const nom = esc(p.nom_complet || 'ce membre');
     ouvrirModale(`
@@ -4124,7 +4241,7 @@ function carteAnnonce(a, mienne = false, extra = {}) {
     ${mienne ? `${a.statut === 'en_attente' ? '<div class="badge en_attente">En attente de validation</div>' : a.statut === 'refuse' ? `<div class="badge refuse">Refusée${a.motif_refus ? ' : ' + esc(a.motif_refus) : ''}</div>` : '<div class="badge publie">Publiée</div>'}
       ${CAT_CANDIDATURE.includes(a.categorie) && a.statut === 'publie' ? `<a class="btn plein petit" style="margin-top:10px" href="#/candidatures/${a.id}">📨 ${extra.nbCand ? `${extra.nbCand} dossier${extra.nbCand > 1 ? 's' : ''} reçu${extra.nbCand > 1 ? 's' : ''}` : 'Aucun dossier reçu pour le moment'}</a>` : ''}
       <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" data-modif-annonce>✎ Modifier</button><button class="btn danger petit" data-suppr-annonce>🗑 Supprimer</button></div>`
-      : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path, undefined, a.auteur_id)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}">✉ Contacter</a></div>` : ''}
+      : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied"><button class="lien-bouton bouton-signaler" data-signaler-annonce="${a.id}" data-auteur="${a.auteur_id}" title="Signaler l'annonce" aria-label="Signaler">⚑</button>${avatar(a.profils?.nom_complet, a.profils?.photo_path, undefined, a.auteur_id)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}">✉ Contacter</a></div>` : ''}
   </article>`;
 }
 async function vueAffaires(param) {
@@ -4525,6 +4642,7 @@ async function cacheVide() {
 async function vueMembre(id) {
   chargement();
   const uid = etat.session.user.id;
+  await chargerMesBlocages();
   const moi = id === uid;
   const [{ data: p, error }, { data: art }, { data: pro }, { data: cpt }, { data: liens }, { data: pubs }, { data: directs }, { data: mesJaimes }] = await Promise.all([
     sb.from('profils').select('id, nom_complet, role, cree_le, photo_path').eq('id', id).maybeSingle(),
@@ -4568,7 +4686,9 @@ async function vueMembre(id) {
     <div class="actions" style="justify-content:flex-start">
       ${moi ? '<a class="btn secondaire" href="#/profil">⚙ Paramètres du profil</a>'
         : `<button class="btn ${jeLaiChoisi ? 'secondaire' : ''}" id="btn-priorite">${jeLaiChoisi ? '⭐ Dans mes priorités' : ilMaChoisi ? '⭐ Choisir aussi comme priorité' : '☆ Ma priorité'}</button>
-      <a class="btn secondaire" href="#/messages/${p.id}">✉ Message</a>`}
+      <a class="btn secondaire" href="#/messages/${p.id}">✉ Message</a>
+      <button class="btn secondaire" id="btn-bloquer">${mesBlocages.has(p.id) ? '✓ Débloquer' : '🚫 Bloquer'}</button>
+      <button class="btn secondaire" id="btn-signaler-membre">⚑ Signaler</button>`}
       ${art ? `<a class="btn secondaire" href="#/a/${art.id}">♪ Page artiste</a>` : ''}
       ${pro ? `<a class="btn secondaire" href="#/cv/${p.id}">💼 Profil professionnel</a>` : ''}
     </div>
@@ -4582,6 +4702,8 @@ async function vueMembre(id) {
     <h2>${moi ? 'Mes publications, événements et directs' : 'Publications, événements et directs'}</h2>
     <div id="fil-membre">${timeline || `<div class="vide"><span class="grand">✦</span>${moi ? 'Vous n\'avez encore rien partagé.' : 'Rien de partagé pour le moment.'}</div>`}</div>`;
   $('#photo-membre')?.addEventListener('click', () => { if (urlPhoto) visionneuse([urlPhoto]); });
+  $('#btn-bloquer')?.addEventListener('click', () => basculerBlocage(id, p.nom_complet, () => vueMembre(id)));
+  $('#btn-signaler-membre')?.addEventListener('click', () => signaler({ cible_profil_id: id }, 'ce membre'));
   const recharger = () => { chargerMesPriorites(); vueMembre(id); };
   $('#btn-priorite')?.addEventListener('click', async (e) => {
     const b = e.currentTarget; b.disabled = true;

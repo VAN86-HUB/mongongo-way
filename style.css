@@ -855,3 +855,10 @@ button.annonce-action { width: 100%; }
 
 /* v61 : version Google Play — pas d'achats numériques */
 .mode-play [data-o="soutien"] { display: none !important; }
+
+/* v62 : bloquer et signaler */
+.bouton-signaler { opacity: .55; font-size: 15px; padding: 4px 6px; }
+.bouton-signaler:hover { opacity: 1; color: var(--rouge, #e05252); }
+.ligne-radio { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 14px; cursor: pointer; }
+.ligne-radio input { width: 18px; height: 18px; accent-color: var(--or); margin: 0; }
+.carte.traite { opacity: .6; }
