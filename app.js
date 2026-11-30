@@ -342,9 +342,20 @@ async function rappelEvenements() {
     $('#btn-rester').onclick = rester;
     $('#modale').addEventListener('click', function fond(ev) { if (ev.target.id === 'modale') { this.removeEventListener('click', fond); if (demandeOuverte) rester(); } });
     $('#btn-quitter').onclick = () => {
-      demandeOuverte = false; fermerModale();
+      // Une application installée ne peut pas se fermer elle-même (règle d'Android et des navigateurs) :
+      // on essaie, puis on guide vers le bouton « retour » du téléphone, qui ferme l'application à cette étape.
       try { window.close(); } catch (_) {}
-      setTimeout(() => { history.back(); setTimeout(() => toast('Appuyez encore sur « retour » pour quitter.'), 400); }, 150);
+      setTimeout(() => {
+        if (document.visibilityState === 'hidden') return;
+        $('#modale-boite').innerHTML = `
+          <div class="quitter-app">
+            <div class="quitter-icone retour-anime">◁</div>
+            <h2 style="margin:6px 0 4px">Touchez « retour » sur votre téléphone</h2>
+            <p class="doux petit" style="margin:0 0 16px">Le téléphone ne permet pas à une application de se fermer d'elle-même. Appuyez maintenant sur le bouton ou le geste <b>retour</b> du téléphone : MongongoWay se fermera.</p>
+            <button class="btn secondaire plein" id="btn-rester2">Rester dans l'application</button>
+          </div>`;
+        $('#btn-rester2').onclick = rester;
+      }, 250);
     };
   });
 })();

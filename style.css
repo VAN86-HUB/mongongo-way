@@ -841,3 +841,8 @@ button.annonce-action { width: 100%; }
 .photos-form figure { position: relative; margin: 0; }
 .photos-form img { width: 76px; height: 76px; object-fit: cover; border-radius: 10px; display: block; }
 .photos-form button { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; cursor: pointer; line-height: 1; }
+
+/* v57 : quitter l'application — flèche « retour » animée */
+.retour-anime { animation: retour-pousse 1.1s ease-in-out infinite; }
+@keyframes retour-pousse { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-10px); } }
+@media (prefers-reduced-motion: reduce) { .retour-anime { animation: none; } }
