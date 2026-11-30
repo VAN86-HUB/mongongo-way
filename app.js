@@ -2754,7 +2754,7 @@ async function vuePageArtiste(id) {
     <div class="actions" style="justify-content:flex-start">
       <button class="btn" data-tout="audio">▶ Tout écouter dans l'ordre${verrou}</button>
       ${ordre.some((t) => t.video_path) ? `<button class="btn secondaire" data-tout="video">▶ Clips à la suite${verrou}</button>` : ''}
-      ${a.profil_id !== etat.session.user.id ? `<button class="btn secondaire" data-soutenir>♥ Soutenir</button><a class="btn secondaire" href="#/messages/${a.profil_id}">✉ Message</a>` : ''}
+      ${a.profil_id !== etat.session.user.id ? `<button class="btn secondaire" data-soutenir>♥ Soutenir</button><a class="btn secondaire" href="#/messages/${a.profil_id}/artiste/${a.id}">✉ Message</a>` : ''}
     </div>
     ${!abo && !MODE_PLAY ? '<p class="doux petit">Sans abonnement, la lecture se poursuit au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter dans l\'ordre et enchaîner les clips.</p>' : ''}
     ${noms.map((n) => `
@@ -3505,6 +3505,33 @@ async function vueMessages(autre) {
   };
 }
 
+// Origine d'un message : « message simple » quand il n'y en a pas
+const CONTEXTES_MSG = {
+  annonce: ['💼', 'Au sujet de l\'annonce', (id) => `#/annonce/${id}`],
+  candidature: ['📨', 'Au sujet de votre candidature', (id) => `#/annonce/${id}`],
+  artiste: ['🎵', 'Depuis la page de l\'artiste', (id) => `#/a/${id}`],
+  carnet: ['📒', 'Depuis le Carnet de références', () => '#/affaires/carnet'],
+  anniversaire: ['🎂', 'Pour son anniversaire', null],
+  dossier: ['📄', 'Depuis le dossier professionnel', null]
+};
+async function lireContexteMessage() {
+  const [, , type, id] = location.hash.replace(/^#\//, '').split('/');
+  if (!CONTEXTES_MSG[type]) return null;
+  const vraiId = /^[0-9a-f-]{36}$/i.test(id || '') ? id : null;
+  let libelle = '';
+  try {
+    if ((type === 'annonce' || type === 'candidature') && vraiId) libelle = (await sb.from('annonces').select('titre').eq('id', vraiId).maybeSingle()).data?.titre || '';
+    else if (type === 'artiste' && vraiId) libelle = (await sb.from('artistes').select('nom_scene').eq('id', vraiId).maybeSingle()).data?.nom_scene || '';
+    else if (type === 'carnet' && vraiId) libelle = (await sb.from('activites_pro').select('activite').eq('id', vraiId).maybeSingle()).data?.activite || '';
+  } catch (_) {}
+  return { contexte_type: type, contexte_id: vraiId, contexte_libelle: libelle.slice(0, 160) || null };
+}
+function lienContexte(m) {
+  const c = CONTEXTES_MSG[m.contexte_type]; if (!c) return '';
+  const texte = `<span class="ctx-ico">${c[0]}</span><span><b>${c[1]}</b>${m.contexte_libelle ? ' · ' + esc(m.contexte_libelle) : ''}</span>`;
+  return c[2] && m.contexte_id ? `<a class="contexte-msg" href="${c[2](m.contexte_id)}">${texte}</a>` : `<div class="contexte-msg">${texte}</div>`;
+}
+
 async function vueConversation(autre) {
   const uid = etat.session.user.id;
   chargerMesBlocages();
@@ -3523,6 +3550,7 @@ async function vueConversation(autre) {
     </div>
     <div id="bandeau-blocage" class="bandeau-priorite cache"></div>
     <div id="fil-messages" class="fil-messages"><div class="doux petit" style="text-align:center">Chargement…</div></div>
+    <div id="barre-contexte" class="barre-reponse barre-contexte cache"><div class="citation" id="texte-contexte"></div><button type="button" class="lien-bouton" id="annuler-contexte" title="Écrire un message simple">✕</button></div>
     <div id="barre-reponse" class="barre-reponse cache"><div class="citation" id="citation-reponse"></div><button type="button" class="lien-bouton" id="annuler-reponse" title="Annuler la réponse">✕</button></div>
     <div id="zone-enreg" class="zone-enreg cache">
       <span class="point-enreg"></span><b id="chrono-enreg">0:00</b><span class="doux petit" style="flex:1">Enregistrement…</span>
@@ -3559,6 +3587,7 @@ async function vueConversation(autre) {
     return `<div class="ligne-appel ${manque ? 'manque' : ''}" data-rappel="${x.type}">${x.type === 'video' ? '🎥' : '📞'} ${sortant ? '↗' : '↙'} ${nomType} · ${issue} · ${momentPrecis(x.cree_le)}${manque ? ' · <u>Rappeler</u>' : ''}</div>`;
   };
   const bulle = (m) => m.estAppel ? ligneAppel(m) : `<div class="bulle ${m.expediteur_id === uid ? 'moi' : 'lui'}" data-msg="${m.id}">
+      ${m.contexte_type ? lienContexte(m) : ''}
       ${m.reponse_a ? `<div class="citation dans-bulle" data-aller="${m.reponse_a}">${resume(messages.find((x) => x.id === m.reponse_a))}</div>` : ''}
       ${m.audio_path ? `<div class="bulle-audio"><span>🎤</span><audio controls controlslist="nodownload noplaybackrate" preload="none" src="${esc(liensAudio[m.audio_path] || '')}"></audio>${m.audio_duree ? `<span class="doux petit">${duree(m.audio_duree)}</span>` : ''}</div>` : ''}
       ${m.contenu?.trim() ? `<div class="bulle-texte">${texteRiche(m.contenu)}</div>` : ''}
@@ -3603,6 +3632,15 @@ async function vueConversation(autre) {
   const ta = $('#msg-texte');
   ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; });
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); $('#form-msg').requestSubmit(); } });
+  // ---------- Origine du message (annonce, candidature, artiste…) ----------
+  let contexte = await lireContexteMessage();
+  const afficherContexte = () => {
+    $('#barre-contexte').classList.toggle('cache', !contexte);
+    $('#texte-contexte').innerHTML = contexte ? `<b>${CONTEXTES_MSG[contexte.contexte_type][0]} ${CONTEXTES_MSG[contexte.contexte_type][1]}</b><span>${esc(contexte.contexte_libelle || '')}</span>` : '';
+  };
+  const oublierContexte = () => { contexte = null; afficherContexte(); try { history.replaceState(null, '', `#/messages/${autre}`); } catch (_) {} };
+  $('#annuler-contexte').onclick = oublierContexte;
+  afficherContexte();
   // ---------- Messages audio : enregistrement au micro ou fichier joint ----------
   const prog = $('#prog-msg');
   let reponseA = null;
@@ -3632,9 +3670,9 @@ async function vueConversation(autre) {
       prog.firstElementChild.style.width = '65%';
       const up = await sb.storage.from('messages-audio').upload(chemin, fichier, { contentType: type });
       if (up.error) throw up.error;
-      const { error: e2 } = await sb.from('messages').insert({ expediteur_id: uid, destinataire_id: autre, contenu: ta.value.trim(), audio_path: chemin, audio_duree: dureeSec || null, reponse_a: reponseA });
+      const { error: e2 } = await sb.from('messages').insert({ expediteur_id: uid, destinataire_id: autre, contenu: ta.value.trim(), audio_path: chemin, audio_duree: dureeSec || null, reponse_a: reponseA, ...(contexte || {}) });
       if (e2) { sb.storage.from('messages-audio').remove([chemin]); throw e2; }
-      ta.value = ''; ta.style.height = 'auto'; choisirReponse(null);
+      ta.value = ''; ta.style.height = 'auto'; choisirReponse(null); if (contexte) oublierContexte();
       prog.firstElementChild.style.width = '100%';
       await charger(true);
     } catch (err) {
@@ -3726,10 +3764,10 @@ async function vueConversation(autre) {
     const contenu = ta.value.trim();
     if (!contenu) return;
     const b = e.submitter || $('#form-msg button'); b.disabled = true;
-    const { error: e2 } = await sb.from('messages').insert({ expediteur_id: uid, destinataire_id: autre, contenu, reponse_a: reponseA });
+    const { error: e2 } = await sb.from('messages').insert({ expediteur_id: uid, destinataire_id: autre, contenu, reponse_a: reponseA, ...(contexte || {}) });
     b.disabled = false;
     if (e2) return erreur(e2);
-    ta.value = ''; ta.style.height = 'auto'; choisirReponse(null); ta.focus();
+    ta.value = ''; ta.style.height = 'auto'; choisirReponse(null); if (contexte) oublierContexte(); ta.focus();
     await charger(true);
   };
   $('#fil-messages').onclick = (e) => {
@@ -4241,7 +4279,7 @@ function carteAnnonce(a, mienne = false, extra = {}) {
     ${mienne ? `${a.statut === 'en_attente' ? '<div class="badge en_attente">En attente de validation</div>' : a.statut === 'refuse' ? `<div class="badge refuse">Refusée${a.motif_refus ? ' : ' + esc(a.motif_refus) : ''}</div>` : '<div class="badge publie">Publiée</div>'}
       ${CAT_CANDIDATURE.includes(a.categorie) && a.statut === 'publie' ? `<a class="btn plein petit" style="margin-top:10px" href="#/candidatures/${a.id}">📨 ${extra.nbCand ? `${extra.nbCand} dossier${extra.nbCand > 1 ? 's' : ''} reçu${extra.nbCand > 1 ? 's' : ''}` : 'Aucun dossier reçu pour le moment'}</a>` : ''}
       <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" data-modif-annonce>✎ Modifier</button><button class="btn danger petit" data-suppr-annonce>🗑 Supprimer</button></div>`
-      : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied"><button class="lien-bouton bouton-signaler" data-signaler-annonce="${a.id}" data-auteur="${a.auteur_id}" title="Signaler l'annonce" aria-label="Signaler">⚑</button>${avatar(a.profils?.nom_complet, a.profils?.photo_path, undefined, a.auteur_id)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}">✉ Contacter</a></div>` : ''}
+      : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied"><button class="lien-bouton bouton-signaler" data-signaler-annonce="${a.id}" data-auteur="${a.auteur_id}" title="Signaler l'annonce" aria-label="Signaler">⚑</button>${avatar(a.profils?.nom_complet, a.profils?.photo_path, undefined, a.auteur_id)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}/annonce/${a.id}">✉ Contacter</a></div>` : ''}
   </article>`;
 }
 async function vueAffaires(param) {
@@ -4355,7 +4393,7 @@ async function vueCandidatures(param) {
         ${avatar(c.profils?.nom_complet, c.profils?.photo_path)}
         <div class="cand-texte"><b>${esc(c.profils?.nom_complet || 'Membre')}</b> ${badge(c.statut === 'envoyee' ? 'vue' : c.statut)}<div class="doux petit">${momentPrecis(c.cree_le)}</div>
           ${c.message ? `<p class="petit" style="margin:6px 0 0">${texteRiche(c.message)}</p>` : ''}
-          <div class="boutons" style="margin-top:8px"><a class="btn petit" href="#/cv/${c.candidat_id}">📄 Voir le dossier</a><a class="btn secondaire petit" href="#/messages/${c.candidat_id}">✉ Écrire</a>
+          <div class="boutons" style="margin-top:8px"><a class="btn petit" href="#/cv/${c.candidat_id}">📄 Voir le dossier</a><a class="btn secondaire petit" href="#/messages/${c.candidat_id}/candidature/${c.annonce_id}">✉ Écrire</a>
             ${c.statut !== 'retenue' ? '<button class="btn secondaire petit" data-statut="retenue">✓ Retenir</button>' : ''}${c.statut !== 'non_retenue' ? '<button class="btn secondaire petit" data-statut="non_retenue">Non retenu</button>' : ''}</div>
         </div></div>`).join('')}
     </div>`).join('') || `<div class="vide"><span class="grand">📥</span>${param ? 'Aucun dossier reçu pour cette annonce pour le moment.' : 'Aucun dossier reçu. Publiez un appel d\'offres ou une offre d\'emploi dans l\'espace Affaires.'}</div>`}
@@ -4430,7 +4468,7 @@ async function vueCarnet() {
       ${r.details ? `<p class="annonce-texte" style="margin:0 0 4px">${esc(r.details)}</p>` : ''}
       <div class="doux petit">📍 ${lieuActivite(r)}</div>
       ${miniPhotos(r.photos)}
-      <div class="boutons" style="margin-top:10px">${r.profil_id === uid ? '<span class="badge publie">C\'est vous</span>' : `<a class="btn petit" href="#/messages/${r.profil_id}">✉ Contacter</a>${r.dossier_visible ? `<a class="btn secondaire petit" href="#/cv/${r.profil_id}">📄 Dossier</a>` : ''}`}</div>
+      <div class="boutons" style="margin-top:10px">${r.profil_id === uid ? '<span class="badge publie">C\'est vous</span>' : `<a class="btn petit" href="#/messages/${r.profil_id}/carnet/${r.activite_id}">✉ Contacter</a>${r.dossier_visible ? `<a class="btn secondaire petit" href="#/cv/${r.profil_id}">📄 Dossier</a>` : ''}`}</div>
     </article>`).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">📒</span>${act || lieu || province ? `Aucun résultat${act ? ` pour « ${esc(act)} »` : ''}${lieu ? ` à ${esc(lieu)}` : ''}${province ? ` (${esc(province)})` : ''}.<br><span class="petit">Essayez un mot proche, ou élargissez le lieu.</span>` : 'Le carnet est encore vide.'}<br><a class="btn petit" href="#/pro" style="margin-top:12px">Ajouter mes activités</a></div>`;
   };
   const actif = $('.puces-filtre a.actif'); if (actif) actif.parentElement.scrollLeft = actif.offsetLeft - 16;
@@ -4593,7 +4631,7 @@ async function bandeauAnniversaires(zone) {
     zone.innerHTML = `<div class="bandeau-anniv">
       <span class="anniv-icone">🎂</span>
       <div class="anniv-noms">${data.map((a) => `<a href="#/membre/${a.profil_id}" class="anniv-personne">${avatar(a.nom_complet, a.photo_path)}<span>Aujourd'hui, c'est l'anniversaire de <b>${esc(a.nom_complet)}</b>${a.age ? ` (${a.age} ans)` : ''} !</span></a>`).join('')}</div>
-      ${data.length === 1 && data[0].profil_id !== etat.session.user.id ? `<a class="btn petit" href="#/messages/${data[0].profil_id}">🎉 Souhaiter</a>` : ''}
+      ${data.length === 1 && data[0].profil_id !== etat.session.user.id ? `<a class="btn petit" href="#/messages/${data[0].profil_id}/anniversaire/-">🎉 Souhaiter</a>` : ''}
     </div>`;
   } catch (_) {}
 }
@@ -5361,7 +5399,7 @@ async function vueCv(id) {
       </div>
     </div>
     ${id !== uid ? `<div class="actions" style="justify-content:flex-start">
-      <a class="btn" href="#/messages/${id}">✉ Contacter</a>
+      <a class="btn" href="#/messages/${id}/dossier/-">✉ Contacter</a>
       ${pp.cv_path ? '<button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button>' : ''}
       ${!dejaRecommande ? '<button class="btn secondaire" id="recommander">👍 Recommander</button>' : ''}
     </div>` : pp.cv_path ? '<div class="actions" style="justify-content:flex-start"><button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button></div>' : ''}
