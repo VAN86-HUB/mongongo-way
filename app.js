@@ -5913,8 +5913,8 @@ sb.auth.onAuthStateChange((evenement, session) => {
   if (!ouv) return;
   const debut = performance.now();
   const dejaVu = ouv.classList.contains('deja');
-  // 6 secondes en tout : devise entièrement visible à 2 s (≈ 4 s à l'écran), slogan à 4 s (≈ 2 s à l'écran)
-  const duree = dejaVu ? 0 : 6000;
+  // 9 secondes en tout : devise entièrement visible à 2 s (≈ 7 s à l'écran), slogan à 6 s (≈ 3 s à l'écran)
+  const duree = dejaVu ? 0 : 9000;
   let fini = false;
   const fermer = () => {
     if (fini) return; fini = true;
