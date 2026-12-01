@@ -3,7 +3,7 @@
 // Les fichiers arrivent depuis le dépôt (IndexedDB) et y retournent convertis.
 'use strict';
 const $ = (s) => document.querySelector(s);
-const RETOUR = 'index.html#/deposer/reprise';
+let RETOUR = 'index.html#/deposer/reprise';
 
 function ouvrirBase() {
   return new Promise((ok, ko) => {
@@ -106,6 +106,10 @@ async function attendreFichierStable(nom) {
   try { sessionStorage.removeItem('mw-isolation'); } catch (_) {}
 
   const travail = await lireTravail().catch(() => null);
+  if (travail?.retour) RETOUR = travail.retour;
+  // « voix » : enseignement parlé → MP3 mono 64 kb/s (environ 1 h 45 pour 50 Mo) ; sinon musique 192 kb/s stéréo
+  const voix = travail?.reglages === 'voix';
+  const reglagesAudio = voix ? ['-ac', '1', '-b:a', '64k', '-ar', '44100'] : ['-b:a', '192k', '-ar', '44100'];
   if (!travail?.fichiers?.length) return echec('Aucun fichier à convertir. <a href="' + RETOUR + '" style="color:#e8b04b">Revenir au dépôt</a>');
   const aFaire = travail.fichiers.filter((f) => f.aConvertir && !f.converti);
   $('#liste').innerHTML = aFaire.map((f, i) => `<div class="ligne" id="l${i}"><span class="nom">${esc(f.nom)}</span><span class="etat">en attente</span></div>`).join('');
@@ -114,7 +118,9 @@ async function attendreFichierStable(nom) {
   $('#etat').textContent = 'Chargement du convertisseur (5 Mo, une seule fois)…';
   try { await chargerFFmpeg(); }
   catch (e) { console.error(e); return echec('Le convertisseur n\'a pas pu se charger : ' + esc(e?.message || e) + '. Vérifiez la connexion internet puis réessayez.'); }
-  $('#intro').textContent = `${aFaire.length} fichier${aFaire.length > 1 ? 's' : ''} à convertir en MP3. Gardez l'écran allumé : vous reviendrez automatiquement au dépôt à la fin.`;
+  $('#intro').textContent = voix
+    ? `Réduction du poids de l'enseignement (MP3 voix, 64 kb/s). Gardez l'écran allumé : vous reviendrez automatiquement à l'espace Enseignement audio à la fin.`
+    : `${aFaire.length} fichier${aFaire.length > 1 ? 's' : ''} à convertir en MP3. Gardez l'écran allumé : vous reviendrez automatiquement au dépôt à la fin.`;
   let verrou = null;
   try { verrou = await navigator.wakeLock?.request('screen'); } catch (_) {}
 
@@ -129,7 +135,7 @@ async function attendreFichierStable(nom) {
     try {
       if (i > 0) await chargerFFmpeg();
       module.FS.writeFile(entree, new Uint8Array(await f.blob.arrayBuffer()));
-      const ok = await executer(['-i', entree, '-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '192k', '-ar', '44100', sortie],
+      const ok = await executer(['-i', entree, '-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', ...reglagesAudio, sortie],
         (x) => { $('#barre').style.width = Math.round(((i + x) / aFaire.length) * 100) + '%'; ligne(i, 'en-cours', Math.round(x * 100) + ' %'); });
       if (!ok || !(await attendreFichierStable(sortie))) throw new Error((journal.slice(-3).join(' ') || 'conversion impossible').slice(0, 200));
       const octets = module.FS.readFile(sortie);
@@ -151,7 +157,7 @@ async function attendreFichierStable(nom) {
   travail.termine = true;
   await ecrireTravail(travail);
   if (reussis === aFaire.length) {
-    $('#etat').textContent = '✓ Tous les fichiers sont convertis. Retour au dépôt…';
+    $('#etat').textContent = voix ? '✓ Poids réduit. Retour à l\'espace Enseignement audio…' : '✓ Tous les fichiers sont convertis. Retour au dépôt…';
     setTimeout(retour, 1200);
   } else {
     $('#etat').textContent = `${reussis} converti${reussis > 1 ? 's' : ''} sur ${aFaire.length}.`;

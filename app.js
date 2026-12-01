@@ -2929,6 +2929,17 @@ async function vueEnseignements(artisteId) {
   const { data: liste, error: e2 } = await sb.from('enseignements_audio').select('*').eq('artiste_id', a.id).order('cree_le', { ascending: false });
   if (e2) throw e2;
   const peutPublier = !!etat.session && (a.profil_id === etat.session.user.id || estAdmin());
+  // Retour de la page de réduction du poids : on reprend le fichier réduit et le formulaire
+  let fichierPret = null, formulairePret = null;
+  if (/\/reprise$/.test(location.hash)) {
+    try {
+      const tr = await travailConversion('lire');
+      if (tr?.mode === 'enseignement' && tr.fichiers?.[0]?.converti) { fichierPret = tr.fichiers[0].blob; formulairePret = tr.formulaire || {}; }
+      else if (tr?.mode === 'enseignement') toast('La réduction du poids n\'a pas abouti sur cet appareil. Réduisez le fichier avec un autre logiciel (MP3 64 kb/s), puis réessayez.', true);
+      if (tr?.mode === 'enseignement') await travailConversion('effacer');
+    } catch (_) {}
+    history.replaceState(null, '', `#/enseignements/${a.id}`);
+  }
   const pochette = a.pochette_enseignements ? urlPochette(a.pochette_enseignements) : 'enseignement.jpg';
   const enPiste = (e) => ({ id: 'ens-' + e.id, ensId: e.id, titre: e.theme, audio_path: e.audio_path, duree_sec: e.duree_sec, pochette_path: a.pochette_enseignements || null, artistes: { id: a.id, nom_scene: a.nom_scene } });
   const pistes = (liste || []).map(enPiste);
@@ -2946,15 +2957,17 @@ async function vueEnseignements(artisteId) {
       ${pistes.length ? '<button class="btn" id="ens-tout">▶ Tout écouter</button>' : ''}
       ${peutPublier ? `<button class="btn secondaire" id="ens-pochette">🖼 ${a.pochette_enseignements ? 'Changer la pochette' : 'Mettre une pochette'}</button><input type="file" id="ens-fichier-pochette" accept="image/jpeg,image/png,image/webp" hidden>` : ''}
     </div>
-    ${peutPublier ? `<details class="carte" id="ens-ajout" ${pistes.length ? '' : 'open'}>
+    ${peutPublier ? `<details class="carte" id="ens-ajout" ${pistes.length && !fichierPret ? '' : 'open'}>
       <summary><b>＋ Publier un nouvel enseignement</b></summary>
-      <label for="ens-audio">Fichier audio (MP3 conseillé, 50 Mo maximum)</label>
-      <input type="file" id="ens-audio" accept="audio/*,.mp3,.m4a,.aac,.ogg,.wav">
+      <label for="ens-audio">Fichier audio</label>
+      ${fichierPret ? `<div class="note-paiement" id="ens-pret">✓ Fichier réduit et prêt : <b>${(fichierPret.size / 1048576).toFixed(1).replace('.', ',')} Mo</b>. Vérifiez le thème et les dates, puis publiez.</div>` : ''}
+      <input type="file" id="ens-audio" accept="audio/*,video/mpeg,.mp3,.m4a,.aac,.ogg,.wav,.mpeg,.wma,.amr,.opus,.flac">
+      <p class="doux petit" style="margin:4px 0 0">Tout format accepté. Un fichier trop lourd (plus de 25 Mo) ou dans un format non lu est <b>réduit automatiquement</b> en MP3 voix avant l'envoi (environ 1 h 45 pour 50 Mo).</p>
       <label for="ens-theme">Thème *</label>
-      <input id="ens-theme" maxlength="200" placeholder="Ex. : La foi qui agit">
+      <input id="ens-theme" maxlength="200" placeholder="Ex. : La foi qui agit" value="${esc(formulairePret?.theme || '')}">
       <div class="deux-colonnes">
-        <div><label for="ens-date-qg">Date du QG</label><input type="date" id="ens-date-qg"></div>
-        <div><label for="ens-date-kin">Date de Kinshasa</label><input type="date" id="ens-date-kin"></div>
+        <div><label for="ens-date-qg">Date du QG</label><input type="date" id="ens-date-qg" value="${esc(formulairePret?.date_qg || '')}"></div>
+        <div><label for="ens-date-kin">Date de Kinshasa</label><input type="date" id="ens-date-kin" value="${esc(formulairePret?.date_kinshasa || '')}"></div>
       </div>
       <div class="progression cache" id="ens-prog"><div></div></div>
       <p class="doux petit cache" id="ens-etat"></p>
@@ -3015,10 +3028,21 @@ async function vueEnseignements(artisteId) {
 
   // Publication d'un enseignement
   $('#ens-publier')?.addEventListener('click', async () => {
-    const f = $('#ens-audio').files[0], theme = $('#ens-theme').value.trim();
+    const f = $('#ens-audio').files[0] || fichierPret, theme = $('#ens-theme').value.trim();
     if (!f) return toast('Choisissez le fichier audio.', true);
     if (!theme) { $('#ens-theme').focus(); return toast('Indiquez le thème de l\'enseignement.', true); }
-    if (f.size > 50 * 1024 * 1024) return toast('Fichier trop lourd (50 Mo maximum). Enregistrez-le en MP3 64 kb/s : environ 1 h 45 tient en 50 Mo.', true);
+    const extF = ((f.name || 'audio.mp3').split('.').pop() || '').toLowerCase();
+    // Trop lourd ou format non accepté par le serveur → réduction automatique en MP3 voix, puis retour ici
+    if (f !== fichierPret && (f.size > 25 * 1024 * 1024 || !['mp3', 'm4a', 'aac'].includes(extF))) {
+      if (f.size > 400 * 1024 * 1024) return toast('Fichier beaucoup trop lourd (plus de 400 Mo).', true);
+      toast(`Fichier de ${(f.size / 1048576).toFixed(0)} Mo : réduction automatique du poids…`);
+      await travailConversion('ecrire', { mode: 'enseignement', reglages: 'voix', retour: `index.html#/enseignements/${a.id}/reprise`, cree_le: Date.now(),
+        fichiers: [{ nom: f.name || 'enseignement.mp3', blob: f, aConvertir: true }],
+        formulaire: { theme, date_qg: $('#ens-date-qg').value || null, date_kinshasa: $('#ens-date-kin').value || null } });
+      location.href = 'convertir.html';
+      return;
+    }
+    if (f.size > 50 * 1024 * 1024) return toast('Même réduit, le fichier dépasse 50 Mo : coupez l\'enseignement en deux parties.', true);
     const b = $('#ens-publier'), prog = $('#ens-prog'), info = $('#ens-etat');
     b.disabled = true; prog.classList.remove('cache'); info.classList.remove('cache');
     const avancer = (x, msg) => { prog.firstElementChild.style.width = Math.round(x * 100) + '%'; info.textContent = msg; };
@@ -3032,8 +3056,8 @@ async function vueEnseignements(artisteId) {
         el.onerror = () => { URL.revokeObjectURL(u); ok(null); };
         setTimeout(() => ok(null), 15000);
       });
-      const ext = (f.name.split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp3';
-      const type = f.type || (ext === 'mp3' ? 'audio/mpeg' : ext === 'm4a' ? 'audio/mp4' : 'audio/' + ext);
+      const ext = ['mp3', 'm4a', 'aac'].includes(extF) ? extF : 'mp3';
+      const type = ext === 'mp3' ? 'audio/mpeg' : ext === 'm4a' ? 'audio/mp4' : 'audio/aac';
       const chemin = `${etat.session.user.id}/enseignement-${Date.now()}.${ext}`;
       await envoyerFichier('audio', chemin, f, type, (x, detail) => { if (x !== null) avancer(0.05 + x * 0.9, `Envoi de l'audio${detail ? ' : ' + detail : '…'}`); });
       avancer(0.97, 'Publication…');
