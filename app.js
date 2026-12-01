@@ -1433,6 +1433,8 @@ async function vueArtiste() {
       <div class="chiffre"><b>${tot('nb_ecoutes').toLocaleString('fr-FR')}</b><span>écoutes</span></div>
       <div class="chiffre"><b>${tot('nb_telechargements').toLocaleString('fr-FR')}</b><span>téléchargements</span></div>
     </div>
+    <label class="carte interrupteur-masque"><input type="checkbox" id="chk-masque" ${a.masque ? 'checked' : ''}>
+      <span><b>🙈 Masquer mes chansons au public</b><br><span class="doux petit">${a.masque ? 'Vos chansons et votre page artiste sont cachées : seuls vous et l\'administrateur les voyez.' : 'Vos chansons publiées sont visibles par tous les membres.'}</span></span></label>
     <a class="btn plein" href="#/deposer" style="margin-top:0">＋ Déposer un nouveau titre</a>
     <h2>Soutiens reçus <span class="doux petit">(${sr.length})</span></h2>
     <div class="carte">
@@ -1443,6 +1445,17 @@ async function vueArtiste() {
     <h2>Mes titres</h2>
     <div id="mes-titres">${titres.length ? titres.map(carteMonTitre).join('') : '<div class="vide">Vous n\'avez encore déposé aucun titre.</div>'}</div>`;
 
+  $('#chk-masque').onchange = async (e) => {
+    const masque = e.target.checked;
+    if (masque && !confirm('Masquer toutes vos chansons au public ? Seuls vous et l\'administrateur pourrez les voir et les écouter.')) { e.target.checked = false; return; }
+    e.target.disabled = true;
+    const { error: em } = await sb.from('artistes').update({ masque }).eq('id', a.id);
+    e.target.disabled = false;
+    if (em) { e.target.checked = !masque; return erreur(em); }
+    etat.artiste = { ...etat.artiste, masque }; etat.catalogue = [];
+    toast(masque ? '🙈 Vos chansons sont masquées au public.' : '✓ Vos chansons sont de nouveau visibles par tous.');
+    vueArtiste();
+  };
   $('#mes-titres').addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-action]');
     if (!b) return;

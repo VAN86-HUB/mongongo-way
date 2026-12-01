@@ -886,3 +886,7 @@ button.chiffre.cliquable span { color: var(--doux); }
 .liste-nominative { max-height: 60vh; overflow-y: auto; }
 .liste-nominative button.ligne-priorite { width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--ligne); font: inherit; color: inherit; cursor: pointer; }
 .liste-nominative div.ligne-priorite { border-bottom: 1px solid var(--ligne); }
+
+/* v73 — artiste : masquer ses chansons au public */
+.interrupteur-masque { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.interrupteur-masque input { width: 22px; height: 22px; margin-top: 2px; accent-color: var(--or); flex: none; }
