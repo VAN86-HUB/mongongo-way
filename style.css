@@ -900,3 +900,7 @@ a.carte.lien-enseignements .ens-ico { font-size: 1.8em; flex: none; }
 a.carte.lien-enseignements > span:last-child { font-size: 1.5em; flex: none; }
 .raccourci-ens { margin: 0 0 14px; }
 .badge-nouveau { display: inline-block; background: var(--or); color: #1a1206; font-size: .7em; font-weight: 700; padding: 2px 8px; border-radius: 999px; vertical-align: middle; margin-left: 4px; }
+.ligne-ens-accueil { display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; padding: 5px 12px; font-size: .82em; line-height: 1.3; border-radius: 999px; background: color-mix(in srgb, var(--or) 14%, transparent); border: 1px solid color-mix(in srgb, var(--or) 45%, transparent); color: var(--texte); text-decoration: none; }
+.ligne-ens-accueil .lea-texte { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ligne-ens-accueil b { color: var(--or); font-weight: 600; }
+.ligne-ens-accueil .lea-fleche { color: var(--or); flex: none; }

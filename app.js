@@ -2921,7 +2921,7 @@ async function vueAdmin(onglet = 'artistes') {
 // =========================================================
 const dateLongue = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
 // Raccourci « Enseignements » (Accueil et Musique) : dernier enseignement publié mis en avant
-async function raccourciEnseignements(zone) {
+async function raccourciEnseignements(zone, fine = false) {
   if (!zone) return;
   try {
     const { data: arts } = await sb.from('artistes').select('id, nom_scene').eq('enseignements', true).limit(1);
@@ -2929,6 +2929,11 @@ async function raccourciEnseignements(zone) {
     const { data: der } = await sb.from('enseignements_audio').select('theme, date_qg, date_kinshasa, cree_le').eq('artiste_id', a.id).order('cree_le', { ascending: false }).limit(1);
     const e = der?.[0];
     if (!zone.isConnected) return;
+    if (fine) { // Accueil : une ligne fine, seulement pendant 38 h après la publication
+      if (!e || Date.now() - new Date(e.cree_le) > 38 * 36e5) return;
+      zone.innerHTML = `<a class="ligne-ens-accueil" href="#/enseignements/${a.id}"><span>🎓</span><span class="lea-texte"><b>Nouvel enseignement :</b> « ${esc(e.theme)} »</span><span class="lea-fleche">›</span></a>`;
+      return;
+    }
     const nouveau = e && Date.now() - new Date(e.cree_le) < 7 * 864e5;
     zone.innerHTML = `<a class="carte lien-enseignements raccourci-ens" href="#/enseignements/${a.id}">
       <span class="ens-ico">🎓</span>
@@ -3320,8 +3325,9 @@ async function vueFil(onglet = 'actualites') {
   vue.innerHTML = `
     ${estAdmin() ? '<div id="alerte-admin"></div><div id="zone-notif-accueil"></div>' : ''}
     <div id="zone-directs"></div>
-    ${type === 'message' ? '<div id="zone-anniv"></div><div id="zone-ens-accueil"></div>' : ''}
+    ${type === 'message' ? '<div id="zone-anniv"></div>' : ''}
     ${ongletsFil(type === 'message' ? 'actualites' : 'evenements', nbAutreOnglet, directEnCours)}
+    ${type === 'message' ? '<div id="zone-ens-accueil"></div>' : ''}
     ${liste.filter(estNouveau).length ? `<div class="bandeau-nouveautes">✦ <b>${liste.filter(estNouveau).length}</b> ${type === 'message' ? (liste.filter(estNouveau).length > 1 ? 'nouvelles actualités' : 'nouvelle actualité') : (liste.filter(estNouveau).length > 1 ? 'nouveaux événements' : 'nouvel événement')} depuis votre dernière visite</div>` : ''}
     ${type === 'message' ? `
     <form class="carte composeur" id="form-pub">
@@ -3357,7 +3363,7 @@ async function vueFil(onglet = 'actualites') {
     <div id="fil">${html}</div>`;
 
   $$('[data-fil]').forEach((b) => b.onclick = () => { location.hash = `#/accueil/${b.dataset.fil}`; });
-  if (type === 'message') { bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil')); }
+  if (type === 'message') { bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil'), true); }
   else compterArchives().then((n) => { const x = $('#nb-archives'); if (x && n) { x.textContent = n; x.classList.remove('cache'); } });
   if (estAdmin()) {
     majAlertesAdmin();
