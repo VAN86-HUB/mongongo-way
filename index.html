@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Sora:wght@300;400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=81">
+  <link rel="stylesheet" href="style.css?v=82">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('mw-theme')==='jour'?'jour':'nuit'}catch(e){document.documentElement.dataset.theme='nuit'}</script>
 </head>
 <body>
@@ -48,7 +48,7 @@
     <img id="lecteur-pochette" class="lecteur-pochette" alt="">
     <div class="lecteur-infos">
       <div id="lecteur-titre" class="lecteur-titre"></div>
-      <div class="lecteur-artiste"><span id="lecteur-artiste"></span> · <span id="lecteur-mode" class="lecteur-mode">Aléatoire</span></div>
+      <div class="lecteur-artiste"><span id="lecteur-artiste"></span> · <span id="lecteur-mode" class="lecteur-mode" role="button" tabindex="0">🔀 Aléatoire</span></div>
       <input id="lecteur-barre" class="lecteur-barre" type="range" min="0" max="100" value="0" step="0.1" aria-label="Position">
     </div>
     <button id="lecteur-bouton" class="lecteur-bouton" aria-label="Lecture / pause">▶</button>
@@ -66,6 +66,6 @@
   <div id="toast" class="toast" role="status"></div>
   <div id="modale" class="modale cache"><div class="modale-boite" id="modale-boite"></div></div>
 
-  <script type="module" src="app.js?v=81"></script>
+  <script type="module" src="app.js?v=82"></script>
 </body>
 </html>

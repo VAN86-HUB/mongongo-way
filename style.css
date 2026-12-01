@@ -904,3 +904,6 @@ a.carte.lien-enseignements > span:last-child { font-size: 1.5em; flex: none; }
 .ligne-ens-accueil .lea-texte { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ligne-ens-accueil b { color: var(--or); font-weight: 600; }
 .ligne-ens-accueil .lea-fleche { color: var(--or); flex: none; }
+.actions-hasard { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 12px; }
+.lecteur-mode { cursor: pointer; padding: 1px 6px; border-radius: 999px; border: 1px solid transparent; }
+.lecteur-mode.actif { border-color: color-mix(in srgb, var(--or) 50%, transparent); background: color-mix(in srgb, var(--or) 12%, transparent); }

@@ -553,6 +553,10 @@ async function vueAccueil() {
     </div>
     <div id="zone-ens-musique"></div>
     <div class="recherche"><input id="cherche" type="search" placeholder="Rechercher un titre, un artiste, un genre…"></div>
+    <div class="actions-hasard">
+      <button class="btn secondaire petit" id="tout-hasard">🔀 Écouter au hasard</button>
+      ${titres.some((t) => t.video_path) ? `<button class="btn secondaire petit" id="clips-hasard">🎬 Clips au hasard${estAbonne() ? '' : ' 🔒'}</button>` : ''}
+    </div>
     <div class="onglets onglets-4" style="margin:6px 0 14px">
       <button data-tri="nouveautes" class="${(vueAccueil.tri || 'nouveautes') === 'nouveautes' ? 'actif' : ''}">Nouveautés</button>
       <button data-tri="ecoutes" class="${vueAccueil.tri === 'ecoutes' ? 'actif' : ''}">Les plus écoutés</button>
@@ -561,6 +565,12 @@ async function vueAccueil() {
     </div>
     <div id="liste" class="liste"></div>`;
   raccourciEnseignements($('#zone-ens-musique'));
+  $('#tout-hasard').onclick = () => { etat.file = melanger(titres.filter((t) => t.audio_path || t.video_path)); if (etat.file[0]) jouer(etat.file[0]); else toast('Aucun titre à écouter pour le moment.'); };
+  $('#clips-hasard')?.addEventListener('click', () => {
+    const clips = melanger(titres.filter((t) => t.video_path && titreLibre(t)));
+    if (!clips.length) { location.hash = '#/abonnement'; return toast('Fonction réservée aux abonnés.'); }
+    regarderClips(clips, 0);
+  });
   const parAuditeurs = (a, b) => (b.nb_auditeurs || 0) - (a.nb_auditeurs || 0) || (b.nb_ecoutes || 0) - (a.nb_ecoutes || 0);
   const dessinerListe = (liste0, q = '') => {
     if (vueAccueil.tri === 'albums' || vueAccueil.tri === 'artistes') {
@@ -998,10 +1008,25 @@ async function chargerCatalogue() {
 // Artiste gratuit : lecture dans l'ordre, clips à la suite et téléchargements libres pour tous
 const artisteGratuit = (id) => !!id && !!etat.gratuits?.has(id);
 const titreLibre = (t) => estAbonne() || artisteGratuit(t?.artistes?.id || t?.artiste_id);
+// Lecture aléatoire : mélange d'une liste, et interrupteur 🔀 dans le lecteur (mémorisé sur l'appareil)
+const melanger = (liste) => { const l = [...liste]; for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; };
+try { etat.aleatoire = localStorage.getItem('mw-aleatoire') === '1'; } catch (_) { etat.aleatoire = false; }
 function majModeLecture() {
   const m = $('#lecteur-mode');
-  if (m) m.textContent = titreLibre(etat.enCours) ? 'Dans l\'ordre' : 'Aléatoire';
+  if (!m) return;
+  const libre = titreLibre(etat.enCours);
+  m.textContent = !libre ? '🔀 Aléatoire' : etat.aleatoire ? '🔀 Aléatoire' : '➜ Dans l\'ordre';
+  m.classList.toggle('actif', !libre || etat.aleatoire);
+  m.title = libre ? 'Toucher pour passer en lecture ' + (etat.aleatoire ? 'dans l\'ordre' : 'aléatoire') : 'Lecture aléatoire';
 }
+$('#lecteur-mode')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!titreLibre(etat.enCours)) return toast(MODE_PLAY ? 'La lecture est aléatoire.' : 'La lecture est déjà aléatoire. Abonnez-vous pour choisir l\'ordre.');
+  etat.aleatoire = !etat.aleatoire;
+  try { localStorage.setItem('mw-aleatoire', etat.aleatoire ? '1' : '0'); } catch (_) {}
+  majModeLecture();
+  toast(etat.aleatoire ? '🔀 Lecture aléatoire activée' : '➜ Lecture dans l\'ordre');
+});
 
 async function jouer(t, depuisHistorique = false) {
   if (!t?.audio_path && !t?.video_path) return toast('Fichier introuvable.', true);
@@ -1048,6 +1073,13 @@ async function suivant(sens) {
   if (sens < 0 && etat.historique.length) return jouer(etat.historique.pop(), true);
   if (titreLibre(etat.enCours)) {
     // Abonné (ou artiste gratuit) : la liste choisie (artiste, album…) dans l'ordre
+    if (etat.aleatoire && sens > 0 && etat.file.length > 1) {
+      // 🔀 au hasard dans la liste choisie, en évitant les titres déjà entendus récemment
+      const deja = new Set([etat.enCours?.id, ...etat.historique.slice(-Math.floor(etat.file.length * 0.7)).map((x) => x.id)]);
+      const reste = etat.file.filter((x) => !deja.has(x.id) && (x.audio_path || x.video_path));
+      const choix = reste.length ? reste : etat.file.filter((x) => x.id !== etat.enCours?.id);
+      if (choix.length) return jouer(choix[Math.floor(Math.random() * choix.length)]);
+    }
     const i = etat.file.findIndex((x) => x.id === etat.enCours?.id);
     const t = etat.file[i + sens];
     if (t) return jouer(t);
@@ -3125,12 +3157,14 @@ async function vuePageArtiste(id) {
     <div class="actions" style="justify-content:flex-start">
       <button class="btn" data-tout="audio">▶ Tout écouter dans l'ordre${verrou}</button>
       ${ordre.some((t) => t.video_path) ? `<button class="btn secondaire" data-tout="video">▶ Clips à la suite${verrou}</button>` : ''}
+      ${ordre.length > 1 ? `<button class="btn secondaire" data-tout="hasard">🔀 Au hasard</button>` : ''}
+      ${ordre.filter((t) => t.video_path).length > 1 ? `<button class="btn secondaire" data-tout="clips-hasard">🔀 Clips au hasard${verrou}</button>` : ''}
       ${a.profil_id !== etat.session.user.id ? `<button class="btn secondaire" data-soutenir>♥ Soutenir</button><a class="btn secondaire" href="#/messages/${a.profil_id}/artiste/${a.id}">✉ Message</a>` : ''}
     </div>
     ${artisteGratuit(a.id) ? '<p class="note-paiement">🎁 Tous les titres de cet artiste sont offerts : écoute dans l\'ordre, clips à la suite et téléchargements gratuits pour tous.</p>' : ''}
     ${!abo && !MODE_PLAY ? '<p class="doux petit">Sans abonnement, la lecture se poursuit au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter dans l\'ordre et enchaîner les clips.</p>' : ''}
     ${noms.map((n) => `
-      <h2>${n ? esc(n) : 'Singles'} ${abo ? `<button class="lien-bouton petit" data-album="${esc(n)}" style="margin-left:6px">▶ Lire</button>` : ''}</h2>
+      <h2>${n ? esc(n) : 'Singles'} ${abo ? `<button class="lien-bouton petit" data-album="${esc(n)}" style="margin-left:6px">▶ Lire</button>` : ''}${groupes[n].length > 1 ? `<button class="lien-bouton petit" data-album-hasard="${esc(n)}" style="margin-left:6px">🔀 Au hasard</button>` : ''}</h2>
       <div class="liste" data-groupe="${esc(n)}">${groupes[n].map(ligneTitre).join('')}</div>`).join('') || '<div class="vide">Aucun titre publié pour le moment.</div>'}`;
 
   $$('.liste[data-groupe]').forEach((l) => {
@@ -3140,9 +3174,15 @@ async function vuePageArtiste(id) {
   });
   etat.file = ordre;
   vue.querySelectorAll('[data-tout]').forEach((b) => b.onclick = () => {
+    if (b.dataset.tout === 'hasard') { etat.file = melanger(ordre.filter((t) => t.audio_path || t.video_path)); if (etat.file[0]) jouer(etat.file[0]); return; }
     if (!abo) { location.hash = '#/abonnement'; return toast('Fonction réservée aux abonnés.'); }
+    if (b.dataset.tout === 'clips-hasard') { const clips = melanger(ordre.filter((t) => t.video_path)); if (clips[0]) regarderClips(clips, 0); return; }
     if (b.dataset.tout === 'audio') { etat.file = ordre; if (ordre[0]) jouer(ordre[0]); }
     else { const clips = ordre.filter((t) => t.video_path); if (clips[0]) regarderClips(clips, 0); }
+  });
+  vue.querySelectorAll('[data-album-hasard]').forEach((b) => b.onclick = () => {
+    etat.file = melanger((groupes[b.dataset.albumHasard] || []).filter((t) => t.audio_path || t.video_path));
+    if (etat.file[0]) jouer(etat.file[0]);
   });
   vue.querySelectorAll('[data-album]').forEach((b) => b.onclick = () => {
     etat.file = groupes[b.dataset.album] || [];
