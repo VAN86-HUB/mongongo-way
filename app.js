@@ -308,6 +308,7 @@ const routes = {
   annonce: vueLienAnnonce,
   candidatures: vueCandidatures,
   bloques: vueBloques,
+  enseignements: vueEnseignements,
   paiements: vueMesPaiements,
   appel: vueAppel,
   fil: vueFil,
@@ -1012,7 +1013,7 @@ async function jouer(t, depuisHistorique = false) {
     $('#lecteur-bouton').textContent = '…';
     audio.src = await urlAudio(t);
     await audio.play();
-    sb.rpc('compter_ecoute', { p_titre_id: t.id }).then(() => {});
+    if (!t.ensId) sb.rpc('compter_ecoute', { p_titre_id: t.id }).then(() => {});
     if ('mediaSession' in navigator) {
       const pochette = urlPochette(t.pochette_path);
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -1436,6 +1437,7 @@ async function vueArtiste() {
     <label class="carte interrupteur-masque"><input type="checkbox" id="chk-masque" ${a.masque ? 'checked' : ''}>
       <span><b>🙈 Masquer mes chansons au public</b><br><span class="doux petit">${a.masque ? 'Vos chansons et votre page artiste sont cachées : seuls vous et l\'administrateur les voyez.' : 'Vos chansons publiées sont visibles par tous les membres.'}</span></span></label>
     <a class="btn plein" href="#/deposer" style="margin-top:0">＋ Déposer un nouveau titre</a>
+    ${a.enseignements ? `<a class="btn secondaire plein" href="#/enseignements/${a.id}" style="margin-top:10px">🎓 Mon espace « Enseignement audio »</a>` : ''}
     <h2>Soutiens reçus <span class="doux petit">(${sr.length})</span></h2>
     <div class="carte">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="doux">Votre part reçue</span><b style="color:var(--or);font-size:22px">${montant(totalSoutien)}</b></div>
@@ -2912,10 +2914,143 @@ async function vueAdmin(onglet = 'artistes') {
 // =========================================================
 // PAGE D'UN ARTISTE (albums dans l'ordre)
 // =========================================================
+// =========================================================
+// ENSEIGNEMENT AUDIO (espace réservé, ex. Theway-musique)
+// =========================================================
+const dateLongue = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
+async function vueEnseignements(artisteId) {
+  chargement();
+  let q = sb.from('artistes').select('id, nom_scene, profil_id, enseignements, pochette_enseignements').eq('enseignements', true);
+  if (artisteId) q = q.eq('id', artisteId);
+  const { data: arts, error } = await q.limit(1);
+  if (error) throw error;
+  const a = arts?.[0];
+  if (!a) { vue.innerHTML = '<div class="vide"><span class="grand">🎓</span>Aucun espace « Enseignement audio » pour le moment.</div>'; return; }
+  const { data: liste, error: e2 } = await sb.from('enseignements_audio').select('*').eq('artiste_id', a.id).order('cree_le', { ascending: false });
+  if (e2) throw e2;
+  const peutPublier = !!etat.session && (a.profil_id === etat.session.user.id || estAdmin());
+  const pochette = a.pochette_enseignements ? urlPochette(a.pochette_enseignements) : 'enseignement.jpg';
+  const enPiste = (e) => ({ id: 'ens-' + e.id, ensId: e.id, titre: e.theme, audio_path: e.audio_path, duree_sec: e.duree_sec, pochette_path: a.pochette_enseignements || null, artistes: { id: a.id, nom_scene: a.nom_scene } });
+  const pistes = (liste || []).map(enPiste);
+  vue.innerHTML = `
+    <div class="tete-album">
+      <img class="pochette pochette-grande" src="${esc(pochette)}" alt="">
+      <div>
+        <div class="doux petit">ESPACE</div>
+        <h1 style="margin:2px 0 4px">Enseignement audio</h1>
+        <a href="#/a/${a.id}" style="color:var(--or);font-weight:600">${esc(a.nom_scene)}</a>
+        <div class="doux petit" style="margin-top:4px">${pistes.length} enseignement${pistes.length > 1 ? 's' : ''} · du plus récent au plus ancien</div>
+      </div>
+    </div>
+    <div class="actions" style="justify-content:flex-start">
+      ${pistes.length ? '<button class="btn" id="ens-tout">▶ Tout écouter</button>' : ''}
+      ${peutPublier ? `<button class="btn secondaire" id="ens-pochette">🖼 ${a.pochette_enseignements ? 'Changer la pochette' : 'Mettre une pochette'}</button><input type="file" id="ens-fichier-pochette" accept="image/jpeg,image/png,image/webp" hidden>` : ''}
+    </div>
+    ${peutPublier ? `<details class="carte" id="ens-ajout" ${pistes.length ? '' : 'open'}>
+      <summary><b>＋ Publier un nouvel enseignement</b></summary>
+      <label for="ens-audio">Fichier audio (MP3 conseillé, 50 Mo maximum)</label>
+      <input type="file" id="ens-audio" accept="audio/*,.mp3,.m4a,.aac,.ogg,.wav">
+      <label for="ens-theme">Thème *</label>
+      <input id="ens-theme" maxlength="200" placeholder="Ex. : La foi qui agit">
+      <div class="deux-colonnes">
+        <div><label for="ens-date-qg">Date du QG</label><input type="date" id="ens-date-qg"></div>
+        <div><label for="ens-date-kin">Date de Kinshasa</label><input type="date" id="ens-date-kin"></div>
+      </div>
+      <div class="progression cache" id="ens-prog"><div></div></div>
+      <p class="doux petit cache" id="ens-etat"></p>
+      <button class="btn plein" id="ens-publier">Publier l'enseignement</button>
+    </details>` : ''}
+    <div class="liste" id="ens-liste">${pistes.map((t, i) => { const e = liste[i]; return `
+      <div class="ligne-titre ligne-ens" data-id="${t.id}">
+        <button class="lt-play" data-jouer="${t.id}" data-jouer-ens="${i}" aria-label="Écouter">${etat.enCours?.id === t.id && !audio.paused ? "❚❚" : "▶"}</button>
+        <div class="lt-infos">
+          <span class="lt-titre" style="white-space:normal">${esc(e.theme)}</span>
+          <span class="lt-artiste">QG : ${dateLongue(e.date_qg)} · Kinshasa : ${dateLongue(e.date_kinshasa)}</span>
+          <span class="lt-artiste">${e.duree_sec ? dureeLongue(e.duree_sec) + ' · ' : ''}publié le ${dateCourte(e.cree_le)}${e.nb_ecoutes ? ' · ' + e.nb_ecoutes + ' écoute' + (e.nb_ecoutes > 1 ? 's' : '') : ''}</span>
+        </div>
+        ${peutPublier ? `<button class="lien-bouton petit" style="color:var(--rouge)" data-suppr-ens="${i}">Supprimer</button>` : ''}
+      </div>`; }).join('') || '<div class="vide"><span class="grand">🎓</span>Aucun enseignement publié pour le moment.</div>'}</div>`;
+
+  const ecouter = (i) => {
+    etat.file = pistes; jouer(pistes[i]);
+    sb.rpc('compter_ecoute_enseignement', { p_id: pistes[i].ensId }).then(() => {});
+  };
+  $('#ens-tout')?.addEventListener('click', () => ecouter(0));
+  $('#ens-liste').onclick = async (e) => {
+    const j = e.target.closest('[data-jouer-ens]'), d = e.target.closest('[data-suppr-ens]');
+    if (j) {
+      const i = Number(j.dataset.jouerEns);
+      if (etat.enCours?.id === pistes[i].id) return basculerLecture();
+      return ecouter(i);
+    }
+    if (d) {
+      const x = liste[Number(d.dataset.supprEns)];
+      if (!confirm(`Supprimer définitivement l'enseignement « ${x.theme} » ?`)) return;
+      d.disabled = true;
+      const { error: e3 } = await sb.from('enseignements_audio').delete().eq('id', x.id);
+      if (e3) { d.disabled = false; return erreur(e3); }
+      await sb.storage.from('audio').remove([x.audio_path]);
+      toast('Enseignement supprimé.');
+      vueEnseignements(a.id);
+    }
+  };
+  rafraichirLignes();
+
+  // Pochette de l'espace : reprise par tous les enseignements
+  $('#ens-pochette')?.addEventListener('click', () => $('#ens-fichier-pochette').click());
+  $('#ens-fichier-pochette')?.addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const b = $('#ens-pochette'); b.disabled = true; b.textContent = 'Envoi de la pochette…';
+    try {
+      const img = await preparerPhoto(f);
+      const chemin = `${etat.session.user.id}/enseignements-${Date.now()}.jpg`;
+      const up = await sb.storage.from('pochettes').upload(chemin, img, { contentType: img.type || 'image/jpeg' });
+      if (up.error) throw up.error;
+      const { error: e4 } = await sb.from('artistes').update({ pochette_enseignements: chemin }).eq('id', a.id);
+      if (e4) { sb.storage.from('pochettes').remove([chemin]); throw e4; }
+      toast('✓ Pochette mise à jour : tous les enseignements la reprennent.');
+      vueEnseignements(a.id);
+    } catch (err) { b.disabled = false; b.textContent = '🖼 Changer la pochette'; erreur(err); }
+  });
+
+  // Publication d'un enseignement
+  $('#ens-publier')?.addEventListener('click', async () => {
+    const f = $('#ens-audio').files[0], theme = $('#ens-theme').value.trim();
+    if (!f) return toast('Choisissez le fichier audio.', true);
+    if (!theme) { $('#ens-theme').focus(); return toast('Indiquez le thème de l\'enseignement.', true); }
+    if (f.size > 50 * 1024 * 1024) return toast('Fichier trop lourd (50 Mo maximum). Enregistrez-le en MP3 64 kb/s : environ 1 h 45 tient en 50 Mo.', true);
+    const b = $('#ens-publier'), prog = $('#ens-prog'), info = $('#ens-etat');
+    b.disabled = true; prog.classList.remove('cache'); info.classList.remove('cache');
+    const avancer = (x, msg) => { prog.firstElementChild.style.width = Math.round(x * 100) + '%'; info.textContent = msg; };
+    try {
+      avancer(0.03, 'Lecture du fichier…');
+      // Durée lue sans décoder tout le fichier (léger, même pour 1 heure d'audio)
+      const dureeSec = await new Promise((ok) => {
+        const el = new Audio(); const u = URL.createObjectURL(f);
+        el.preload = 'metadata'; el.src = u;
+        el.onloadedmetadata = () => { URL.revokeObjectURL(u); ok(isFinite(el.duration) && el.duration > 0 ? Math.round(el.duration) : null); };
+        el.onerror = () => { URL.revokeObjectURL(u); ok(null); };
+        setTimeout(() => ok(null), 15000);
+      });
+      const ext = (f.name.split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp3';
+      const type = f.type || (ext === 'mp3' ? 'audio/mpeg' : ext === 'm4a' ? 'audio/mp4' : 'audio/' + ext);
+      const chemin = `${etat.session.user.id}/enseignement-${Date.now()}.${ext}`;
+      await envoyerFichier('audio', chemin, f, type, (x, detail) => { if (x !== null) avancer(0.05 + x * 0.9, `Envoi de l'audio${detail ? ' : ' + detail : '…'}`); });
+      avancer(0.97, 'Publication…');
+      const { error: e5 } = await sb.from('enseignements_audio').insert({ artiste_id: a.id, theme, audio_path: chemin, duree_sec: dureeSec,
+        date_qg: $('#ens-date-qg').value || null, date_kinshasa: $('#ens-date-kin').value || null });
+      if (e5) { sb.storage.from('audio').remove([chemin]); throw e5; }
+      avancer(1, 'Publié ✓');
+      toast('✓ Enseignement publié : les membres sont prévenus.');
+      vueEnseignements(a.id);
+    } catch (err) { b.disabled = false; prog.classList.add('cache'); info.classList.add('cache'); erreur(err); }
+  });
+}
+
 async function vuePageArtiste(id) {
   chargement();
   const [{ data: a, error }, { data: titres, error: e2 }] = await Promise.all([
-    sb.from('artistes').select('id, nom_scene, type, biographie, profil_id').eq('id', id).maybeSingle(),
+    sb.from('artistes').select('id, nom_scene, type, biographie, profil_id, enseignements').eq('id', id).maybeSingle(),
     sb.from('titres').select('id, titre, genre, album, piste, pochette_path, audio_path, video_path, duree_sec, publie_le, artistes(id, nom_scene)')
       .eq('artiste_id', id).eq('statut', 'publie')
   ]);
@@ -2938,6 +3073,7 @@ async function vuePageArtiste(id) {
       <div><h1 style="margin:0">${esc(a.nom_scene)}</h1><div class="doux">${types[a.type] || ''} · ${ordre.length} titre${ordre.length > 1 ? 's' : ''}</div></div>
     </div>
     ${a.biographie ? `<p class="doux">${esc(a.biographie)}</p>` : ''}
+    ${a.enseignements ? `<a class="carte lien-enseignements" href="#/enseignements/${a.id}"><span class="ens-ico">🎓</span><span><b>Enseignement audio</b><br><span class="doux petit">Les enseignements de ${esc(a.nom_scene)}, du plus récent au plus ancien</span></span><span class="doux">›</span></a>` : ''}
     <div class="actions" style="justify-content:flex-start">
       <button class="btn" data-tout="audio">▶ Tout écouter dans l'ordre${verrou}</button>
       ${ordre.some((t) => t.video_path) ? `<button class="btn secondaire" data-tout="video">▶ Clips à la suite${verrou}</button>` : ''}

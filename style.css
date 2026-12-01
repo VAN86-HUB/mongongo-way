@@ -890,3 +890,6 @@ button.chiffre.cliquable span { color: var(--doux); }
 /* v73 — artiste : masquer ses chansons au public */
 .interrupteur-masque { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
 .interrupteur-masque input { width: 22px; height: 22px; margin-top: 2px; accent-color: var(--or); flex: none; }
+.ligne-ens .lt-artiste { white-space: normal; overflow: visible; display: block; }
+.ligne-ens .lt-infos { min-width: 0; flex: 1; }
+.ligne-ens [data-suppr-ens] { flex: none; align-self: center; }
