@@ -167,7 +167,7 @@ input[type=file] { padding: 10px; }
 .badge.publie, .badge.valide, .badge.reussi { background: rgba(76,195,138,.15); color: var(--vert); }
 .badge.refuse, .badge.suspendu, .badge.echoue { background: rgba(226,100,100,.15); color: var(--rouge); }
 .badge.en_validation, .badge.en_attente_paiement, .badge.en_attente { background: rgba(232,176,75,.15); color: var(--or); }
-.chiffres { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 6px 0 18px; }
+.chiffres { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 6px 0 18px; }
 .chiffre { background: var(--carte); border: 1px solid var(--ligne); border-radius: var(--rayon); padding: 14px; text-align: center; }
 .chiffre b { display: block; font-size: 22px; color: var(--or); }
 .chiffre span { font-size: 13px; color: var(--doux); }

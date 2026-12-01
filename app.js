@@ -2374,7 +2374,8 @@ async function vueAdmin(onglet = 'artistes') {
     sb.from('publications').select('*, profils!auteur_id(nom_complet, telephone)').eq('statut', 'en_attente').order('cree_le'),
     sb.from('recruteurs').select('*, profils(nom_complet, telephone)').order('cree_le', { ascending: false })
   ]);
-  const [{ count: nbAnnonces }, { count: nbFormules }, { count: nbSignalements }, { count: nbPaiements }] = await Promise.all([
+  const [{ data: artistesValides }, { count: nbAnnonces }, { count: nbFormules }, { count: nbSignalements }, { count: nbPaiements }] = await Promise.all([
+    sb.from('artistes').select('id, nom_scene, type, cree_le, profil_id, profils(nom_complet), titres(statut)').eq('statut', 'valide').order('nom_scene'),
     sb.from('annonces').select('*', { count: 'exact', head: true }).eq('statut', 'en_attente'),
     sb.from('abonnements_pro').select('*', { count: 'exact', head: true }).eq('statut', 'demande'),
     sb.from('signalements').select('*', { count: 'exact', head: true }).eq('statut', 'nouveau'),
@@ -2386,7 +2387,8 @@ async function vueAdmin(onglet = 'artistes') {
     <h1>Administration</h1>
     <div id="zone-notif"></div>
     <div class="chiffres">
-      <div class="chiffre"><b>${nbMembres ?? 0}</b><span>membres</span></div>
+      <div class="chiffre"><b>${nbMembres ?? 0}</b><span>membres inscrits</span></div>
+      <div class="chiffre"><b>${artistesValides?.length ?? 0}</b><span>artistes</span></div>
       <div class="chiffre"><b>${nbPublies ?? 0}</b><span>titres publiés</span></div>
       <div class="chiffre"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0) + (nbSignalements || 0) + (nbPaiements || 0)}</b><span>à valider</span></div>
     </div>
@@ -2530,6 +2532,12 @@ async function vueAdmin(onglet = 'artistes') {
           <button class="btn danger petit" data-artiste="${a.id}" data-statut="refuse">Refuser</button>
         </div>
       </div>`).join('') : '<div class="vide">Aucune demande d\'artiste en attente.</div>';
+    const TYPES_ART = { solo: 'Solo', groupe: 'Groupe', chorale: 'Chorale' };
+    zone.innerHTML = `<h3>Demandes en attente (${artistes?.length || 0})</h3>${zone.innerHTML}
+      <h3>Artistes validés (${artistesValides?.length || 0})</h3>
+      <p class="doux petit">Sur ${nbMembres ?? 0} membres inscrits, ${artistesValides?.length || 0} sont aussi artistes. Chaque artiste est d'abord un membre.</p>
+      ${(artistesValides || []).map((a) => { const pub = (a.titres || []).filter((t) => t.statut === 'publie').length, tot = (a.titres || []).length;
+        return `<div class="ligne-formule"><div><b>${esc(a.nom_scene)}</b> <span class="badge">${TYPES_ART[a.type] || esc(a.type)}</span><div class="doux petit">Compte : ${esc(a.profils?.nom_complet || 'Membre')} · artiste depuis le ${dateCourte(a.cree_le)}</div></div><span class="badge publie">${pub} titre${pub > 1 ? 's' : ''} publié${pub > 1 ? 's' : ''}${tot > pub ? ` · ${tot - pub} autre${tot - pub > 1 ? 's' : ''}` : ''}</span></div>`; }).join('') || '<div class="vide petit">Aucun artiste validé.</div>'}`;
     zone.onclick = async (e) => {
       const b = e.target.closest('[data-artiste]');
       if (!b) return;
