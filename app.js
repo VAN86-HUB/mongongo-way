@@ -157,6 +157,38 @@ document.addEventListener('click', (e) => {
   const sa = e.target.closest('[data-signaler-annonce]');
   if (sa) { e.preventDefault(); e.stopPropagation(); return signaler({ annonce_id: sa.dataset.signalerAnnonce, cible_profil_id: sa.dataset.auteur || null }, 'cette annonce'); }
 }, true);
+const TYPES_PAIEMENT = { billet: '🎟 Billet', telechargement: '⬇ Téléchargement', abonnement: '⭐ Abonnement Premium', soutien: '♥ Soutien', depot: '📤 Frais de dépôt' };
+const OPERATEURS = { mpesa: 'M-Pesa', orange_money: 'Orange Money', airtel_money: 'Airtel Money' };
+function detailPaiement(x) {
+  return [TYPES_PAIEMENT[x.type] || x.type,
+    x.type === 'billet' ? `${esc(x.publications?.evt_titre || 'Événement')}${x.categories_billets?.nom ? ' · ' + esc(x.categories_billets.nom) : ''} × ${x.quantite || 1}` : '',
+    x.type === 'telechargement' ? `${esc(x.titres?.titre || 'Titre')} (${x.format === 'video' ? 'vidéo' : 'audio'})` : '',
+    x.type === 'abonnement' ? (x.formule === 'annuel' ? '1 an' : '3 mois') : '',
+    x.type === 'soutien' ? esc(x.artistes?.nom_scene || 'Artiste') : ''].filter(Boolean).join(' · ');
+}
+const SELECT_PAIEMENT = '*, publications(evt_titre), categories_billets(nom), titres(titre), artistes(nom_scene)';
+async function vueMesPaiements() {
+  chargement();
+  const { data, error } = await sb.from('paiements').select(SELECT_PAIEMENT).eq('profil_id', etat.session.user.id).order('cree_le', { ascending: false }).limit(50);
+  if (error) throw error;
+  const badge = (x) => x.statut === 'reussi' ? '<span class="badge publie">Payé · activé</span>' : x.statut === 'en_attente' ? '<span class="badge en_attente">En attente de l\'appel de l\'administrateur</span>'
+    : `<span class="badge refuse">${x.motif_refus === 'Annulé par le membre' ? 'Annulé' : 'Non validé'}</span>`;
+  vue.innerHTML = `<h1>Mes paiements</h1>
+    <p class="doux petit">Vos demandes de paiement Mobile Money. L'administrateur vous appelle pour encaisser ; dès réception, ce que vous avez payé est activé.</p>
+    <div id="liste-paiements">${(data || []).map((x) => `<div class="carte">
+      <b>${detailPaiement(x)}</b> · <b style="color:var(--or)">${montant(x.montant, x.devise)}</b>
+      <div class="doux petit">${OPERATEURS[x.operateur] || ''} · demandé ${momentPrecis(x.cree_le)}${x.motif_refus && x.motif_refus !== 'Annulé par le membre' ? ' · motif : ' + esc(x.motif_refus) : ''}</div>
+      <div class="boutons" style="margin-top:8px">${badge(x)}${x.statut === 'en_attente' ? `<button class="btn secondaire petit" data-annuler-paie="${x.id}">Annuler ma demande</button>` : ''}</div>
+    </div>`).join('') || '<div class="vide"><span class="grand">💰</span>Aucune demande de paiement.</div>'}</div>`;
+  $('#liste-paiements').onclick = async (e) => {
+    const b = e.target.closest('[data-annuler-paie]'); if (!b) return;
+    if (!confirm('Annuler cette demande de paiement ?')) return;
+    b.disabled = true;
+    const { error: e2 } = await sb.rpc('annuler_mon_paiement', { p_id: b.dataset.annulerPaie });
+    if (e2) { b.disabled = false; return erreur(e2); }
+    toast('Demande annulée.'); vueMesPaiements();
+  };
+}
 async function vueBloques() {
   chargement();
   const { data, error } = await sb.from('blocages').select('bloque_id, cree_le, profils!bloque_id(nom_complet, photo_path)').eq('profil_id', etat.session.user.id).order('cree_le', { ascending: false });
@@ -273,6 +305,7 @@ const routes = {
   annonce: vueLienAnnonce,
   candidatures: vueCandidatures,
   bloques: vueBloques,
+  paiements: vueMesPaiements,
   appel: vueAppel,
   fil: vueFil,
   messages: vueMessages,
@@ -1287,7 +1320,20 @@ function commentaireHtml(c) {
     </div>`;
 }
 
-// Paiement Mobile Money (branché sur l'agrégateur à l'étape suivante)
+// Paiement Mobile Money en mode manuel : le membre envoie une demande, l'administrateur l'appelle,
+// encaisse, puis confirme dans Admin → Paiements (le billet, le titre ou l'abonnement s'active alors).
+const NOTE_PAIEMENT = '<p class="note-paiement">📞 Après l\'envoi, l\'administrateur vous appelle au numéro indiqué pour encaisser par Mobile Money. Dès réception, c\'est activé et vous recevez une notification.</p>';
+async function demanderPaiement(params, bouton, telSel = '#tel-paie') {
+  const tel = normaliserTel($(telSel)?.value || '');
+  if (!telValide(tel)) { toast('Numéro Mobile Money invalide.', true); return false; }
+  if (bouton) bouton.disabled = true;
+  const { error } = await sb.rpc('demander_paiement', { p_operateur: $('input[name=op]:checked')?.value || 'mpesa', p_telephone: tel, ...params });
+  if (bouton) bouton.disabled = false;
+  if (error) { erreur(error); return false; }
+  fermerModale();
+  toast('✓ Demande envoyée. L\'administrateur vous appellera pour le paiement. Suivi : Profil → Mes paiements.');
+  return true;
+}
 function modalePaiement(t, type = 'telechargement', format = 'audio') {
   if (MODE_PLAY) return achatIndisponible();
   const prix = type === 'depot' ? etat.tarifs.frais_depot_titre
@@ -1303,11 +1349,13 @@ function modalePaiement(t, type = 'telechargement', format = 'audio') {
     </div>
     <label for="tel-paie">Numéro Mobile Money</label>
     <input id="tel-paie" type="tel" inputmode="tel" value="${esc((etat.profil?.telephone || '').replace('+243', '0'))}">
-    <button class="btn plein" id="payer">Payer ${montant(prix?.montant, prix?.devise)}</button>
+    ${NOTE_PAIEMENT}
+    <button class="btn plein" id="payer">Demander à payer ${montant(prix?.montant, prix?.devise)}</button>
     <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
   $('#payer').onclick = () => {
-    toast('Le paiement Mobile Money sera activé très bientôt.');
-    fermerModale();
+    if (type === 'abonnement') return demanderPaiement({ p_type: 'abonnement', p_formule: t.formule }, $('#payer'));
+    if (type === 'telechargement') return demanderPaiement({ p_type: 'telechargement', p_titre: t.id, p_format: format }, $('#payer'));
+    toast('Ce paiement passe par l\'administrateur : contactez-le.'); fermerModale();
   };
 }
 
@@ -2188,6 +2236,7 @@ async function vueProfil() {
       <a href="#/formules">Mes formules <span class="doux petit">· dossier et recruteur</span></a>
       <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
       <a href="#/candidatures">Mes candidatures <span class="doux petit">· dossiers envoyés et reçus</span></a>
+      <a href="#/paiements">Mes paiements <span class="doux petit">· demandes Mobile Money</span></a>
       <a href="#/bloques">Membres bloqués <span class="doux petit">· gérer</span></a>
       <a href="#/archives">Mes événements passés <span class="doux petit">· archives et récits</span></a>
       <button id="modif-nom">Modifier mon nom</button>
@@ -2325,10 +2374,11 @@ async function vueAdmin(onglet = 'artistes') {
     sb.from('publications').select('*, profils!auteur_id(nom_complet, telephone)').eq('statut', 'en_attente').order('cree_le'),
     sb.from('recruteurs').select('*, profils(nom_complet, telephone)').order('cree_le', { ascending: false })
   ]);
-  const [{ count: nbAnnonces }, { count: nbFormules }, { count: nbSignalements }] = await Promise.all([
+  const [{ count: nbAnnonces }, { count: nbFormules }, { count: nbSignalements }, { count: nbPaiements }] = await Promise.all([
     sb.from('annonces').select('*', { count: 'exact', head: true }).eq('statut', 'en_attente'),
     sb.from('abonnements_pro').select('*', { count: 'exact', head: true }).eq('statut', 'demande'),
-    sb.from('signalements').select('*', { count: 'exact', head: true }).eq('statut', 'nouveau')
+    sb.from('signalements').select('*', { count: 'exact', head: true }).eq('statut', 'nouveau'),
+    sb.from('paiements').select('*', { count: 'exact', head: true }).eq('statut', 'en_attente')
   ]);
   const recAttente = (recruteursTous || []).filter((r) => r.statut === 'en_attente');
 
@@ -2338,7 +2388,7 @@ async function vueAdmin(onglet = 'artistes') {
     <div class="chiffres">
       <div class="chiffre"><b>${nbMembres ?? 0}</b><span>membres</span></div>
       <div class="chiffre"><b>${nbPublies ?? 0}</b><span>titres publiés</span></div>
-      <div class="chiffre"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0) + (nbSignalements || 0)}</b><span>à valider</span></div>
+      <div class="chiffre"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0) + (nbSignalements || 0) + (nbPaiements || 0)}</b><span>à valider</span></div>
     </div>
     <div class="onglets" style="margin-top:0">
       <button data-o="artistes" class="${onglet === 'artistes' ? 'actif' : ''}">Artistes (${artistes?.length || 0})</button>
@@ -2346,6 +2396,7 @@ async function vueAdmin(onglet = 'artistes') {
       <button data-o="publications" class="${onglet === 'publications' ? 'actif' : ''}">Publications (${pubsAttente?.length || 0})</button>
       <button data-o="recruteurs" class="${onglet === 'recruteurs' ? 'actif' : ''}">Recruteurs (${recAttente.length})</button>
       <button data-o="annonces" class="${onglet === 'annonces' ? 'actif' : ''}">Annonces (${nbAnnonces || 0})</button>
+      <button data-o="paiements" class="${onglet === 'paiements' ? 'actif' : ''}">Paiements (${nbPaiements || 0})</button>
       <button data-o="formules" class="${onglet === 'formules' ? 'actif' : ''}">Formules (${nbFormules || 0})</button>
       <button data-o="signalements" class="${onglet === 'signalements' ? 'actif' : ''}">Signalements (${nbSignalements || 0})</button>
       <button data-o="membres" class="${onglet === 'membres' ? 'actif' : ''}">Membres</button>
@@ -2413,6 +2464,40 @@ async function vueAdmin(onglet = 'artistes') {
       }
     };
     return;
+  }
+  if (onglet === 'paiements') {
+    const [{ data: att, error: eA }, { data: rec }] = await Promise.all([
+      sb.from('paiements').select(SELECT_PAIEMENT + ', profils!profil_id(nom_complet, telephone)').eq('statut', 'en_attente').order('cree_le'),
+      sb.from('paiements').select(SELECT_PAIEMENT + ', profils!profil_id(nom_complet)').neq('statut', 'en_attente').order('cree_le', { ascending: false }).limit(30)
+    ]);
+    if (eA) erreur(eA);
+    zone.innerHTML = `<p class="doux petit">Appelez le membre, encaissez par Mobile Money, puis confirmez : le billet, le titre, l'abonnement ou le soutien s'active et le membre est prévenu.</p>
+      <h3>À encaisser (${att?.length || 0})</h3>
+      ${(att || []).map((x) => `<div class="carte" data-paie="${x.id}">
+        <b>${esc(x.profils?.nom_complet || 'Membre')}</b> · ${detailPaiement(x)}
+        <div style="margin:4px 0"><b style="color:var(--or);font-size:18px">${montant(x.montant, x.devise)}</b></div>
+        <div class="doux petit">${OPERATEURS[x.operateur] || ''} : <a href="tel:+${esc(x.telephone || '')}">${x.telephone ? '+' + esc(x.telephone) : esc(x.profils?.telephone || '—')}</a> · demandé ${momentPrecis(x.cree_le)}${x.message ? ' · « ' + esc(x.message) + ' »' : ''}</div>
+        <div class="boutons" style="margin-top:10px"><button class="btn petit" data-confirmer-paie>✓ Argent reçu · activer</button><button class="btn danger petit" data-refuser-paie>Refuser</button></div>
+      </div>`).join('') || '<div class="vide petit">Aucun paiement à encaisser.</div>'}
+      <h3>Derniers traités</h3>
+      ${(rec || []).map((x) => `<div class="ligne-formule"><div><b>${esc(x.profils?.nom_complet || 'Membre')}</b><div class="doux petit">${detailPaiement(x)} · ${montant(x.montant, x.devise)}${x.reference_externe ? ' · réf. ' + esc(x.reference_externe) : ''}</div></div><span class="badge ${x.statut === 'reussi' ? 'publie' : 'refuse'}">${x.statut === 'reussi' ? 'Encaissé' : x.motif_refus === 'Annulé par le membre' ? 'Annulé' : 'Refusé'}</span></div>`).join('') || '<div class="vide petit">Rien pour le moment.</div>'}`;
+    zone.onclick = async (e) => {
+      const ok = e.target.closest('[data-confirmer-paie]'), ko = e.target.closest('[data-refuser-paie]');
+      if (!ok && !ko) return;
+      const id = e.target.closest('[data-paie]').dataset.paie;
+      let error;
+      if (ok) {
+        const ref = prompt('Référence de la transaction Mobile Money (facultatif) :', '');
+        if (ref === null) return;
+        ok.disabled = true; ({ error } = await sb.rpc('confirmer_paiement', { p_id: id, p_reference: ref }));
+      } else {
+        const motif = prompt('Motif du refus (facultatif, envoyé au membre) :', 'Argent non reçu');
+        if (motif === null) return;
+        ko.disabled = true; ({ error } = await sb.rpc('refuser_paiement', { p_id: id, p_motif: motif }));
+      }
+      if (error) { (ok || ko).disabled = false; return erreur(error); }
+      toast(ok ? '✓ Encaissé et activé : le membre est prévenu.' : 'Paiement refusé : le membre est prévenu.'); vueAdmin('paiements');
+    };
   }
   if (onglet === 'formules') {
     // Deux liens vers « profils » (le membre et l'administrateur qui active) : on précise lequel
@@ -2872,7 +2957,7 @@ async function vueAbonnement() {
     <p class="doux petit">Les formules du dossier et du recruteur sont un soutien aux concepteurs. À l'échéance, un rappel est envoyé et le dossier repasse en « Moi uniquement ».</p>`;
   vue.querySelectorAll('[data-formule]').forEach((b) => b.onclick = () => {
     const k = b.dataset.formule;
-    modalePaiement({ titre: `Abonnement ${FORMULES[k].nom}`, prix_telechargement: prixFormule(k), devise: 'USD' }, 'abonnement');
+    modalePaiement({ titre: `Abonnement ${FORMULES[k].nom}`, formule: k, prix_telechargement: prixFormule(k), devise: 'USD' }, 'abonnement');
   });
 }
 
@@ -3244,7 +3329,7 @@ function blocBillet(p) {
   if (b) return `<div class="bloc-billet a-billet"><span>🎟 <b>Vous avez votre billet</b>${b.quantite > 1 ? ` (${b.quantite})` : ''}${b.categories.length ? ' · ' + esc(b.categories.join(', ')) : ''}</span><button class="btn secondaire petit" data-billet>Voir mon billet</button></div>`;
   return `<div class="bloc-billet"><div>🎟 Billet : <b>${prixAffiche(p)}</b>${cats.length > 1 ? `<div class="puces-categories">${cats.map((c) => `<span>${esc(c.nom)} · ${montant(c.prix, c.devise)}</span>`).join('')}</div>` : ''}</div><button class="btn petit" data-billet>Acheter mon billet</button></div>`;
 }
-function ouvrirBillet(p) {
+async function ouvrirBillet(p) {
   const b = etat.mesBillets[p.id];
   if (b) {
     return ouvrirModale(`
@@ -3256,6 +3341,19 @@ function ouvrirBillet(p) {
         <p class="doux petit" style="margin:0">Présentez ce code à l'entrée.${b.quantite > 1 ? ` ${b.quantite} places.` : ''}</p>
       </div>
       <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
+  }
+  // Une demande déjà envoyée pour cet événement : on l'indique au lieu d'en refaire une
+  const { data: enCours } = await sb.from('paiements').select('id, montant, devise, quantite, cree_le').eq('profil_id', etat.session.user.id)
+    .eq('publication_id', p.id).eq('statut', 'en_attente').limit(1);
+  if (enCours?.length) {
+    const x = enCours[0];
+    return ouvrirModale(`
+      <h2 style="margin-top:0">🎟 Demande en cours</h2>
+      <p class="doux">${esc(p.evt_titre)}</p>
+      <div class="carte"><b>${x.quantite || 1} place${(x.quantite || 1) > 1 ? 's' : ''} · ${montant(x.montant, x.devise)}</b><div class="doux petit">Demandé ${momentPrecis(x.cree_le)} · en attente de l'appel de l'administrateur</div></div>
+      <p class="doux petit">Dès que l'administrateur a reçu votre paiement Mobile Money, votre billet apparaît ici avec son code.</p>
+      <a class="btn plein" href="#/paiements" data-fermer>Voir mes paiements</a>
+      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Fermer</button>`);
   }
   ouvrirModale(`
     <h2 style="margin-top:0">🎟 Acheter mon billet</h2>
@@ -3272,18 +3370,20 @@ function ouvrirBillet(p) {
     </div>
     <label for="tel-paie">Numéro Mobile Money</label>
     <input id="tel-paie" type="tel" inputmode="tel" value="${esc((etat.profil?.telephone || '').replace('+243', '0'))}">
+    ${NOTE_PAIEMENT}
     <button class="btn plein" id="payer-billet">Payer</button>
     <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
   const total = () => {
     const n = Math.max(1, Math.min(20, Number($('#nb-billets').value) || 1));
     const cat = $('input[name=cat-billet]:checked');
     const prix = cat ? Number(cat.dataset.prix) : Number(p.prix_billet);
-    $('#payer-billet').textContent = `Payer ${montant(n * prix, p.devise_billet)}${cat ? ' · ' + cat.closest('label').querySelector('b').textContent : ''}`;
+    $('#payer-billet').textContent = `Demander à payer ${montant(n * prix, p.devise_billet)}${cat ? ' · ' + cat.closest('label').querySelector('b').textContent : ''}`;
   };
   $('#nb-billets').oninput = total;
   $$('input[name=cat-billet]').forEach((x) => x.onchange = total);
   total();
-  $('#payer-billet').onclick = () => { toast('Le paiement Mobile Money sera activé très bientôt.'); fermerModale(); };
+  $('#payer-billet').onclick = () => demanderPaiement({ p_type: 'billet', p_publication: p.id, p_categorie: $('input[name=cat-billet]:checked')?.value || null,
+    p_quantite: Math.max(1, Math.min(20, Number($('#nb-billets').value) || 1)) }, $('#payer-billet'));
 }
 
 function carteEvenement(p, aimes, passe = false) {
@@ -5707,7 +5807,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', nouveaute: '✦' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', nouveaute: '✦', paiement: '💰' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
@@ -5728,6 +5828,7 @@ async function vueNotifications() {
     if (n.genre === 'direct' && n.direct_id) { location.hash = `#/direct/${n.direct_id}`; return; }
     if (n.genre === 'appel' && n.acteur_id) { location.hash = `#/messages/${n.acteur_id}`; return; }
     if (n.genre === 'abonnement' || n.genre === 'echeance') { location.hash = '#/formules'; return; }
+    if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
     if (n.genre === 'priorite' && n.acteur_id) { location.hash = '#/membre/' + n.acteur_id; return; }
@@ -6057,6 +6158,7 @@ function modaleSoutien(a) {
     </div>
     <label for="tel-don">Numéro Mobile Money</label>
     <input id="tel-don" type="tel" inputmode="tel" value="${esc((etat.profil?.telephone || '').replace('+243', '0'))}">
+    ${NOTE_PAIEMENT}
     <button class="btn plein" id="envoyer-don">Envoyer</button>
     <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
 
@@ -6067,7 +6169,7 @@ function modaleSoutien(a) {
     $('#partage').innerHTML = `
       <div style="display:flex;justify-content:space-between"><span>${esc(a.nom_scene)} reçoit (${part} %)</span><b style="color:var(--or)">${montant(pa)}</b></div>
       <div style="display:flex;justify-content:space-between" class="doux petit"><span>Administration MongongoWay (${100 - part} %)</span><span>${montant(valeur - pa)}</span></div>`;
-    $('#envoyer-don').textContent = `Envoyer ${montant(valeur)}`;
+    $('#envoyer-don').textContent = `Demander à envoyer ${montant(valeur)}`;
   };
   $$('input[name=mt]').forEach((r) => r.onchange = () => { $('#mt-libre').value = ''; maj(); });
   $('#mt-libre').oninput = () => { if ($('#mt-libre').value) $$('input[name=mt]').forEach((r) => r.checked = false); maj(); };
@@ -6075,9 +6177,7 @@ function modaleSoutien(a) {
 
   $('#envoyer-don').onclick = () => {
     if (!(valeur >= mini)) return toast(`Le soutien minimum est de ${montant(mini)}.`, true);
-    if (!telValide(normaliserTel($('#tel-don').value))) return toast('Numéro Mobile Money invalide.', true);
-    toast('Le paiement Mobile Money sera activé très bientôt. Merci pour votre générosité !');
-    fermerModale();
+    demanderPaiement({ p_type: 'soutien', p_artiste: a.id, p_montant: valeur, p_message: $('#mot').value.trim() || null }, $('#envoyer-don'), '#tel-don');
   };
 }
 

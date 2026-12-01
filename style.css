@@ -875,3 +875,6 @@ button.annonce-action { width: 100%; }
 a.contexte-msg:active { opacity: .7; }
 .bulle.moi .contexte-msg { background: rgba(0,0,0,.10); border-color: rgba(0,0,0,.18); }
 .barre-contexte .citation { border-left-color: var(--or); }
+
+/* v69 — paiement Mobile Money manuel */
+.note-paiement { margin: 12px 0 4px; padding: 9px 11px; border-radius: 12px; background: rgba(232,176,75,.12); border: 1px solid rgba(232,176,75,.3); font-size: 13px; line-height: 1.4; }
