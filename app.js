@@ -274,6 +274,9 @@ async function chargerProfil() {
     sb.from('tarifs').select('*'),
     sb.rpc('fin_abonnement')
   ]);
+  // Artistes « gratuits » (exception décidée par l'administrateur) : tout est libre pour tous
+  const { data: grat } = await sb.from('artistes').select('id').eq('gratuit', true);
+  etat.gratuits = new Set((grat || []).map((x) => x.id));
   etat.finAbo = finAbo || null;
   etat.profil = profil;
   etat.artiste = artiste;
@@ -650,7 +653,7 @@ async function vueAlbum(param) {
   if (a && alb?.pochette_path) a.pochette = alb.pochette_path;
   const peutModifier = !!etat.session && (etat.artiste?.id === artisteId || estAdmin());
   if (!a) { vue.innerHTML = '<div class="vide"><span class="grand">💿</span>Cet album n\'existe pas ou n\'a pas encore de titre publié.</div>'; return; }
-  const abo = estAbonne();
+  const abo = estAbonne() || artisteGratuit(artisteId);
   const ecoutes = a.titres.reduce((s, t) => s + (t.nb_ecoutes || 0), 0);
   vue.innerHTML = `
     <div class="tete-album">
@@ -668,6 +671,7 @@ async function vueAlbum(param) {
       <button class="btn secondaire" id="album-partager">↗ Partager</button>
       ${peutModifier ? `<button class="btn secondaire" id="album-pochette">🖼 ${a.pochette ? 'Changer la pochette' : 'Ajouter une pochette'}</button><input type="file" id="fichier-pochette-album" accept="image/jpeg,image/png,image/webp" class="cache">` : ''}
     </div>
+    ${artisteGratuit(artisteId) ? '<p class="note-paiement">🎁 Album offert : écoute dans l\'ordre, clips à la suite et téléchargements gratuits pour tous.</p>' : ''}
     ${!abo && !MODE_PLAY ? '<p class="doux petit">Sans abonnement, chaque titre s\'écoute gratuitement, puis la lecture continue au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter l\'album dans l\'ordre.</p>' : ''}
     <div class="liste" id="liste-album">${a.titres.map((t, i) => ligneTitre(t).replace('<div class="lt-infos">', `<div class="num-piste">${t.piste || i + 1}</div><div class="lt-infos">`)).join('')}</div>`;
   etat.file = a.titres;
@@ -988,9 +992,12 @@ async function chargerCatalogue() {
   etat.catalogue = data || [];
   return etat.catalogue;
 }
+// Artiste gratuit : lecture dans l'ordre, clips à la suite et téléchargements libres pour tous
+const artisteGratuit = (id) => !!id && !!etat.gratuits?.has(id);
+const titreLibre = (t) => estAbonne() || artisteGratuit(t?.artistes?.id || t?.artiste_id);
 function majModeLecture() {
   const m = $('#lecteur-mode');
-  if (m) m.textContent = estAbonne() ? 'Dans l\'ordre' : 'Aléatoire';
+  if (m) m.textContent = titreLibre(etat.enCours) ? 'Dans l\'ordre' : 'Aléatoire';
 }
 
 async function jouer(t, depuisHistorique = false) {
@@ -1024,6 +1031,7 @@ function afficherLecteur(t) {
   document.body.classList.add('avec-lecteur');
   $('#lecteur').classList.remove('cache');
   $('#lecteur-titre').textContent = t.titre;
+  majModeLecture();
   $('#lecteur-artiste').textContent = t.artistes?.nom_scene || '';
   const u = urlPochette(t.pochette_path);
   const img = $('#lecteur-pochette');
@@ -1035,8 +1043,8 @@ function basculerLecture() {
 }
 async function suivant(sens) {
   if (sens < 0 && etat.historique.length) return jouer(etat.historique.pop(), true);
-  if (estAbonne()) {
-    // Abonné : la liste choisie (artiste, album…) dans l'ordre
+  if (titreLibre(etat.enCours)) {
+    // Abonné (ou artiste gratuit) : la liste choisie (artiste, album…) dans l'ordre
     const i = etat.file.findIndex((x) => x.id === etat.enCours?.id);
     const t = etat.file[i + sens];
     if (t) return jouer(t);
@@ -1213,7 +1221,7 @@ async function vueTitre(id) {
       adapterVideo(v);
       v.src = src; b.remove();
       v.onended = () => {
-        if (!estAbonne()) return toast('Abonnez-vous pour enchaîner les clips automatiquement.');
+        if (!titreLibre(t)) return toast('Abonnez-vous pour enchaîner les clips automatiquement.');
         const clips = etat.file.filter((x) => x.video_path);
         const i = clips.findIndex((x) => x.id === t.id);
         if (clips[i + 1]) regarderClips(clips, i + 1);
@@ -1228,7 +1236,7 @@ async function vueTitre(id) {
     const ligne = (f) => {
       const nom = f === 'audio' ? 'Audio (MP3)' : 'Vidéo (MP4)';
       const prix = f === 'audio' ? t.prix_telechargement : t.prix_video;
-      const etatF = hors[f] ? '✓ Déjà dans l\'application' : achete[f] ? 'Déjà acheté' : estAbonne() ? 'Inclus dans votre abonnement' : montant(prix, t.devise);
+      const etatF = hors[f] ? '✓ Déjà dans l\'application' : achete[f] ? 'Déjà acheté' : artisteGratuit(t.artistes?.id || t.artiste_id) ? 'Gratuit' : estAbonne() ? 'Inclus dans votre abonnement' : montant(prix, t.devise);
       const note = f === 'audio' && !t.audio_path ? 'Le son est tiré de la vidéo sur votre téléphone' : f === 'audio' ? 'Le son seul, plus léger' : 'Le clip complet';
       return `<button class="carte" data-format="${f}" style="width:100%;text-align:left;cursor:pointer;color:var(--texte);font:inherit;display:flex;align-items:center;gap:12px">
         <span style="font-size:24px">${f === 'audio' ? '♪' : '▶'}</span>
@@ -1245,7 +1253,7 @@ async function vueTitre(id) {
     $$('#modale [data-format]').forEach((b) => b.onclick = async () => {
       const f = b.dataset.format;
       if (hors[f]) return toast(f === 'audio' ? 'L\'audio est déjà dans vos téléchargements.' : 'La vidéo est déjà dans vos téléchargements.');
-      if (!achete[f] && !estAbonne()) { fermerModale(); return modalePaiement(t, 'telechargement', f); }
+      if (!achete[f] && !titreLibre(t)) { fermerModale(); return modalePaiement(t, 'telechargement', f); }
       $$('#modale [data-format]').forEach((x) => x.disabled = true);
       const prog = $('#prog-tel'), info = $('#etat-tel');
       prog.classList.remove('cache'); info.classList.remove('cache');
@@ -2835,7 +2843,7 @@ async function vuePageArtiste(id) {
   const noms = Object.keys(groupes).sort((x, y) => (x === '') - (y === '') || x.localeCompare(y, 'fr'));
   noms.forEach((n) => groupes[n].sort((x, y) => (x.piste || 999) - (y.piste || 999) || new Date(x.publie_le) - new Date(y.publie_le)));
   const ordre = noms.flatMap((n) => groupes[n]);
-  const abo = estAbonne();
+  const abo = estAbonne() || artisteGratuit(a.id);
   const verrou = abo ? '' : ' 🔒';
 
   vue.innerHTML = `
@@ -2849,6 +2857,7 @@ async function vuePageArtiste(id) {
       ${ordre.some((t) => t.video_path) ? `<button class="btn secondaire" data-tout="video">▶ Clips à la suite${verrou}</button>` : ''}
       ${a.profil_id !== etat.session.user.id ? `<button class="btn secondaire" data-soutenir>♥ Soutenir</button><a class="btn secondaire" href="#/messages/${a.profil_id}/artiste/${a.id}">✉ Message</a>` : ''}
     </div>
+    ${artisteGratuit(a.id) ? '<p class="note-paiement">🎁 Tous les titres de cet artiste sont offerts : écoute dans l\'ordre, clips à la suite et téléchargements gratuits pour tous.</p>' : ''}
     ${!abo && !MODE_PLAY ? '<p class="doux petit">Sans abonnement, la lecture se poursuit au hasard. <a href="#/abonnement">S\'abonner</a> pour écouter dans l\'ordre et enchaîner les clips.</p>' : ''}
     ${noms.map((n) => `
       <h2>${n ? esc(n) : 'Singles'} ${abo ? `<button class="lien-bouton petit" data-album="${esc(n)}" style="margin-left:6px">▶ Lire</button>` : ''}</h2>
@@ -2886,7 +2895,7 @@ async function regarderClips(clips, index) {
       src = data.signedUrl;
     }
     ouvrirModale(`
-      <div class="doux petit">${index + 1} / ${clips.length}${estAbonne() ? ' · clips à la suite' : ''}</div>
+      <div class="doux petit">${index + 1} / ${clips.length}${titreLibre(t) ? ' · clips à la suite' : ''}</div>
       <h2 style="margin:4px 0 10px">${esc(t.titre)} <span class="doux petit">· ${esc(t.artistes?.nom_scene || '')}</span></h2>
       <video id="clip-plein" class="video-adaptee" src="${esc(src)}" controls controlslist="nodownload" disablepictureinpicture autoplay playsinline></video>
       <div class="actions">
@@ -2897,7 +2906,7 @@ async function regarderClips(clips, index) {
     sb.rpc('compter_ecoute', { p_titre_id: t.id }).then(() => {});
     const v = $('#clip-plein');
     v.onended = () => {
-      if (!estAbonne()) return toast('Abonnez-vous pour enchaîner les clips automatiquement.');
+      if (!titreLibre(t)) return toast('Abonnez-vous pour enchaîner les clips automatiquement.');
       regarderClips(clips, index + 1);
     };
     $('#clip-prec').onclick = () => regarderClips(clips, index - 1);
