@@ -3310,10 +3310,14 @@ async function vueFil(onglet = 'actualites') {
   let liste = (pubs || []).filter((p) => !mesBlocages.has(p.auteur_id));
   let html = '';
   if (type === 'message') {
-    // Mes publications en attente d'abord, puis les actualités de mes priorités, puis les autres : chaque groupe du plus récent au plus ancien
-    const recent = (a, b) => new Date(b.publie_le) - new Date(a.publie_le);
+    // Mes publications en attente d'abord, puis toutes les actualités mélangées du plus récent au plus ancien, à la minute près.
+    // À la même minute, celles de mes priorités passent devant ; une priorité publiée une minute plus tôt reste derrière.
+    const minute = (p) => Math.floor(new Date(p.publie_le).getTime() / 60000);
+    const ordreFil = (a, b) => minute(b) - minute(a)
+      || (mesPriorites.has(b.auteur_id) ? 1 : 0) - (mesPriorites.has(a.auteur_id) ? 1 : 0)
+      || new Date(b.publie_le) - new Date(a.publie_le);
     const publiees = liste.filter((p) => p.statut === 'publie');
-    liste = [...liste.filter((p) => p.statut !== 'publie'), ...publiees.filter((p) => mesPriorites.has(p.auteur_id)).sort(recent), ...publiees.filter((p) => !mesPriorites.has(p.auteur_id)).sort(recent)];
+    liste = [...liste.filter((p) => p.statut !== 'publie'), ...publiees.sort(ordreFil)];
     html = liste.map((p) => cartePublication(p, aimes)).join('') || '<div class="vide"><span class="grand">✦</span>Aucune publication pour le moment. Soyez le premier à partager !</div>';
   } else {
     // Classés selon la date de l'événement : le plus proche en haut
@@ -5120,7 +5124,7 @@ async function vueMembre(id) {
     </div>
     ${moi ? `<div class="carte" id="mes-priorites">
       <h3 style="margin-top:0">⭐ Mes priorités <span class="doux petit">(${mesChoix.length})</span></h3>
-      <p class="doux petit" style="margin-top:0">Leurs actualités passent en premier dans votre fil. Les anniversaires ne sont partagés qu'entre priorités réciproques.</p>
+      <p class="doux petit" style="margin-top:0">À la même minute de publication, leurs actualités passent devant les autres dans votre fil. Les anniversaires ne sont partagés qu'entre priorités réciproques.</p>
       ${mesChoix.map((l) => `<div class="ligne-priorite" data-cible="${l.cible_id}">${avatar(l.choisi?.nom_complet, l.choisi?.photo_path, undefined, l.cible_id)}<a href="#/membre/${l.cible_id}" style="flex:1;min-width:0"><b>${esc(l.choisi?.nom_complet || 'Membre')}</b>${choisiPar.some((c) => c.profil_id === l.cible_id) ? '<div class="doux petit">⭐ Réciproque</div>' : ''}</a><button class="btn secondaire petit" data-retirer-priorite>Retirer</button></div>`).join('') || '<p class="doux petit">Aucune priorité. Ouvrez le profil d\'un membre et touchez « ☆ Ma priorité ».</p>'}
       ${choisiPar.length ? `<h3>Ils vous ont choisi(e) <span class="doux petit">(${choisiPar.length})</span></h3>
       ${choisiPar.map((l) => `<div class="ligne-priorite" data-cible="${l.profil_id}">${avatar(l.choisit?.nom_complet, l.choisit?.photo_path, undefined, l.profil_id)}<a href="#/membre/${l.profil_id}" style="flex:1;min-width:0"><b>${esc(l.choisit?.nom_complet || 'Membre')}</b></a>${choisisParMoi.has(l.profil_id) ? '<span class="badge publie">⭐ Réciproque</span>' : '<button class="btn petit" data-choisir-aussi>Choisir aussi</button>'}</div>`).join('')}` : ''}
