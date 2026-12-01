@@ -2370,6 +2370,51 @@ async function vueAchats() {
 // =========================================================
 // ADMINISTRATION
 // =========================================================
+// Listes nominatives (ordre alphabétique) derrière les chiffres de l'administration
+async function listeNominativeAdmin(genre, artistesValides) {
+  const tri = (a, b) => String(a).localeCompare(String(b), 'fr', { sensitivity: 'base' });
+  const TYPES_ART = { solo: 'Solo', groupe: 'Groupe', chorale: 'Chorale' };
+  let titre = '', lignes = [];
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  if (genre === 'membres') {
+    const { data, error } = await sb.from('profils').select('id, nom_complet, role, photo_path, cree_le').limit(5000);
+    if (error) return erreur(error);
+    const art = new Map(artistesValides.map((a) => [a.profil_id, a.nom_scene]));
+    titre = `Membres inscrits (${data.length})`;
+    lignes = data.sort((a, b) => tri(a.nom_complet || '', b.nom_complet || '')).map((m) => ({ cle: m.nom_complet || 'Membre', html: `${avatar(m.nom_complet, m.photo_path, undefined, m.id)}<span style="flex:1;min-width:0"><b>${esc(m.nom_complet || 'Membre')}</b><div class="doux petit">inscrit le ${dateCourte(m.cree_le)}${art.has(m.id) ? ' · artiste « ' + esc(art.get(m.id)) + ' »' : ''}</div></span>${m.role === 'admin' ? '<span class="badge publie">Admin</span>' : art.has(m.id) ? '<span class="badge">Artiste</span>' : ''}` }));
+  } else if (genre === 'artistes') {
+    titre = `Artistes (${artistesValides.length})`;
+    lignes = [...artistesValides].sort((a, b) => tri(a.nom_scene, b.nom_scene)).map((a) => { const n = (a.titres || []).filter((t) => t.statut === 'publie').length;
+      return { cle: a.nom_scene, lien: `#/a/${a.id}`, html: `<span style="flex:1;min-width:0"><b>${esc(a.nom_scene)}</b><div class="doux petit">${TYPES_ART[a.type] || esc(a.type)} · compte ${esc(a.profils?.nom_complet || 'Membre')}</div></span><span class="badge">${n} titre${n > 1 ? 's' : ''}</span>` }; });
+  } else if (genre === 'titres') {
+    const { data, error } = await sb.from('titres').select('id, titre, album, artistes(nom_scene)').eq('statut', 'publie').limit(5000);
+    if (error) return erreur(error);
+    titre = `Titres publiés (${data.length})`;
+    lignes = data.sort((a, b) => tri(a.titre, b.titre)).map((t) => ({ cle: t.titre, lien: `#/titre/${t.id}`, html: `<span style="flex:1;min-width:0"><b>${esc(t.titre)}</b><div class="doux petit">${esc(t.artistes?.nom_scene || '')}${t.album ? ' · album « ' + esc(t.album) + ' »' : ''}</div></span>` }));
+  } else {
+    const { data, error } = await sb.rpc('demandes_en_attente_liste');
+    if (error) return erreur(error);
+    const NOMS = { artiste: 'Artiste', titre: 'Titre', publication: 'Publication', evenement: 'Événement', recit: 'Récit', recruteur: 'Recruteur', annonce: 'Annonce', formule: 'Formule', signalement: 'Signalement', paiement: 'Paiement' };
+    titre = `À valider (${(data || []).length})`;
+    lignes = (data || []).sort((a, b) => tri(a.libelle, b.libelle)).map((d) => ({ cle: d.libelle, onglet: d.onglet, html: `<span style="flex:1;min-width:0"><b>${esc(d.libelle)}</b><div class="doux petit">${NOMS[d.genre] || esc(d.genre)} · ${momentPrecis(d.cree_le)}</div></span><span class="doux">›</span>` }));
+  }
+  ouvrirModale(`
+    <h2 style="margin-top:0">${titre}</h2>
+    <p class="doux petit">Classés par ordre alphabétique.</p>
+    ${lignes.length > 8 ? '<input id="filtre-liste" placeholder="🔎 Rechercher un nom…" style="margin-bottom:10px">' : ''}
+    <div id="liste-nominative" class="liste-nominative">${lignes.map((l, i) => `<${l.lien || l.onglet ? 'button' : 'div'} class="ligne-priorite" data-i="${i}" data-cle="${esc(String(l.cle).toLowerCase())}">${l.html}</${l.lien || l.onglet ? 'button' : 'div'}>`).join('') || '<p class="doux petit">Aucun élément.</p>'}</div>
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
+  $('#filtre-liste')?.addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    $$('#liste-nominative [data-cle]').forEach((x) => { x.style.display = x.dataset.cle.normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(q) ? '' : 'none'; });
+  });
+  $('#liste-nominative').onclick = (e) => {
+    const x = e.target.closest('[data-i]'); if (!x) return;
+    const l = lignes[Number(x.dataset.i)];
+    if (l.lien) { fermerModale(); location.hash = l.lien; }
+    else if (l.onglet) { fermerModale(); vueAdmin(l.onglet); }
+  };
+}
 async function vueAdmin(onglet = 'artistes') {
   if (!estAdmin()) { location.hash = '#/profil'; return; }
   chargement();
@@ -2395,10 +2440,10 @@ async function vueAdmin(onglet = 'artistes') {
     <h1>Administration</h1>
     <div id="zone-notif"></div>
     <div class="chiffres">
-      <div class="chiffre"><b>${nbMembres ?? 0}</b><span>membres inscrits</span></div>
-      <div class="chiffre"><b>${artistesValides?.length ?? 0}</b><span>artistes</span></div>
-      <div class="chiffre"><b>${nbPublies ?? 0}</b><span>titres publiés</span></div>
-      <div class="chiffre"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0) + (nbSignalements || 0) + (nbPaiements || 0)}</b><span>à valider</span></div>
+      <button class="chiffre cliquable" data-liste="membres"><b>${nbMembres ?? 0}</b><span>membres inscrits ›</span></button>
+      <button class="chiffre cliquable" data-liste="artistes"><b>${artistesValides?.length ?? 0}</b><span>artistes ›</span></button>
+      <button class="chiffre cliquable" data-liste="titres"><b>${nbPublies ?? 0}</b><span>titres publiés ›</span></button>
+      <button class="chiffre cliquable" data-liste="avalider"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0) + (nbSignalements || 0) + (nbPaiements || 0)}</b><span>à valider ›</span></button>
     </div>
     <div class="onglets" style="margin-top:0">
       <button data-o="artistes" class="${onglet === 'artistes' ? 'actif' : ''}">Artistes (${artistes?.length || 0})</button>
@@ -2416,6 +2461,7 @@ async function vueAdmin(onglet = 'artistes') {
     </div>
     <div id="admin-contenu" style="margin-top:14px"></div>`;
   $$('.onglets button').forEach((b) => b.onclick = () => vueAdmin(b.dataset.o));
+  $$('[data-liste]').forEach((b) => b.onclick = () => listeNominativeAdmin(b.dataset.liste, artistesValides || []));
   carteNotifications($('#zone-notif'));
   majAlertesAdmin();
   const zone = $('#admin-contenu');
