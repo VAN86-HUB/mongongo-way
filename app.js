@@ -1443,6 +1443,7 @@ async function vueArtiste() {
         <div class="commentaire"><span class="auteur">${esc(x.profils?.nom_complet || 'Un fidèle')}</span><span class="date">${dateCourte(x.cree_le)} · ${montant(x.montant_artiste, x.devise)} pour vous</span>${x.message ? `<p>« ${esc(x.message)} »</p>` : ''}</div>`).join('') || '<p class="doux petit" style="margin:8px 0 0">Aucun soutien reçu pour le moment. Les croyants peuvent vous soutenir depuis Musique → Soutien.</p>'}
     </div>
     <h2>Mes titres</h2>
+    <button class="btn plein cache" id="envoyer-tous" style="margin-bottom:12px"></button>
     <div id="mes-titres">${titres.length ? titres.map(carteMonTitre).join('') : '<div class="vide">Vous n\'avez encore déposé aucun titre.</div>'}</div>`;
 
   $('#chk-masque').onchange = async (e) => {
@@ -1465,8 +1466,12 @@ async function vueArtiste() {
       b.disabled = true;
       const { error } = await sb.from('titres').update({ statut: 'en_attente_paiement' }).eq('id', t.id);
       if (error) { b.disabled = false; return erreur(error); }
-      toast('Titre envoyé à l\'administrateur pour validation.');
-      vueArtiste();
+      toast(`« ${t.titre} » envoyé à l'administrateur pour validation.`);
+      // On reste à la même place : seule la carte de ce titre est mise à jour
+      t.statut = 'en_attente_paiement';
+      b.closest('.carte').outerHTML = carteMonTitre(t);
+      majEnvoiGroupe();
+      return;
     }
     if (b.dataset.action === 'supprimer') {
       b.disabled = true;
@@ -1481,8 +1486,30 @@ async function vueArtiste() {
       }
       if (t.video_path) await sb.storage.from('videos').remove([t.video_path]);
       toast('Brouillon supprimé.');
-      vueArtiste();
+      titres.splice(titres.indexOf(t), 1);
+      b.closest('.carte').remove();
+      majEnvoiGroupe();
     }
+  });
+  // Envoyer tous les brouillons d'un coup
+  function majEnvoiGroupe() {
+    const n = titres.filter((x) => ['brouillon', 'refuse'].includes(x.statut)).length;
+    const bt = $('#envoyer-tous');
+    if (!bt) return;
+    bt.classList.toggle('cache', n < 2);
+    bt.textContent = `📤 Envoyer les ${n} brouillons pour validation`;
+  }
+  majEnvoiGroupe();
+  $('#envoyer-tous')?.addEventListener('click', async (e) => {
+    const liste = titres.filter((x) => ['brouillon', 'refuse'].includes(x.statut));
+    if (!liste.length || !confirm(`Envoyer ${liste.length} titres à l'administrateur pour validation ?`)) return;
+    e.target.disabled = true;
+    const { error } = await sb.from('titres').update({ statut: 'en_attente_paiement' }).in('id', liste.map((x) => x.id));
+    e.target.disabled = false;
+    if (error) return erreur(error);
+    liste.forEach((t) => { t.statut = 'en_attente_paiement'; const c = $(`#mes-titres [data-id="${t.id}"]`)?.closest('.carte'); if (c) c.outerHTML = carteMonTitre(t); });
+    toast(`✓ ${liste.length} titres envoyés pour validation.`);
+    majEnvoiGroupe();
   });
 }
 
