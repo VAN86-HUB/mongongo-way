@@ -898,3 +898,5 @@ a.carte.lien-enseignements > span:nth-child(2) { flex: 1; min-width: 0; line-hei
 a.carte.lien-enseignements b { color: var(--texte); font-size: 1.05em; }
 a.carte.lien-enseignements .ens-ico { font-size: 1.8em; flex: none; }
 a.carte.lien-enseignements > span:last-child { font-size: 1.5em; flex: none; }
+.raccourci-ens { margin: 0 0 14px; }
+.badge-nouveau { display: inline-block; background: var(--or); color: #1a1206; font-size: .7em; font-weight: 700; padding: 2px 8px; border-radius: 999px; vertical-align: middle; margin-left: 4px; }

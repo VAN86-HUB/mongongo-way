@@ -551,6 +551,7 @@ async function vueAccueil() {
       <h1>${prenom ? `Mbote ${esc(prenom)} !` : 'Mbote !'}</h1>
       <p>${estAbonne() ? 'Vous êtes abonné : écoute dans l\'ordre, clips à la suite et téléchargements gratuits.' : (MODE_PLAY ? 'Écoute gratuite de tous les titres, en lecture aléatoire.' : 'Écoute gratuite en lecture aléatoire. <a href="#/abonnement" style="color:#fff;text-decoration:underline">Abonnez-vous</a> pour écouter dans l\'ordre et télécharger gratuitement.')}</p>
     </div>
+    <div id="zone-ens-musique"></div>
     <div class="recherche"><input id="cherche" type="search" placeholder="Rechercher un titre, un artiste, un genre…"></div>
     <div class="onglets onglets-4" style="margin:6px 0 14px">
       <button data-tri="nouveautes" class="${(vueAccueil.tri || 'nouveautes') === 'nouveautes' ? 'actif' : ''}">Nouveautés</button>
@@ -559,6 +560,7 @@ async function vueAccueil() {
       <button data-tri="artistes" class="${vueAccueil.tri === 'artistes' ? 'actif' : ''}">Artistes</button>
     </div>
     <div id="liste" class="liste"></div>`;
+  raccourciEnseignements($('#zone-ens-musique'));
   const parAuditeurs = (a, b) => (b.nb_auditeurs || 0) - (a.nb_auditeurs || 0) || (b.nb_ecoutes || 0) - (a.nb_ecoutes || 0);
   const dessinerListe = (liste0, q = '') => {
     if (vueAccueil.tri === 'albums' || vueAccueil.tri === 'artistes') {
@@ -2918,6 +2920,23 @@ async function vueAdmin(onglet = 'artistes') {
 // ENSEIGNEMENT AUDIO (espace réservé, ex. Theway-musique)
 // =========================================================
 const dateLongue = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
+// Raccourci « Enseignements » (Accueil et Musique) : dernier enseignement publié mis en avant
+async function raccourciEnseignements(zone) {
+  if (!zone) return;
+  try {
+    const { data: arts } = await sb.from('artistes').select('id, nom_scene').eq('enseignements', true).limit(1);
+    const a = arts?.[0]; if (!a) return;
+    const { data: der } = await sb.from('enseignements_audio').select('theme, date_qg, date_kinshasa, cree_le').eq('artiste_id', a.id).order('cree_le', { ascending: false }).limit(1);
+    const e = der?.[0];
+    if (!zone.isConnected) return;
+    const nouveau = e && Date.now() - new Date(e.cree_le) < 7 * 864e5;
+    zone.innerHTML = `<a class="carte lien-enseignements raccourci-ens" href="#/enseignements/${a.id}">
+      <span class="ens-ico">🎓</span>
+      <span><b>Enseignements</b>${nouveau ? ' <span class="badge-nouveau">Nouveau</span>' : ''}<br>
+      <span class="doux petit">${e ? `Dernier : « ${esc(e.theme)} »${e.date_qg ? ' · QG ' + dateLongue(e.date_qg) : ''}` : `Les enseignements audio de ${esc(a.nom_scene)}`}</span></span>
+      <span class="doux">›</span></a>`;
+  } catch (_) { /* raccourci facultatif */ }
+}
 async function vueEnseignements(artisteId) {
   chargement();
   let q = sb.from('artistes').select('id, nom_scene, profil_id, enseignements, pochette_enseignements').eq('enseignements', true);
@@ -3301,7 +3320,7 @@ async function vueFil(onglet = 'actualites') {
   vue.innerHTML = `
     ${estAdmin() ? '<div id="alerte-admin"></div><div id="zone-notif-accueil"></div>' : ''}
     <div id="zone-directs"></div>
-    ${type === 'message' ? '<div id="zone-anniv"></div>' : ''}
+    ${type === 'message' ? '<div id="zone-anniv"></div><div id="zone-ens-accueil"></div>' : ''}
     ${ongletsFil(type === 'message' ? 'actualites' : 'evenements', nbAutreOnglet, directEnCours)}
     ${liste.filter(estNouveau).length ? `<div class="bandeau-nouveautes">✦ <b>${liste.filter(estNouveau).length}</b> ${type === 'message' ? (liste.filter(estNouveau).length > 1 ? 'nouvelles actualités' : 'nouvelle actualité') : (liste.filter(estNouveau).length > 1 ? 'nouveaux événements' : 'nouvel événement')} depuis votre dernière visite</div>` : ''}
     ${type === 'message' ? `
@@ -3338,7 +3357,7 @@ async function vueFil(onglet = 'actualites') {
     <div id="fil">${html}</div>`;
 
   $$('[data-fil]').forEach((b) => b.onclick = () => { location.hash = `#/accueil/${b.dataset.fil}`; });
-  if (type === 'message') bandeauAnniversaires($('#zone-anniv'));
+  if (type === 'message') { bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil')); }
   else compterArchives().then((n) => { const x = $('#nb-archives'); if (x && n) { x.textContent = n; x.classList.remove('cache'); } });
   if (estAdmin()) {
     majAlertesAdmin();
