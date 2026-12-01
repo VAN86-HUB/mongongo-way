@@ -6094,6 +6094,7 @@ async function vueNotifications() {
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
+    if (/^🎓/.test(n.texte || '')) { location.hash = '#/enseignements'; return; }
     if (n.genre === 'priorite' && n.acteur_id) { location.hash = '#/membre/' + n.acteur_id; return; }
     if (n.annonce_id) { location.hash = '#/annonce/' + n.annonce_id; return; }
     if (n.titre_id) { location.hash = '#/titre/' + n.titre_id; return; }

@@ -893,3 +893,8 @@ button.chiffre.cliquable span { color: var(--doux); }
 .ligne-ens .lt-artiste { white-space: normal; overflow: visible; display: block; }
 .ligne-ens .lt-infos { min-width: 0; flex: 1; }
 .ligne-ens [data-suppr-ens] { flex: none; align-self: center; }
+a.carte.lien-enseignements { display: flex; align-items: center; gap: 14px; text-decoration: none; color: var(--texte); margin: 14px 0; padding: 14px 16px; background: var(--carte); border: 1px solid var(--ligne); border-left: 4px solid var(--or); }
+a.carte.lien-enseignements > span:nth-child(2) { flex: 1; min-width: 0; line-height: 1.35; }
+a.carte.lien-enseignements b { color: var(--texte); font-size: 1.05em; }
+a.carte.lien-enseignements .ens-ico { font-size: 1.8em; flex: none; }
+a.carte.lien-enseignements > span:last-child { font-size: 1.5em; flex: none; }
