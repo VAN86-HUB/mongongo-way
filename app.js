@@ -2204,8 +2204,8 @@ async function vueProfil() {
       <img src="icon-192.png" width="40" height="40" alt="" style="border-radius:10px"><br>
       <b style="color:var(--texte)">MongongoWay</b> · version 1.0<br>
       Se rassembler en tant que croyants, louer, travailler et entreprendre ensemble<br>
-      Conception : <b style="color:var(--texte)">Danny Tshiamalenge</b><br>
-      Développé par <b style="color:var(--texte)">BVM</b>
+      Idée originale : <b style="color:var(--texte)">Danny Mulumba</b><br>
+      Conçu et développé par <b style="color:var(--texte)">Van MUFWAR</b> (BVM), à Kinshasa
     </div>`;
   $('#changer-photo').onclick = () => $('#fichier-photo').click();
   $('#fichier-photo').onchange = async (e) => {
