@@ -309,6 +309,7 @@ const routes = {
   candidatures: vueCandidatures,
   bloques: vueBloques,
   enseignements: vueEnseignements,
+  bible: vueBible,
   paiements: vueMesPaiements,
   appel: vueAppel,
   fil: vueFil,
@@ -2312,6 +2313,7 @@ async function vueProfil() {
       ${MODE_PLAY && !estAbonne() ? '' : `<a href="#/abonnement">${estAdmin() ? 'Premium · accès complet (administrateur)' : estAbonne() ? `Mon abonnement · jusqu'au ${dateCourte(etat.finAbo)}` : 'S\'abonner'}</a>`}
       <a href="#/pro"><span>Mon profil professionnel <span class="doux petit">· CV pour les recruteurs</span></span></a>
       <a href="#/notifications">Notifications</a>
+      <a href="#/bible">📖 Bible <span class="doux petit">· lecture du jour, verset, méditation</span></a>
       <a href="#/messages">Mes messages</a>
       <a href="#/achats">Mes téléchargements</a>
       <a href="#/artiste">${etat.artiste ? 'Mon espace artiste' : 'Devenir artiste'}</a>
@@ -3373,7 +3375,7 @@ async function vueFil(onglet = 'actualites') {
     <div id="zone-directs"></div>
     ${type === 'message' ? '<div id="zone-anniv"></div>' : ''}
     ${ongletsFil(type === 'message' ? 'actualites' : 'evenements', nbAutreOnglet, directEnCours)}
-    ${type === 'message' ? '<div id="zone-ens-accueil"></div>' : ''}
+    ${type === 'message' ? '<div id="zone-ens-accueil"></div><div id="zone-bible-accueil"></div>' : ''}
     ${liste.filter(estNouveau).length ? `<div class="bandeau-nouveautes">✦ <b>${liste.filter(estNouveau).length}</b> ${type === 'message' ? (liste.filter(estNouveau).length > 1 ? 'nouvelles actualités' : 'nouvelle actualité') : (liste.filter(estNouveau).length > 1 ? 'nouveaux événements' : 'nouvel événement')} depuis votre dernière visite</div>` : ''}
     ${type === 'message' ? `
     <form class="carte composeur" id="form-pub">
@@ -3409,7 +3411,7 @@ async function vueFil(onglet = 'actualites') {
     <div id="fil">${html}</div>`;
 
   $$('[data-fil]').forEach((b) => b.onclick = () => { location.hash = `#/accueil/${b.dataset.fil}`; });
-  if (type === 'message') { bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil'), true); }
+  if (type === 'message') { bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil'), true); majLigneBibleAccueil(); }
   else compterArchives().then((n) => { const x = $('#nb-archives'); if (x && n) { x.textContent = n; x.classList.remove('cache'); } });
   if (estAdmin()) {
     majAlertesAdmin();
@@ -6729,3 +6731,361 @@ function modaleFond() {
 $('#btn-fond')?.addEventListener('click', modaleFond);
 majBoutonFond();
 if (fond.actif && fond.style) demarrerFond(fond.style);
+
+// ───────────── Bible : lecture du jour (Genèse → Apocalypse en 365 jours), verset du jour, méditation, audio, suivi ─────────────
+// Textes du domaine public : Louis Segond 1910 (français) et King James (anglais), stockés dans Supabase.
+const bible = { livres: null, trad: (() => { try { return localStorage.getItem('mw-bible-trad') === 'kjv' ? 'kjv' : 'ls1910'; } catch (_) { return 'ls1910'; } })() };
+const VERSETS_DU_JOUR = [[43,3,16,16],[19,23,1,4],[50,4,13,13],[24,29,11,11],[45,8,28,28],[20,3,5,6],[23,41,10,10],[40,11,28,30],[6,1,9,9],[19,46,1,2],
+  [45,12,2,2],[50,4,6,7],[19,121,1,2],[43,14,6,6],[48,5,22,23],[58,11,1,1],[19,27,1,1],[23,40,31,31],[40,6,33,33],[62,4,8,8],[46,13,4,7],[49,2,8,9],
+  [19,37,4,5],[59,1,5,5],[60,5,7,7],[25,3,22,23],[43,16,33,33],[45,15,13,13],[19,118,24,24],[47,5,17,17],[5,31,6,6],[19,91,1,2],[40,5,14,16],[51,3,23,23],
+  [58,12,1,2],[43,15,5,5],[45,10,9,9],[19,119,105,105],[20,16,3,3],[23,26,3,3],[44,1,8,8],[54,4,12,12],[55,1,7,7],[66,3,20,20],[33,6,8,8],[36,3,17,17],
+  [40,28,19,20],[19,34,8,8],[45,5,8,8],[52,5,16,18],[2,14,14,14],[19,139,14,14],[43,8,32,32],[47,12,9,9],[62,1,9,9],[38,4,6,6],[19,100,4,5],[23,43,2,2],[42,1,37,37],[18,19,25,25]];
+const dateKin = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kinshasa' }).format(d);
+async function livresBible() {
+  if (bible.livres) return bible.livres;
+  const { data, error } = await sb.from('bible_livres').select('*').order('num');
+  if (error) throw error;
+  bible.livres = data; return data;
+}
+const nomLivre = (n, trad = bible.trad) => { const l = bible.livres?.find((x) => x.num === n); return l ? (trad === 'kjv' ? l.nom_en : l.nom_fr) : '?'; };
+function refPassage(p, trad = bible.trad) {
+  const a = `${nomLivre(p.debut_livre, trad)} ${p.debut_chap}:${p.debut_vers}`;
+  if (p.debut_livre === p.fin_livre && p.debut_chap === p.fin_chap) return p.fin_vers > p.debut_vers ? `${a}-${p.fin_vers}` : a;
+  return `${a} → ${p.debut_livre === p.fin_livre ? '' : nomLivre(p.fin_livre, trad) + ' '}${p.fin_chap}:${p.fin_vers}`;
+}
+// Versets d'un passage, même s'il couvre plusieurs chapitres ou livres
+async function versetsPassage(p, trad = bible.trad) {
+  const tous = [];
+  for (let l = p.debut_livre; l <= p.fin_livre; l++) {
+    let q = sb.from('bible_versets').select('livre, chapitre, verset, texte').eq('traduction', trad).eq('livre', l);
+    if (l === p.debut_livre) q = q.gte('chapitre', p.debut_chap);
+    if (l === p.fin_livre) q = q.lte('chapitre', p.fin_chap);
+    const { data, error } = await q.order('chapitre').order('verset').limit(3000);
+    if (error) throw error;
+    tous.push(...data);
+  }
+  const cle = (l, c, v) => l * 1e6 + c * 1e3 + v;
+  const deb = cle(p.debut_livre, p.debut_chap, p.debut_vers), fin = cle(p.fin_livre, p.fin_chap, p.fin_vers);
+  return tous.filter((v) => { const k = cle(v.livre, v.chapitre, v.verset); return k >= deb && k <= fin; });
+}
+// « Jean 3:16-18 » → passage (noms français ou anglais)
+function lireReference(txt) {
+  const m = String(txt || '').trim().match(/^(.+?)\s+(\d+)(?::(\d+)(?:\s*[-–]\s*(\d+))?)?$/);
+  if (!m) return null;
+  const sansAccent = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const l = bible.livres?.find((x) => [x.nom_fr, x.nom_en].some((n) => sansAccent(n) === sansAccent(m[1])))
+    || bible.livres?.find((x) => [x.nom_fr, x.nom_en].some((n) => sansAccent(n).startsWith(sansAccent(m[1]))));
+  if (!l) return null;
+  const c = +m[2], v1 = m[3] ? +m[3] : 1, v2 = m[4] ? +m[4] : (m[3] ? +m[3] : 200);
+  return { debut_livre: l.num, debut_chap: c, debut_vers: v1, fin_livre: l.num, fin_chap: c, fin_vers: Math.max(v1, v2) };
+}
+const htmlVersets = (vs, avecChap = false) => {
+  let chap = null;
+  return vs.map((v) => {
+    const t = (avecChap && (v.chapitre !== chap)) ? `<h3 class="bible-chap">${esc(nomLivre(v.livre))} ${v.chapitre}</h3>` : '';
+    chap = v.chapitre;
+    return `${t}<p class="verset" data-v="${v.livre}-${v.chapitre}-${v.verset}"><sup>${v.verset}</sup> ${esc(v.texte)}</p>`;
+  }).join('');
+};
+const choixTraduction = () => `<div class="choix-trad">
+  <button data-trad="ls1910" class="${bible.trad === 'ls1910' ? 'actif' : ''}">Français</button><button data-trad="kjv" class="${bible.trad === 'kjv' ? 'actif' : ''}">English</button></div>`;
+function brancherTraduction(rafraichir) {
+  vue.querySelectorAll('[data-trad]').forEach((b) => b.onclick = () => {
+    bible.trad = b.dataset.trad; try { localStorage.setItem('mw-bible-trad', bible.trad); } catch (_) {}
+    arreterLectureVocale(); rafraichir();
+  });
+}
+
+// ---- Bible audio : la voix du téléphone lit le texte affiché, verset par verset ----
+const lectureVocale = { active: false, i: 0, versets: [] };
+// Musique douce sous la lecture, au choix : aucune, une radio chrétienne (style de la musique de fond) ou des titres MongongoWay
+const accomp = { audio: null, jeton: 0 };
+const choixAccomp = () => { try { return localStorage.getItem('mw-bible-musique') || 'aucune'; } catch (_) { return 'aucune'; } };
+const VOLUME_ACCOMP = 0.15;
+function arreterAccomp() {
+  accomp.jeton++;
+  if (accomp.audio) { accomp.audio.onended = accomp.audio.onerror = null; accomp.audio.pause(); accomp.audio.removeAttribute('src'); accomp.audio.load(); }
+  accomp.audio = null;
+}
+async function lancerAccomp() {
+  arreterAccomp();
+  const mode = choixAccomp(); if (mode === 'aucune') return;
+  const j = accomp.jeton;
+  const jouerUrl = (url, suivant) => {
+    if (j !== accomp.jeton) return;
+    const a = new Audio(); a.dataset.fond = '1'; a.volume = VOLUME_ACCOMP; a.src = url; accomp.audio = a;
+    a.onended = suivant; a.onerror = suivant;
+    a.play().catch(() => {});
+  };
+  try {
+    if (mode === 'radio') {
+      const st = STYLES_FOND.find((x) => x.id === (fond.style || 'instrumental')) || STYLES_FOND[0];
+      const stations = await stationsDuStyle(st); let i = 0;
+      const suivante = () => { const s = stations[i++]; if (s) jouerUrl(s.url, suivante); };
+      suivante();
+    } else {
+      const cat = (await chargerCatalogue()).filter((t) => t.audio_path);
+      const instr = cat.filter((t) => /instrument|playback/i.test(`${t.genre} ${t.album || ''} ${t.titre}`));
+      const liste = melanger(instr.length >= 3 ? instr : cat); let i = 0;
+      const suivant = async () => { const t = liste[i++ % Math.max(liste.length, 1)]; if (!t || j !== accomp.jeton) return; try { jouerUrl(await urlAudio(t), suivant); } catch (_) { suivant(); } };
+      suivant();
+    }
+  } catch (_) { /* musique facultative */ }
+}
+function arreterLectureVocale() {
+  lectureVocale.active = false;
+  arreterAccomp();
+  try { speechSynthesis.cancel(); } catch (_) {}
+  document.querySelectorAll('.verset.lu-voix').forEach((x) => x.classList.remove('lu-voix'));
+  const b = document.getElementById('btn-ecouter-bible'); if (b) b.textContent = '🔊 Écouter';
+  if (typeof fond !== 'undefined' && fond.actif && fond.enPause && !mediaMongongoEnCours()) { fond.enPause = false; fond.audio?.play().catch(() => {}); }
+}
+function voixPour(trad) {
+  const voix = speechSynthesis.getVoices(); const langue = trad === 'kjv' ? 'en' : 'fr';
+  return voix.find((v) => v.lang?.toLowerCase().startsWith(langue) && /google|natural|premium|enhanced/i.test(v.name)) || voix.find((v) => v.lang?.toLowerCase().startsWith(langue)) || null;
+}
+function ecouterVersets() {
+  if (!('speechSynthesis' in window)) return toast('La lecture à voix haute n\'est pas disponible sur ce téléphone.', true);
+  if (lectureVocale.active) return arreterLectureVocale();
+  const els = [...vue.querySelectorAll('.verset')];
+  if (!els.length) return;
+  lectureVocale.active = true; lectureVocale.i = 0; lectureVocale.versets = els;
+  if (typeof fond !== 'undefined' && fond.actif) { fond.enPause = true; fond.audio?.pause(); }
+  const b = document.getElementById('btn-ecouter-bible'); if (b) b.textContent = '⏹ Arrêter';
+  lancerAccomp();
+  const v = voixPour(bible.trad);
+  if (!v) toast(bible.trad === 'kjv' ? 'Aucune voix anglaise installée : la voix par défaut lira le texte.' : 'Aucune voix française installée : la voix par défaut lira le texte.');
+  const lireSuivant = () => {
+    if (!lectureVocale.active) return;
+    const el = lectureVocale.versets[lectureVocale.i];
+    els.forEach((x) => x.classList.remove('lu-voix'));
+    if (!el || !el.isConnected) return arreterLectureVocale();
+    el.classList.add('lu-voix'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const u = new SpeechSynthesisUtterance(el.textContent.replace(/^\s*\d+\s*/, ''));
+    u.lang = bible.trad === 'kjv' ? 'en-US' : 'fr-FR'; if (v) u.voice = v; u.rate = 0.95;
+    u.onend = () => { lectureVocale.i++; lireSuivant(); };
+    u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') { lectureVocale.i++; lireSuivant(); } };
+    speechSynthesis.speak(u);
+  };
+  lireSuivant();
+}
+window.addEventListener('hashchange', () => { if (lectureVocale.active) arreterLectureVocale(); });
+try { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => {}; } catch (_) {}
+
+function brancherChoixMusique() {
+  const sel = $('#bible-musique'); if (!sel) return;
+  sel.value = choixAccomp();
+  sel.onchange = () => { try { localStorage.setItem('mw-bible-musique', sel.value); } catch (_) {} if (lectureVocale.active) lancerAccomp(); };
+}
+async function programmeDuJour(date) {
+  const { data: reg } = await sb.from('bible_reglages').select('date_debut').eq('id', 1).maybeSingle();
+  if (!reg) return null;
+  const jours = Math.round((new Date(date + 'T12:00:00Z') - new Date(reg.date_debut + 'T12:00:00Z')) / 864e5);
+  if (jours < 0) return { avant: true, date_debut: reg.date_debut };
+  const jour = (jours % 365) + 1;
+  const { data: p } = await sb.from('bible_programme').select('*').eq('jour', jour).maybeSingle();
+  return p ? { ...p, date, date_debut: reg.date_debut } : null;
+}
+async function mesLecturesBible() {
+  if (!etat.session) return [];
+  const { data } = await sb.from('bible_lectures').select('date_prevue, jour, lu_le, a_temps').eq('profil_id', etat.session.user.id).order('date_prevue', { ascending: false }).limit(400);
+  return data || [];
+}
+function serieBible(lectures, auj) {
+  const lus = new Set(lectures.map((l) => l.date_prevue));
+  let d = new Date(auj + 'T12:00:00Z'); if (!lus.has(auj)) d = new Date(d - 864e5);
+  let n = 0; while (lus.has(d.toISOString().slice(0, 10))) { n++; d = new Date(d - 864e5); }
+  return n;
+}
+
+async function vueBible(sous) {
+  await livresBible();
+  const reste = location.hash.replace(/^#\/bible\/?/, '').split('/');
+  if (sous === 'lire') return vueBibleChapitre(+reste[1] || 0, +reste[2] || 1);
+  if (sous === 'jour') return vueBibleJour(reste[1] || dateKin());
+  if (sous === 'programme') return vueBibleProgramme();
+  if (sous === 'suivi') return vueBibleSuivi(reste[1]);
+  const auj = dateKin();
+  const [p, lectures, medRes] = await Promise.all([programmeDuJour(auj), mesLecturesBible(), sb.from('bible_meditations').select('*').eq('date_jour', auj).maybeSingle()]);
+  const med = medRes.data;
+  // Verset du jour : celui de la méditation de l'administrateur, sinon un verset choisi d'après la date
+  let refVj = med ? lireReference(med.reference) : null;
+  if (!refVj) { const n = Math.floor(new Date(auj + 'T12:00:00Z') / 864e5) % VERSETS_DU_JOUR.length; const [l, c, a, b] = VERSETS_DU_JOUR[n]; refVj = { debut_livre: l, debut_chap: c, debut_vers: a, fin_livre: l, fin_chap: c, fin_vers: b }; }
+  const vj = await versetsPassage(refVj);
+  const luAuj = lectures.find((l) => l.date_prevue === auj);
+  const serie = serieBible(lectures, auj);
+  vue.innerHTML = `
+    <div class="tete-bible"><h1>📖 Bible</h1>${choixTraduction()}</div>
+    <section class="carte verset-jour">
+      <div class="doux petit">VERSET DU JOUR · ${esc(dateLongue(auj))}</div>
+      <blockquote>${vj.map((v) => esc(v.texte)).join(' ')}</blockquote>
+      <div class="vj-ref">${esc(refPassage({ ...refVj, fin_vers: Math.min(refVj.fin_vers, vj.at(-1)?.verset || refVj.fin_vers) }))}</div>
+      ${med?.meditation ? `<div class="meditation"><b>Méditation</b><p>${esc(med.meditation).replace(/\n/g, '<br>')}</p></div>` : ''}
+      ${estAdmin() ? `<button class="lien-bouton petit" id="ecrire-meditation">✏️ ${med ? 'Modifier' : 'Écrire'} la méditation du jour</button>` : ''}
+    </section>
+    <section class="carte programme-jour ${luAuj ? 'fait' : ''}">
+      ${p?.avant ? `<div class="doux">Le programme de lecture commence le ${esc(dateLongue(p.date_debut))}.</div>` : p ? `
+      <div class="doux petit">PROGRAMME DE LECTURE D'AUJOURD'HUI · JOUR ${p.jour}/365</div>
+      <div class="pj-ref">${esc(refPassage(p))}</div>
+      <div class="doux petit">${p.nb_versets} versets · environ ${Math.max(5, Math.round(p.nb_versets / 7))} min</div>
+      <div class="pj-actions">
+        <a class="btn plein" href="#/bible/jour/${auj}">${luAuj ? '✓ Lu — relire' : '📖 Lire maintenant'}</a>
+      </div>` : '<div class="doux">Programme indisponible.</div>'}
+    </section>
+    <section class="carte">
+      <div class="progression-bible">
+        <div><b>${lectures.length}</b><span class="doux petit">jour${lectures.length > 1 ? 's' : ''} lu${lectures.length > 1 ? 's' : ''}</span></div>
+        <div><b>${serie}</b><span class="doux petit">jour${serie > 1 ? 's' : ''} d'affilée</span></div>
+        <div><b>${p && !p.avant ? Math.round((lectures.filter((l) => l.date_prevue >= p.date_debut).length / 365) * 100) : 0} %</b><span class="doux petit">de la Bible</span></div>
+      </div>
+      <div class="sept-jours">${[6, 5, 4, 3, 2, 1, 0].map((k) => { const d = dateKin(new Date(Date.now() - k * 864e5)); const l = lectures.find((x) => x.date_prevue === d); return `<a href="#/bible/jour/${d}" class="${l ? 'lu' : ''}" title="${esc(dateLongue(d))}">${new Date(d + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'narrow' })}</a>`; }).join('')}</div>
+    </section>
+    <div class="liens-bible">
+      <a class="carte" href="#/bible/lire">📚 Lire la Bible<br><span class="doux petit">Genèse → Apocalypse, chapitre par chapitre</span></a>
+      <a class="carte" href="#/bible/programme">🗓 Le programme<br><span class="doux petit">les 365 lectures et ce que j'ai lu</span></a>
+      ${estAdmin() ? '<a class="carte" href="#/bible/suivi">👥 Suivi des lecteurs<br><span class="doux petit">qui a lu, qui n\'a pas lu</span></a>' : ''}
+    </div>`;
+  brancherTraduction(() => vueBible());
+  $('#ecrire-meditation')?.addEventListener('click', () => {
+    ouvrirModale(`<h3>Méditation du ${esc(dateLongue(auj))}</h3>
+      <label>Verset (ex. : Jean 3:16 ou Psaumes 23:1-4)<input id="med-ref" value="${esc(med?.reference || '')}" placeholder="Jean 3:16"></label>
+      <label>Méditation<textarea id="med-texte" rows="7" placeholder="Votre méditation…">${esc(med?.meditation || '')}</textarea></label>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn plein" id="med-ok">Publier</button></div>`);
+    $('#med-ok').onclick = async () => {
+      const ref = $('#med-ref').value.trim(); const r = lireReference(ref);
+      if (!r) return toast('Verset non reconnu. Écrivez par exemple : Jean 3:16 ou Psaumes 23:1-4', true);
+      const { error } = await sb.from('bible_meditations').upsert({ date_jour: auj, reference: ref, livre: r.debut_livre, chapitre: r.debut_chap, verset_debut: r.debut_vers, verset_fin: r.fin_vers, meditation: $('#med-texte').value.trim() || null, auteur_id: etat.session.user.id, modifie_le: new Date().toISOString() });
+      if (error) return erreur(error);
+      fermerModale(); toast('Méditation publiée'); vueBible();
+    };
+  });
+}
+
+async function vueBibleJour(date) {
+  const auj = dateKin();
+  if (date > auj) date = auj;
+  const p = await programmeDuJour(date);
+  if (!p || p.avant) { vue.innerHTML = `<div class="vide"><span class="grand">📖</span>${p?.avant ? 'Le programme commence le ' + esc(dateLongue(p.date_debut)) + '.' : 'Pas de lecture pour ce jour.'}<br><a class="btn secondaire petit" href="#/bible" style="margin-top:12px">Retour</a></div>`; return; }
+  const [vs, lectures] = await Promise.all([versetsPassage(p), mesLecturesBible()]);
+  const lu = lectures.find((l) => l.date_prevue === date);
+  const ancien = (new Date(auj) - new Date(date)) / 864e5 > 60;
+  vue.innerHTML = `
+    <a href="#/bible" class="retour">‹ Bible</a>
+    <div class="tete-bible"><div><div class="doux petit">${date === auj ? 'LECTURE D\'AUJOURD\'HUI' : 'LECTURE DU ' + esc(dateLongue(date).toUpperCase())} · JOUR ${p.jour}/365</div>
+      <h1 style="margin:4px 0">${esc(refPassage(p))}</h1></div>${choixTraduction()}</div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="aucune">🎵 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
+    <article class="texte-bible">${htmlVersets(vs, true)}</article>
+    <div class="carte fin-lecture">
+      ${lu ? `<div class="lu-ok">✓ Lu le ${esc(new Date(lu.lu_le).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}${lu.a_temps ? '' : ' <span class="doux petit">(rattrapage)</span>'}</div>
+        <button class="lien-bouton petit" id="annuler-lu">Annuler</button>`
+      : ancien ? '<div class="doux">Cette lecture date de plus de 60 jours : elle ne peut plus être marquée.</div>'
+      : `<button class="btn plein" id="marquer-lu">✓ J'ai lu ${date === auj ? 'la lecture d\'aujourd\'hui' : 'cette lecture (rattrapage)'}</button>`}
+    </div>`;
+  brancherTraduction(() => vueBibleJour(date));
+  $('#btn-ecouter-bible').onclick = ecouterVersets; brancherChoixMusique();
+  $('#marquer-lu')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    const { error } = await sb.rpc('marquer_lecture_bible', { p_date: date });
+    if (error) { e.target.disabled = false; return erreur(error); }
+    toast('✓ Lecture enregistrée. Que Dieu vous bénisse !'); vueBibleJour(date); majLigneBibleAccueil();
+  });
+  $('#annuler-lu')?.addEventListener('click', async () => {
+    if (!confirm('Annuler le « lu » de cette lecture ?')) return;
+    const { error } = await sb.from('bible_lectures').delete().eq('profil_id', etat.session.user.id).eq('date_prevue', date);
+    if (error) return erreur(error);
+    vueBibleJour(date);
+  });
+}
+
+async function vueBibleChapitre(livre, chap) {
+  if (!livre) {
+    const bloc = (t) => bible.livres.filter((l) => l.testament === t).map((l) => `<a href="#/bible/lire/${l.num}/1" class="puce-livre">${esc(bible.trad === 'kjv' ? l.nom_en : l.nom_fr)}</a>`).join('');
+    vue.innerHTML = `<a href="#/bible" class="retour">‹ Bible</a>
+      <div class="tete-bible"><h1>📚 Lire la Bible</h1>${choixTraduction()}</div>
+      <h3>${bible.trad === 'kjv' ? 'Old Testament' : 'Ancien Testament'}</h3><div class="livres-bible">${bloc('AT')}</div>
+      <h3>${bible.trad === 'kjv' ? 'New Testament' : 'Nouveau Testament'}</h3><div class="livres-bible">${bloc('NT')}</div>`;
+    brancherTraduction(() => vueBibleChapitre(0));
+    return;
+  }
+  const l = bible.livres.find((x) => x.num === livre); if (!l) { location.hash = '#/bible/lire'; return; }
+  chap = Math.min(Math.max(1, chap), l.nb_chapitres);
+  const { data: vs, error } = await sb.from('bible_versets').select('livre, chapitre, verset, texte').eq('traduction', bible.trad).eq('livre', livre).eq('chapitre', chap).order('verset');
+  if (error) throw error;
+  const prec = chap > 1 ? `#/bible/lire/${livre}/${chap - 1}` : livre > 1 ? `#/bible/lire/${livre - 1}/${bible.livres[livre - 2].nb_chapitres}` : null;
+  const suiv = chap < l.nb_chapitres ? `#/bible/lire/${livre}/${chap + 1}` : livre < 66 ? `#/bible/lire/${livre + 1}/1` : null;
+  vue.innerHTML = `<a href="#/bible/lire" class="retour">‹ Livres</a>
+    <div class="tete-bible"><h1>${esc(nomLivre(livre))} ${chap}</h1>${choixTraduction()}</div>
+    <div class="chapitres-bible">${Array.from({ length: l.nb_chapitres }, (_, i) => `<a href="#/bible/lire/${livre}/${i + 1}" class="${i + 1 === chap ? 'actif' : ''}">${i + 1}</a>`).join('')}</div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="aucune">🎵 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
+    <article class="texte-bible">${htmlVersets(vs)}</article>
+    <div class="nav-chapitres">${prec ? `<a class="btn secondaire" href="${prec}">‹ Précédent</a>` : '<span></span>'}${suiv ? `<a class="btn secondaire" href="${suiv}">Suivant ›</a>` : ''}</div>`;
+  brancherTraduction(() => vueBibleChapitre(livre, chap));
+  $('#btn-ecouter-bible').onclick = ecouterVersets; brancherChoixMusique();
+  vue.querySelector('.chapitres-bible .actif')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+
+async function vueBibleProgramme() {
+  const auj = dateKin();
+  const [{ data: prog, error }, { data: reg }, lectures] = await Promise.all([sb.from('bible_programme').select('*').order('jour'), sb.from('bible_reglages').select('date_debut').eq('id', 1).maybeSingle(), mesLecturesBible()]);
+  if (error) throw error;
+  const debut = new Date(reg.date_debut + 'T12:00:00Z');
+  const ecoule = Math.floor((new Date(auj + 'T12:00:00Z') - debut) / 864e5);
+  const cycle = ecoule >= 0 ? Math.floor(ecoule / 365) : 0;
+  const lus = new Set(lectures.map((l) => l.date_prevue));
+  vue.innerHTML = `<a href="#/bible" class="retour">‹ Bible</a>
+    <h1>🗓 Programme Genèse → Apocalypse</h1>
+    <p class="doux petit">365 lectures. Début : ${esc(dateLongue(reg.date_debut))}. ✓ = lu · le jour en or = aujourd'hui.</p>
+    <div class="liste-programme">${prog.map((p) => {
+      const d = new Date(+debut + ((cycle * 365) + p.jour - 1) * 864e5).toISOString().slice(0, 10);
+      const etatJ = lus.has(d) ? 'lu' : d === auj ? 'auj' : d < auj ? 'manque' : '';
+      return `<a class="ligne-prog ${etatJ}" ${d <= auj ? `href="#/bible/jour/${d}"` : ''}><span class="lp-j">${p.jour}</span><span class="lp-r">${esc(refPassage(p))}<br><span class="doux petit">${esc(dateLongue(d))}</span></span><span class="lp-e">${etatJ === 'lu' ? '✓' : etatJ === 'auj' ? '●' : ''}</span></a>`;
+    }).join('')}</div>`;
+  vue.querySelector('.ligne-prog.auj')?.scrollIntoView({ block: 'center' });
+}
+
+async function vueBibleSuivi(date) {
+  if (!estAdmin()) { location.hash = '#/bible'; return; }
+  const auj = dateKin(); date = date && date <= auj ? date : auj;
+  let periode = +(sessionStorage.getItem('mw-suivi-periode') || 30);
+  const [{ data, error }, p, { data: reg }] = await Promise.all([sb.rpc('suivi_lecture_bible', { p_date: date, p_jours: periode }), programmeDuJour(date), sb.from('bible_reglages').select('date_debut').eq('id', 1).maybeSingle()]);
+  if (error) throw error;
+  const ont = data.filter((m) => m.lu_ce_jour).sort((a, b) => new Date(a.lu_le) - new Date(b.lu_le));
+  const pas = data.filter((m) => !m.lu_ce_jour).sort((a, b) => a.jours_lus - b.jours_lus || a.nom.localeCompare(b.nom, 'fr'));
+  const ligne = (m) => `<div class="ligne-suivi">
+      <div><b>${esc(m.nom)}</b><br><span class="doux petit">${m.jours_lus}/${m.jours_prevus} jours lus · série ${m.serie}${m.derniere_lecture ? ' · dernière : ' + esc(new Date(m.derniere_lecture + 'T12:00:00Z').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })) : ' · jamais'}</span>
+        <div class="jauge"><span style="width:${m.jours_prevus ? Math.round(100 * m.jours_lus / m.jours_prevus) : 0}%"></span></div></div>
+      <div class="ls-d">${m.lu_ce_jour ? `<span class="ok">✓ ${esc(new Date(m.lu_le).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }))}</span>${m.a_temps ? '' : '<br><span class="doux petit">rattrapé</span>'}` : `<a class="lien-bouton petit" href="#/messages/${m.profil_id}">✉ Encourager</a>`}</div></div>`;
+  vue.innerHTML = `<a href="#/bible" class="retour">‹ Bible</a>
+    <h1>👥 Suivi de la lecture</h1>
+    <div class="filtres-suivi">
+      <label>Jour <input type="date" id="suivi-date" value="${date}" max="${auj}" min="${reg.date_debut}"></label>
+      <label>Période <select id="suivi-periode">${[7, 30, 90, 365].map((n) => `<option value="${n}" ${n === periode ? 'selected' : ''}>${n} jours</option>`).join('')}</select></label>
+    </div>
+    ${p && !p.avant ? `<p class="doux petit">Lecture du jour ${p.jour} : <b>${esc(refPassage(p))}</b></p>` : ''}
+    <div class="chiffres-suivi"><div><b>${ont.length}</b><span>ont lu</span></div><div><b>${pas.length}</b><span>n'ont pas lu</span></div><div><b>${data.length ? Math.round(100 * ont.length / data.length) : 0} %</b><span>des membres</span></div></div>
+    <h3>✓ Ont lu (${ont.length})</h3>${ont.map(ligne).join('') || '<p class="doux">Personne pour le moment.</p>'}
+    <h3>✗ N'ont pas lu (${pas.length}) <span class="doux petit">· ceux qui lisent le moins en premier</span></h3>${pas.map(ligne).join('') || '<p class="doux">Tout le monde a lu 🎉</p>'}
+    <div class="carte" style="margin-top:18px"><b>Début du programme</b><p class="doux petit">Jour 1 (Genèse 1) : ${esc(dateLongue(reg.date_debut))}. Changer cette date décale tout le programme.</p>
+      <input type="date" id="suivi-debut" value="${reg.date_debut}"> <button class="btn secondaire petit" id="suivi-debut-ok">Enregistrer</button></div>`;
+  $('#suivi-date').onchange = (e) => { location.hash = '#/bible/suivi/' + e.target.value; };
+  $('#suivi-periode').onchange = (e) => { sessionStorage.setItem('mw-suivi-periode', e.target.value); vueBibleSuivi(date); };
+  $('#suivi-debut-ok').onclick = async () => {
+    const v = $('#suivi-debut').value; if (!v) return;
+    if (!confirm(`Le jour 1 (Genèse 1) sera le ${dateLongue(v)}. Tout le programme sera décalé. Continuer ?`)) return;
+    const { error: e } = await sb.from('bible_reglages').update({ date_debut: v, modifie_le: new Date().toISOString() }).eq('id', 1);
+    if (e) return erreur(e);
+    toast('Date de début enregistrée'); vueBibleSuivi(date);
+  };
+}
+
+// Ligne fine sur l'Accueil : la lecture du jour (✓ quand elle est faite)
+async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-accueil')) {
+  if (!zone || !etat.session) return;
+  try {
+    await livresBible();
+    const auj = dateKin();
+    const [p, { data: lu }] = await Promise.all([programmeDuJour(auj), sb.from('bible_lectures').select('date_prevue').eq('profil_id', etat.session.user.id).eq('date_prevue', auj).maybeSingle()]);
+    if (!p || p.avant || !zone.isConnected) return;
+    zone.innerHTML = `<a class="ligne-ens-accueil ligne-bible ${lu ? 'fait' : ''}" href="#/bible${lu ? '' : '/jour/' + auj}"><span>📖</span><span class="lea-texte"><b>${lu ? '✓ Lecture du jour faite' : 'Lecture du jour'} :</b> ${esc(refPassage(p))}</span><span class="lea-fleche">›</span></a>`;
+  } catch (_) {}
+}

@@ -911,3 +911,58 @@ a.carte.lien-enseignements > span:last-child { font-size: 1.5em; flex: none; }
 .puce-fond { padding: 8px 14px; border-radius: 999px; border: 1px solid var(--ligne); background: var(--carte); color: var(--texte); font: inherit; cursor: pointer; }
 .puce-fond.choisi { background: var(--or); color: #1a1206; border-color: var(--or); font-weight: 600; }
 #btn-fond.fond-actif { background: color-mix(in srgb, var(--or) 22%, transparent); box-shadow: 0 0 0 2px var(--or) inset; }
+/* ---------- Bible ---------- */
+.tete-bible { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.tete-bible h1 { margin: 0; }
+.choix-trad { display: inline-flex; border: 1px solid var(--ligne); border-radius: 999px; overflow: hidden; }
+.choix-trad button { background: none; border: 0; padding: 6px 12px; color: var(--texte); font: inherit; font-size: .85em; cursor: pointer; }
+.choix-trad button.actif { background: var(--or); color: #1a1206; font-weight: 600; }
+.verset-jour blockquote { margin: 10px 0 6px; font-size: 1.15em; line-height: 1.5; font-style: italic; }
+.vj-ref { color: var(--or); font-weight: 600; }
+.meditation { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ligne); line-height: 1.55; }
+.meditation p { margin: 6px 0 0; }
+.programme-jour .pj-ref { font-size: 1.3em; font-weight: 700; margin: 6px 0 2px; }
+.programme-jour .pj-actions { margin-top: 12px; }
+.programme-jour.fait { border-color: color-mix(in srgb, var(--vert, #3aa76d) 60%, transparent); }
+.progression-bible { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; gap: 8px; }
+.progression-bible b { display: block; font-size: 1.4em; color: var(--or); }
+.sept-jours { display: flex; justify-content: space-between; margin-top: 14px; }
+.sept-jours a { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--ligne); color: var(--texte); text-decoration: none; font-size: .8em; text-transform: uppercase; }
+.sept-jours a.lu { background: var(--or); color: #1a1206; border-color: var(--or); font-weight: 700; }
+.liens-bible { display: grid; gap: 10px; margin-top: 4px; }
+.liens-bible .carte { text-decoration: none; color: var(--texte); font-weight: 600; }
+.texte-bible { line-height: 1.7; font-size: 1.05em; }
+.texte-bible .verset { margin: 0 0 6px; border-radius: 6px; padding: 2px 4px; transition: background .2s; }
+.texte-bible sup { color: var(--or); font-weight: 700; margin-right: 2px; }
+.texte-bible .verset.lu-voix { background: color-mix(in srgb, var(--or) 22%, transparent); }
+.bible-chap { margin: 18px 0 8px; color: var(--or); font-size: 1.05em; }
+.barre-ecoute { display: flex; align-items: center; gap: 10px; margin: 6px 0 12px; position: sticky; top: 64px; z-index: 2; }
+.fin-lecture { text-align: center; margin: 20px 0 30px; }
+.fin-lecture .lu-ok { color: var(--vert, #3aa76d); font-weight: 700; margin-bottom: 6px; }
+.livres-bible { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.puce-livre { padding: 7px 12px; border-radius: 999px; border: 1px solid var(--ligne); color: var(--texte); text-decoration: none; font-size: .9em; background: var(--carte); }
+.chapitres-bible { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 6px; }
+.chapitres-bible a { flex: none; min-width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; border: 1px solid var(--ligne); color: var(--texte); text-decoration: none; font-size: .9em; }
+.chapitres-bible a.actif { background: var(--or); color: #1a1206; border-color: var(--or); font-weight: 700; }
+.nav-chapitres { display: flex; justify-content: space-between; margin: 18px 0 30px; }
+.liste-programme { display: grid; gap: 6px; }
+.ligne-prog { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: var(--carte); border: 1px solid var(--ligne); color: var(--texte); text-decoration: none; }
+.ligne-prog .lp-j { width: 34px; text-align: center; font-weight: 700; color: var(--doux, #999); }
+.ligne-prog .lp-r { flex: 1; min-width: 0; }
+.ligne-prog .lp-e { width: 20px; text-align: center; color: var(--or); font-weight: 700; }
+.ligne-prog.lu { opacity: .75; } .ligne-prog.auj { border-color: var(--or); box-shadow: 0 0 0 1px var(--or) inset; }
+.ligne-prog.manque .lp-r { color: var(--doux, #999); }
+.filtres-suivi { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.chiffres-suivi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; text-align: center; }
+.chiffres-suivi > div { background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; padding: 10px; }
+.chiffres-suivi b { display: block; font-size: 1.4em; color: var(--or); }
+.chiffres-suivi span { font-size: .8em; color: var(--doux, #999); }
+.ligne-suivi { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--ligne); }
+.ligne-suivi > div:first-child { flex: 1; min-width: 0; }
+.ligne-suivi .ls-d { text-align: right; flex: none; }
+.ligne-suivi .ok { color: var(--vert, #3aa76d); font-weight: 700; }
+.jauge { height: 5px; background: var(--ligne); border-radius: 999px; margin-top: 6px; overflow: hidden; }
+.jauge span { display: block; height: 100%; background: var(--or); }
+.ligne-bible.fait b { color: var(--vert, #3aa76d); }
+#bible-musique { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--ligne); background: var(--carte); color: var(--texte); font: inherit; font-size: .85em; max-width: 190px; }
+.barre-ecoute { flex-wrap: wrap; background: var(--fond, transparent); padding: 4px 0; }
