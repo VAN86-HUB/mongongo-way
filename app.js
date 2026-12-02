@@ -4786,9 +4786,10 @@ function carteAnnonce(a, mienne = false, extra = {}) {
     <h3 style="margin:8px 0 4px">${esc(a.titre)}</h3>
     <div class="doux petit">${[a.prix != null ? `<b class="prix-annonce">${a.devise === 'CDF' ? fc(a.prix) : montant(a.prix, a.devise)}</b>` : '', a.lieu ? '📍 ' + esc(a.lieu) : '', momentPrecis(a.publie_le || a.cree_le)].filter(Boolean).join(' · ')}</div>
     <p class="annonce-texte">${texteRiche(a.description)}</p>
+    ${mienne && a.masque ? '<div class="badge" style="margin-bottom:6px">🙈 Masquée · visible par vous seul</div>' : ''}
     ${mienne ? `${a.statut === 'en_attente' ? '<div class="badge en_attente">En attente de validation</div>' : a.statut === 'refuse' ? `<div class="badge refuse">Refusée${a.motif_refus ? ' : ' + esc(a.motif_refus) : ''}</div>` : '<div class="badge publie">Publiée</div>'}
       ${CAT_CANDIDATURE.includes(a.categorie) && a.statut === 'publie' ? `<a class="btn plein petit" style="margin-top:10px" href="#/candidatures/${a.id}">📨 ${extra.nbCand ? `${extra.nbCand} dossier${extra.nbCand > 1 ? 's' : ''} reçu${extra.nbCand > 1 ? 's' : ''}` : 'Aucun dossier reçu pour le moment'}</a>` : ''}
-      <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" data-modif-annonce>✎ Modifier</button><button class="btn danger petit" data-suppr-annonce>🗑 Supprimer</button></div>`
+      <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" data-modif-annonce>✎ Modifier</button><button class="btn secondaire petit" data-masque-annonce>${a.masque ? '👁 Rendre visible' : '🙈 Masquer'}</button><button class="btn danger petit" data-suppr-annonce>🗑 Supprimer</button></div>`
       : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied"><button class="lien-bouton bouton-signaler" data-signaler-annonce="${a.id}" data-auteur="${a.auteur_id}" title="Signaler l'annonce" aria-label="Signaler">⚑</button>${avatar(a.profils?.nom_complet, a.profils?.photo_path, undefined, a.auteur_id)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}/annonce/${a.id}">✉ Contacter</a></div>` : ''}
   </article>`;
 }
@@ -4797,7 +4798,7 @@ async function vueAffaires(param) {
   if (param === 'carnet') return vueCarnet();
   chargement();
   const cat = CATEGORIES_AFFAIRES[param] ? param : 'tout';
-  let q = sb.from('annonces').select('*, profils!auteur_id(nom_complet, photo_path)').eq('statut', 'publie');
+  let q = sb.from('annonces').select('*, profils!auteur_id(nom_complet, photo_path)').eq('statut', 'publie').eq('masque', false);
   if (cat !== 'tout') q = q.eq('categorie', cat);
   const [{ data, error }, { data: mesCand }] = await Promise.all([q.order('publie_le', { ascending: false }).limit(200),
     sb.from('candidatures').select('annonce_id').eq('candidat_id', etat.session.user.id)]);
@@ -5000,6 +5001,11 @@ async function vueMesAnnonces() {
     const carte = e.target.closest('[data-annonce]'); if (!carte) return;
     const a = data.find((x) => x.id === carte.dataset.annonce);
     if (e.target.closest('[data-modif-annonce]')) return formulaireAnnonce(a);
+    if (e.target.closest('[data-masque-annonce]')) {
+      const { error: em } = await sb.rpc('changer_visibilite_annonce', { p_id: a.id, p_masque: !a.masque });
+      if (em) return erreur(em);
+      toast(a.masque ? '👁 Annonce de nouveau visible par tous.' : '🙈 Annonce masquée : vous seul la voyez.'); return vueMesAnnonces();
+    }
     if (e.target.closest('[data-suppr-annonce]')) {
       ouvrirModale(`<h2 style="margin-top:0">Supprimer cette annonce ?</h2><p class="doux">« ${esc(a.titre)} » sera définitivement supprimée.</p>
         <button class="btn danger plein" id="ok-suppr-annonce">Supprimer</button><button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
