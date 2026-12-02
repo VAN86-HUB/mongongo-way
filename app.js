@@ -3390,7 +3390,7 @@ async function vueFil(onglet = 'actualites') {
     (type === 'evenement'
       // Un événement disparaît à minuit, juste après sa date (il reste visible toute la journée de l'événement)
       ? sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), categories_billets(id, nom, prix, devise, ordre)').eq('type', type).gte('evt_date', debutDuJour().toISOString())
-      : sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), evenement:publications!evenement_id(evt_titre, evt_date, evt_lieu)').eq('type', type))
+      : sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), evenement:publications!evenement_id(evt_titre, evt_date, evt_lieu, image_path, images)').eq('type', type))
       .or(`statut.eq.publie,auteur_id.eq.${uid}`)
       .order(type === 'evenement' ? 'evt_date' : 'cree_le', { ascending: type === 'evenement' }).limit(200),
     sb.from('publication_jaimes').select('publication_id').eq('profil_id', uid),
@@ -3558,6 +3558,8 @@ async function vueFil(onglet = 'actualites') {
     const p = liste.find((x) => x.id === id);
     const ph = e.target.closest('[data-photo]');
     if (ph) return visionneuse(photosDe(p), Number(ph.dataset.photo));
+    const phe = e.target.closest('[data-photo-evt]');
+    if (phe) return visionneuse(photosDe(p.evenement), Number(phe.dataset.photoEvt));
     if (e.target.closest('[data-jaime]')) {
       if (p.statut !== 'publie') return toast('Disponible après validation.');
       const b = e.target.closest('[data-jaime]'); b.disabled = true;
@@ -3616,9 +3618,10 @@ function cartePublication(p, aimes) {
   const recit = p.evenement_id ? `<div class="pub-recit">📖 <b>Retour sur l'événement</b> · ${esc(p.evenement?.evt_titre || 'Événement')}${p.evenement?.evt_date ? ` · ${dateCourte(p.evenement.evt_date)}` : ''}${p.evenement?.evt_lieu ? ` · 📍 ${esc(p.evenement.evt_lieu)}` : ''}</div>` : '';
   return `<article class="carte pub ${p.anniversaire_de ? 'carte-anniv' : ''} ${p.evenement_id ? 'carte-recit' : ''}" data-pub="${p.id}">
     ${anniv}${recit}
+    ${p.evenement_id ? photosEvenementRecit(p) : ''}
     ${enteteAuteur(p)}
     ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
-    ${galerie(p)}
+    ${p.evenement_id ? galerieComplete(p) : galerie(p)}
     ${piedReactions(p, aimes)}
   </article>`;
 }
@@ -3894,6 +3897,18 @@ function selecteurPhotos(input, zone) {
 }
 
 // Affichage en mosaïque (1, 2, 3, 4 et plus)
+// Retour sur un événement : les photos publiées avec l'événement, en haut
+function photosEvenementRecit(p) {
+  const ph = photosDe(p.evenement); if (!ph.length) return '';
+  if (ph.length === 1) return `<img class="pub-image recit-affiche" data-photo-evt="0" src="${esc(urlImagePub(ph[0]))}" alt="" loading="lazy">`;
+  return `<div class="galerie-complete recit-affiches">${ph.map((x, i) => `<div class="g-case" data-photo-evt="${i}"><img src="${esc(urlImagePub(x))}" alt="" loading="lazy"></div>`).join('')}</div>`;
+}
+// Retour sur un événement : toutes les photos visibles (pas de « +6 »)
+function galerieComplete(p) {
+  const ph = photosDe(p); if (!ph.length) return '';
+  if (ph.length === 1) return galerie(p);
+  return `<div class="galerie-complete">${ph.map((x, i) => `<div class="g-case" data-photo="${i}"><img src="${esc(urlImagePub(x))}" alt="" loading="lazy"></div>`).join('')}</div>`;
+}
 function galerie(p) {
   const ph = photosDe(p);
   if (!ph.length) return '';
@@ -5183,7 +5198,7 @@ async function vueMembre(id) {
     sb.from('profils_pro').select('profil_id, titre').eq('profil_id', id).maybeSingle(),
     sb.rpc('compteurs_priorites', { p: id }),
     sb.from('priorites').select('profil_id, cible_id, cree_le, choisi:profils!cible_id(id, nom_complet, photo_path), choisit:profils!profil_id(id, nom_complet, photo_path)').or(moi ? `profil_id.eq.${uid},cible_id.eq.${uid}` : `and(profil_id.eq.${uid},cible_id.eq.${id}),and(profil_id.eq.${id},cible_id.eq.${uid})`),
-    sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), categories_billets(id, nom, prix, devise, ordre), evenement:publications!evenement_id(evt_titre, evt_date, evt_lieu)').eq('auteur_id', id).in('type', ['message', 'evenement']).order('cree_le', { ascending: false }).limit(100),
+    sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), categories_billets(id, nom, prix, devise, ordre), evenement:publications!evenement_id(evt_titre, evt_date, evt_lieu, image_path, images)').eq('auteur_id', id).in('type', ['message', 'evenement']).order('cree_le', { ascending: false }).limit(100),
     sb.from('directs').select('id, titre, statut, debut_prevu, demarre_le, cree_le').eq('cree_par', id).order('cree_le', { ascending: false }).limit(30),
     sb.from('publication_jaimes').select('publication_id').eq('profil_id', uid)
   ]);
@@ -5267,6 +5282,8 @@ async function vueMembre(id) {
     const x = (pubs || []).find((y) => y.id === carte.dataset.pub); if (!x) return;
     const ph = e.target.closest('[data-photo]');
     if (ph) return visionneuse(photosDe(x), Number(ph.dataset.photo));
+    const phe = e.target.closest('[data-photo-evt]');
+    if (phe) return visionneuse(photosDe(x.evenement), Number(phe.dataset.photoEvt));
     if (e.target.closest('[data-billet]')) return ouvrirBillet(x);
     if (e.target.closest('[data-jaime]')) {
       if (x.statut !== 'publie') return toast('Disponible après validation.');
