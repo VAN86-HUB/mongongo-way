@@ -907,3 +907,7 @@ a.carte.lien-enseignements > span:last-child { font-size: 1.5em; flex: none; }
 .actions-hasard { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 12px; }
 .lecteur-mode { cursor: pointer; padding: 1px 6px; border-radius: 999px; border: 1px solid transparent; }
 .lecteur-mode.actif { border-color: color-mix(in srgb, var(--or) 50%, transparent); background: color-mix(in srgb, var(--or) 12%, transparent); }
+.styles-fond { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.puce-fond { padding: 8px 14px; border-radius: 999px; border: 1px solid var(--ligne); background: var(--carte); color: var(--texte); font: inherit; cursor: pointer; }
+.puce-fond.choisi { background: var(--or); color: #1a1206; border-color: var(--or); font-weight: 600; }
+#btn-fond.fond-actif { background: color-mix(in srgb, var(--or) 22%, transparent); box-shadow: 0 0 0 2px var(--or) inset; }

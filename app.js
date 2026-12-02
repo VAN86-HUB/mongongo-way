@@ -6603,3 +6603,129 @@ sb.auth.onAuthStateChange((evenement, session) => {
   setTimeout(fermer, duree + 3000);
   ouv.addEventListener('click', () => { if (performance.now() - debut > duree) fermer(); });
 })();
+
+// ───────────── Musique de fond : webradios chrétiennes par style, sans lecteur visible ─────────────
+// La personne choisit un style ; l'application cherche une radio chrétienne qui marche dans l'annuaire libre
+// Radio Browser. La radio décide de l'ordre des chansons. Elle se coupe dès qu'un titre ou un clip de
+// MongongoWay joue, puis reprend quand il s'arrête.
+const STYLES_FOND = [
+  { id: 'gospel', nom: 'Gospel', q: [{ tagList: 'gospel' }, { tag: 'gospel' }] },
+  { id: 'rnb', nom: 'R&B', q: [{ tagList: 'christian,r&b' }, { tagList: 'gospel,rnb' }, { tagList: 'christian,rnb' }, { tag: 'urban gospel' }, { tagList: 'gospel,soul' }] },
+  { id: 'pop', nom: 'Pop', q: [{ tagList: 'christian,pop' }, { tag: 'christian pop' }, { tag: 'ccm' }, { tag: 'christian contemporary' }] },
+  { id: 'slow', nom: 'Slow', q: [{ tagList: 'christian,soft' }, { tagList: 'christian,worship' }, { tag: 'worship' }, { tag: 'louange' }] },
+  { id: 'reggae', nom: 'Reggae', q: [{ tagList: 'christian,reggae' }, { tagList: 'gospel,reggae' }, { tag: 'gospel reggae' }] },
+  { id: 'jazz', nom: 'Jazz', q: [{ tagList: 'gospel,jazz' }, { tagList: 'christian,jazz' }] },
+  { id: 'rock', nom: 'Rock', q: [{ tagList: 'christian,rock' }, { tag: 'christian rock' }] },
+  { id: 'coupe-decale', nom: 'Coupé-décalé', q: [{ tagList: 'gospel,coupe decale' }, { tagList: 'gospel', countrycode: 'CI' }, { tagList: 'christian', countrycode: 'CI' }, { tagList: 'gospel,african' }] },
+  { id: 'zouk', nom: 'Zouk', q: [{ tagList: 'gospel,zouk' }, { tagList: 'christian,zouk' }, { tagList: 'gospel', countrycode: 'HT' }, { tagList: 'gospel', countrycode: 'GP' }, { tagList: 'gospel', countrycode: 'MQ' }] },
+  { id: 'instrumental', nom: 'Instrumental', q: [{ tagList: 'christian,instrumental' }, { tagList: 'gospel,instrumental' }, { tag: 'instrumental worship' }, { tag: 'christian instrumental' }, { tagList: 'worship,instrumental' }, { tagList: 'christian,piano' }] },
+  { id: 'rumba', nom: 'Rumba', q: [{ tagList: 'gospel,rumba' }, { tagList: 'gospel', countrycode: 'CD' }, { tagList: 'christian', countrycode: 'CD' }, { tagList: 'gospel', countrycode: 'CG' }, { tagList: 'gospel,african' }] },
+];
+const SERVEURS_RADIO = ['https://de1.api.radio-browser.info', 'https://nl1.api.radio-browser.info', 'https://at1.api.radio-browser.info', 'https://all.api.radio-browser.info'];
+const fond = { audio: null, style: null, actif: false, stations: [], i: 0, enPause: false, essai: null, genre: 0, radio: null };
+try { const r = JSON.parse(localStorage.getItem('mw-fond') || '{}'); fond.actif = !!r.actif; fond.style = r.style || null; } catch (_) {}
+const sauverFond = () => { try { localStorage.setItem('mw-fond', JSON.stringify({ actif: fond.actif, style: fond.style })); } catch (_) {} };
+
+async function apiRadio(chemin) {
+  for (const s of SERVEURS_RADIO) {
+    try {
+      const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 8000);
+      const r = await fetch(s + chemin, { signal: ctrl.signal }); clearTimeout(t);
+      if (r.ok) return await r.json();
+    } catch (_) { /* serveur suivant */ }
+  }
+  return null;
+}
+async function stationsDuStyle(st) {
+  const vues = new Set(); const liste = [];
+  for (const q of [...st.q, { tagList: 'gospel' }]) {
+    const p = new URLSearchParams({ ...q, hidebroken: 'true', is_https: 'true', order: 'votes', reverse: 'true', limit: '25' });
+    const r = await apiRadio('/json/stations/search?' + p);
+    for (const s of r || []) {
+      const url = s.url_resolved || s.url || '';
+      if (!/^https:\/\//.test(url) || vues.has(url) || (s.lastcheckok === 0)) continue;
+      if (s.codec && !/mp3|aac|ogg|opus/i.test(s.codec)) continue;
+      vues.add(url); liste.push({ nom: s.name, url, uuid: s.stationuuid, general: !st.q.includes(q) });
+    }
+    if (liste.filter((x) => !x.general).length >= 6) break;
+  }
+  return liste;
+}
+function majBoutonFond() {
+  const b = $('#btn-fond'); if (!b) return;
+  b.classList.toggle('fond-actif', fond.actif);
+  b.title = fond.actif ? `Musique de fond : ${STYLES_FOND.find((s) => s.id === fond.style)?.nom || ''}` : 'Musique de fond';
+}
+function arreterAudioFond() {
+  clearTimeout(fond.essai);
+  if (fond.audio) { fond.audio.onplaying = fond.audio.onerror = fond.audio.onended = fond.audio.onstalled = null; fond.audio.pause(); fond.audio.removeAttribute('src'); fond.audio.load(); }
+  fond.audio = null;
+}
+function essayerStation(g) {
+  if (g !== fond.genre || !fond.actif) return;
+  arreterAudioFond();
+  const s = fond.stations[fond.i];
+  if (!s) { fond.radio = null; return toast('Aucune radio disponible pour ce style en ce moment. Réessayez plus tard.', true); }
+  const a = new Audio(); a.preload = 'none'; a.volume = 0.6; a.dataset.fond = '1';
+  fond.audio = a; fond.radio = s;
+  let fini = false; // une seule bascule par radio (l'erreur et le refus de lecture arrivent parfois tous les deux)
+  const suivante = () => { if (fini || g !== fond.genre || fond.audio !== a) return; fini = true; fond.i++; essayerStation(g); };
+  a.onerror = suivante; a.onended = suivante;
+  a.onplaying = () => { clearTimeout(fond.essai); apiRadio('/json/url/' + s.uuid); };
+  fond.essai = setTimeout(() => { if (a.paused || a.readyState < 2) suivante(); }, 15000);
+  a.src = s.url;
+  if (!fond.enPause) a.play().catch((e) => { if (e?.name === 'NotAllowedError') { clearTimeout(fond.essai); attendreGeste(); } else suivante(); });
+}
+function attendreGeste() {
+  const go = () => { document.removeEventListener('pointerdown', go, true); if (fond.actif && fond.audio && !fond.enPause) fond.audio.play().catch(() => {}); };
+  document.addEventListener('pointerdown', go, true);
+}
+async function demarrerFond(styleId) {
+  const st = STYLES_FOND.find((s) => s.id === styleId); if (!st) return;
+  fond.genre++; const g = fond.genre;
+  arreterAudioFond(); fond.style = st.id; fond.actif = true; sauverFond(); majBoutonFond();
+  fond.stations = await stationsDuStyle(st); fond.i = 0;
+  if (g !== fond.genre) return;
+  if (!fond.stations.length) { toast('Impossible de joindre les radios. Vérifiez votre connexion Internet.', true); return; }
+  if (fond.stations[0].general) toast(`Pas encore de radio chrétienne « ${st.nom} » : une radio gospel joue à la place.`);
+  fond.enPause = !!mediaMongongoEnCours();
+  essayerStation(g);
+}
+function couperFond() { fond.genre++; fond.actif = false; sauverFond(); arreterAudioFond(); fond.radio = null; majBoutonFond(); }
+// Un titre ou un clip de MongongoWay joue → la musique de fond s'arrête ; elle reprend quand il s'arrête.
+const mediaMongongoEnCours = () => [...document.querySelectorAll('audio, video')].some((m) => !m.dataset.fond && !m.paused && !m.ended && !m.muted);
+document.addEventListener('play', (e) => {
+  if (e.target?.dataset?.fond) return;
+  fond.enPause = true; fond.audio?.pause();
+}, true);
+const reprendreFond = (e) => {
+  if (e.target?.dataset?.fond) return;
+  setTimeout(() => {
+    if (!fond.actif || mediaMongongoEnCours()) return;
+    fond.enPause = false;
+    if (fond.audio) { fond.audio.src = fond.radio?.url || fond.audio.src; fond.audio.play().catch(() => attendreGeste()); }
+  }, 600);
+};
+document.addEventListener('pause', reprendreFond, true);
+document.addEventListener('ended', reprendreFond, true);
+
+function modaleFond() {
+  const actuel = fond.actif ? fond.style : null;
+  ouvrirModale(`<h3>🎵 Musique de fond</h3>
+    <p class="doux petit">Musique chrétienne (français et anglais) diffusée par des radios Internet. Elle joue pendant que vous êtes dans l'application, sans lecteur à l'écran. Elle s'arrête quand vous écoutez une chanson ou un clip de MongongoWay, puis reprend ensuite.</p>
+    <div class="styles-fond">${STYLES_FOND.map((s) => `<button class="puce-fond${s.id === actuel ? ' choisi' : ''}" data-style-fond="${s.id}">${s.nom}</button>`).join('')}</div>
+    ${fond.actif && fond.radio ? `<p class="doux petit" style="margin-top:10px">En ce moment : ${esc(fond.radio.nom)}</p>` : ''}
+    <div style="display:flex;gap:8px;margin-top:14px">
+      ${fond.actif ? '<button class="btn secondaire" id="fond-couper">⏹ Couper la musique</button>' : ''}
+      <button class="btn plein" data-fermer>Fermer</button></div>`);
+  $('#modale-boite').querySelectorAll('[data-style-fond]').forEach((b) => b.onclick = () => {
+    $('#modale-boite').querySelectorAll('.puce-fond').forEach((x) => x.classList.toggle('choisi', x === b));
+    demarrerFond(b.dataset.styleFond);
+    toast(`🎵 Musique de fond : ${b.textContent}`);
+    setTimeout(fermerModale, 400);
+  });
+  $('#fond-couper')?.addEventListener('click', () => { couperFond(); fermerModale(); toast('Musique de fond coupée'); });
+}
+$('#btn-fond')?.addEventListener('click', modaleFond);
+majBoutonFond();
+if (fond.actif && fond.style) demarrerFond(fond.style);
