@@ -6164,6 +6164,7 @@ async function vueNotifications() {
     if (n.genre === 'direct' && n.direct_id) { location.hash = `#/direct/${n.direct_id}`; return; }
     if (n.genre === 'appel' && n.acteur_id) { location.hash = `#/messages/${n.acteur_id}`; return; }
     if (n.genre === 'abonnement' || n.genre === 'echeance') { location.hash = '#/formules'; return; }
+    if (n.genre === 'bible') { location.hash = '#/bible/jour'; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
@@ -6940,12 +6941,25 @@ async function vueBible(sous) {
       </div>
       <div class="sept-jours">${[6, 5, 4, 3, 2, 1, 0].map((k) => { const d = dateKin(new Date(Date.now() - k * 864e5)); const l = lectures.find((x) => x.date_prevue === d); return `<a href="#/bible/jour/${d}" class="${l ? 'lu' : ''}" title="${esc(dateLongue(d))}">${new Date(d + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'narrow' })}</a>`; }).join('')}</div>
     </section>
+    <div class="carte rappel-bible"><label>🔔 Rappel quotidien si je n'ai pas encore lu
+      <select id="rappel-bible"><option value="off">Désactivé</option>${Array.from({ length: 18 }, (_, i) => i + 5).map((h) => `<option value="${h}">à ${h} h</option>`).join('')}</select></label></div>
     <div class="liens-bible">
       <a class="carte" href="#/bible/lire">📚 Lire la Bible<br><span class="doux petit">Genèse → Apocalypse, chapitre par chapitre</span></a>
       <a class="carte" href="#/bible/programme">🗓 Le programme<br><span class="doux petit">les 365 lectures et ce que j'ai lu</span></a>
       ${estAdmin() ? '<a class="carte" href="#/bible/suivi">👥 Suivi des lecteurs<br><span class="doux petit">qui a lu, qui n\'a pas lu</span></a>' : ''}
     </div>`;
   brancherTraduction(() => vueBible());
+  (async () => {
+    const [{ data: mr }, { data: rg }] = await Promise.all([sb.from('bible_rappels').select('actif, heure').eq('profil_id', etat.session.user.id).maybeSingle(), sb.from('bible_reglages').select('heure_rappel').eq('id', 1).maybeSingle()]);
+    const sel = $('#rappel-bible'); if (!sel) return;
+    sel.value = mr && !mr.actif ? 'off' : String(mr?.heure || rg?.heure_rappel || 19);
+    sel.onchange = async () => {
+      const off = sel.value === 'off';
+      const { error } = await sb.from('bible_rappels').upsert({ profil_id: etat.session.user.id, actif: !off, heure: off ? null : +sel.value, modifie_le: new Date().toISOString() });
+      if (error) return erreur(error);
+      toast(off ? 'Rappel désactivé' : `🔔 Rappel à ${sel.value} h, si la lecture du jour n'est pas faite`);
+    };
+  })();
   $('#ecrire-meditation')?.addEventListener('click', () => {
     ouvrirModale(`<h3>Méditation du ${esc(dateLongue(auj))}</h3>
       <label>Verset (ex. : Jean 3:16 ou Psaumes 23:1-4)<input id="med-ref" value="${esc(med?.reference || '')}" placeholder="Jean 3:16"></label>
@@ -7047,7 +7061,7 @@ async function vueBibleSuivi(date) {
   if (!estAdmin()) { location.hash = '#/bible'; return; }
   const auj = dateKin(); date = date && date <= auj ? date : auj;
   let periode = +(sessionStorage.getItem('mw-suivi-periode') || 30);
-  const [{ data, error }, p, { data: reg }] = await Promise.all([sb.rpc('suivi_lecture_bible', { p_date: date, p_jours: periode }), programmeDuJour(date), sb.from('bible_reglages').select('date_debut').eq('id', 1).maybeSingle()]);
+  const [{ data, error }, p, { data: reg }] = await Promise.all([sb.rpc('suivi_lecture_bible', { p_date: date, p_jours: periode }), programmeDuJour(date), sb.from('bible_reglages').select('date_debut, heure_rappel').eq('id', 1).maybeSingle()]);
   if (error) throw error;
   const ont = data.filter((m) => m.lu_ce_jour).sort((a, b) => new Date(a.lu_le) - new Date(b.lu_le));
   const pas = data.filter((m) => !m.lu_ce_jour).sort((a, b) => a.jours_lus - b.jours_lus || a.nom.localeCompare(b.nom, 'fr'));
@@ -7066,7 +7080,14 @@ async function vueBibleSuivi(date) {
     <h3>✓ Ont lu (${ont.length})</h3>${ont.map(ligne).join('') || '<p class="doux">Personne pour le moment.</p>'}
     <h3>✗ N'ont pas lu (${pas.length}) <span class="doux petit">· ceux qui lisent le moins en premier</span></h3>${pas.map(ligne).join('') || '<p class="doux">Tout le monde a lu 🎉</p>'}
     <div class="carte" style="margin-top:18px"><b>Début du programme</b><p class="doux petit">Jour 1 (Genèse 1) : ${esc(dateLongue(reg.date_debut))}. Changer cette date décale tout le programme.</p>
-      <input type="date" id="suivi-debut" value="${reg.date_debut}"> <button class="btn secondaire petit" id="suivi-debut-ok">Enregistrer</button></div>`;
+      <input type="date" id="suivi-debut" value="${reg.date_debut}"> <button class="btn secondaire petit" id="suivi-debut-ok">Enregistrer</button></div>
+    <div class="carte"><b>🔔 Rappel quotidien</b><p class="doux petit">Heure par défaut du rappel envoyé à ceux qui n'ont pas encore lu (chaque membre peut choisir la sienne ou le désactiver).</p>
+      <select id="suivi-heure">${Array.from({ length: 18 }, (_, i) => i + 5).map((h) => `<option value="${h}" ${h === reg.heure_rappel ? 'selected' : ''}>${h} h</option>`).join('')}</select></div>`;
+  $('#suivi-heure').onchange = async (e) => {
+    const { error: er } = await sb.from('bible_reglages').update({ heure_rappel: +e.target.value, modifie_le: new Date().toISOString() }).eq('id', 1);
+    if (er) return erreur(er);
+    toast(`Rappel par défaut : ${e.target.value} h`);
+  };
   $('#suivi-date').onchange = (e) => { location.hash = '#/bible/suivi/' + e.target.value; };
   $('#suivi-periode').onchange = (e) => { sessionStorage.setItem('mw-suivi-periode', e.target.value); vueBibleSuivi(date); };
   $('#suivi-debut-ok').onclick = async () => {
