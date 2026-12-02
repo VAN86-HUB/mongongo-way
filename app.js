@@ -2493,6 +2493,62 @@ async function listeNominativeAdmin(genre, artistesValides) {
     else if (l.onglet) { fermerModale(); vueAdmin(l.onglet); }
   };
 }
+// ---------- Qui est en ligne + historique des connexions (administrateur) ----------
+function dureeSeance(debut, fin) {
+  const min = Math.max(1, Math.round((new Date(fin) - new Date(debut)) / 60000));
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60), r = min % 60;
+  return r ? `${h} h ${String(r).padStart(2, '0')}` : `${h} h`;
+}
+const heureCourte = (d) => new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+async function fenetreEnLigne() {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.rpc('membres_en_ligne');
+  if (error) { fermerModale(); return erreur(error); }
+  const l = data || [], moi = etat.session?.user.id;
+  ouvrirModale(`
+    <h2 style="margin-top:0"><span class="en-ligne">●</span> En ligne maintenant (${l.length})</h2>
+    <p class="doux petit">Personnes actives dans l'application depuis moins de 3 minutes. Touchez un nom pour voir son historique.</p>
+    <div class="liste-nominative" id="liste-en-ligne">${l.map((m) => `
+      <button class="ligne-priorite" data-hist="${m.id}">${avatar(m.nom_complet, m.photo_path)}
+        <span style="flex:1;min-width:0"><b>${esc(m.nom_complet || 'Sans nom')}</b>${m.id === moi ? ' <span class="doux petit">(vous)</span>' : ''}
+          <div class="doux petit">${m.role === 'admin' ? 'Administrateur' : m.nom_artiste ? 'Artiste « ' + esc(m.nom_artiste) + ' »' : 'Croyant'}${m.en_ligne_depuis ? ' · connecté depuis ' + heureCourte(m.en_ligne_depuis) + ' (' + dureeSeance(m.en_ligne_depuis, m.vu_le) + ')' : ''}</div></span>
+        <span class="doux">›</span></button>`).join('') || '<p class="doux petit">Personne n\'est en ligne en ce moment.</p>'}</div>
+    <button class="btn plein" style="margin-top:12px" id="btn-hist-tous">🕘 Historique des connexions (7 derniers jours)</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Fermer</button>`);
+  $('#liste-en-ligne').onclick = (e) => { const b = e.target.closest('[data-hist]'); if (b) fenetreHistorique(b.dataset.hist, l.find((x) => x.id === b.dataset.hist)?.nom_complet); };
+  $('#btn-hist-tous').onclick = () => fenetreHistorique(null);
+}
+async function fenetreHistorique(profilId, nom, jours = profilId ? 30 : 7) {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.rpc('historique_connexions', { p_profil: profilId, p_jours: jours });
+  if (error) { fermerModale(); return erreur(error); }
+  const l = data || [];
+  const parJour = new Map();
+  l.forEach((c) => { const k = new Date(c.debut).toDateString(); if (!parJour.has(k)) parJour.set(k, []); parJour.get(k).push(c); });
+  const titreJour = (k) => { const d = new Date(k), auj = new Date().toDateString(), hier = new Date(Date.now() - 864e5).toDateString();
+    return k === auj ? 'Aujourd\'hui' : k === hier ? 'Hier' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); };
+  const nbPers = new Set(l.map((c) => c.profil_id)).size;
+  ouvrirModale(`
+    <h2 style="margin-top:0">🕘 ${profilId ? 'Connexions de ' + esc(nom || 'ce membre') : 'Historique des connexions'}</h2>
+    <p class="doux petit">${jours} derniers jours · ${l.length} connexion${l.length > 1 ? 's' : ''}${profilId ? '' : ' · ' + nbPers + ' personne' + (nbPers > 1 ? 's' : '')}. Une connexion = une période d'utilisation sans pause de plus de 5 minutes.</p>
+    ${!profilId && l.length > 8 ? '<input id="filtre-hist" placeholder="🔎 Rechercher un nom…" style="margin-bottom:10px">' : ''}
+    <div class="liste-nominative" id="liste-hist">${[...parJour].map(([k, cs]) => `
+      <h3 class="jour-hist">${titreJour(k)}</h3>
+      ${cs.map((c) => `<${profilId ? 'div' : 'button'} class="ligne-priorite" data-p="${c.profil_id}" data-cle="${esc(sansAccent(c.nom_complet))}">
+        <span style="flex:1;min-width:0">${profilId ? '' : `<b>${esc(c.nom_complet || 'Sans nom')}</b>`}
+          <div class="${profilId ? '' : 'doux petit'}">${heureCourte(c.debut)} → ${estEnLigne(c.fin) ? '<span class="en-ligne">en ligne</span>' : heureCourte(c.fin)} · ${dureeSeance(c.debut, c.fin)}</div></span>
+        ${profilId ? '' : '<span class="doux">›</span>'}</${profilId ? 'div' : 'button'}>`).join('')}`).join('') || '<p class="doux petit">Aucune connexion enregistrée sur cette période.</p>'}</div>
+    ${profilId && jours < 120 ? '<button class="btn secondaire plein" style="margin-top:12px" id="hist-plus">Voir 120 jours</button>' : ''}
+    <button class="btn secondaire plein" style="margin-top:10px" id="hist-retour">‹ Retour à « En ligne »</button>`);
+  $('#filtre-hist')?.addEventListener('input', (e) => {
+    const q = sansAccent(e.target.value.trim());
+    $$('#liste-hist [data-cle]').forEach((x) => { x.style.display = x.dataset.cle.includes(q) ? '' : 'none'; });
+  });
+  if (!profilId) $('#liste-hist').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) fenetreHistorique(b.dataset.p, l.find((c) => c.profil_id === b.dataset.p)?.nom_complet); };
+  $('#hist-plus')?.addEventListener('click', () => fenetreHistorique(profilId, nom, 120));
+  $('#hist-retour').onclick = () => fenetreEnLigne();
+}
 async function vueAdmin(onglet = 'artistes') {
   if (!estAdmin()) { location.hash = '#/profil'; return; }
   chargement();
@@ -2513,11 +2569,13 @@ async function vueAdmin(onglet = 'artistes') {
     sb.from('paiements').select('*', { count: 'exact', head: true }).eq('statut', 'en_attente')
   ]);
   const recAttente = (recruteursTous || []).filter((r) => r.statut === 'en_attente');
+  const { data: enLigneMaint } = await sb.rpc('membres_en_ligne');
 
   vue.innerHTML = `
     <h1>Administration</h1>
     <div id="zone-notif"></div>
     <div class="chiffres">
+      <button class="chiffre cliquable chiffre-en-ligne" id="btn-en-ligne"><b><span class="point-vert">●</span> ${enLigneMaint?.length ?? 0}</b><span>en ligne maintenant · noms et historique ›</span></button>
       <button class="chiffre cliquable" data-liste="membres"><b>${nbMembres ?? 0}</b><span>membres inscrits ›</span></button>
       <button class="chiffre cliquable" data-liste="artistes"><b>${artistesValides?.length ?? 0}</b><span>artistes ›</span></button>
       <button class="chiffre cliquable" data-liste="titres"><b>${nbPublies ?? 0}</b><span>titres publiés ›</span></button>
@@ -2540,6 +2598,7 @@ async function vueAdmin(onglet = 'artistes') {
     <div id="admin-contenu" style="margin-top:14px"></div>`;
   $$('.onglets button').forEach((b) => b.onclick = () => vueAdmin(b.dataset.o));
   $$('[data-liste]').forEach((b) => b.onclick = () => listeNominativeAdmin(b.dataset.liste, artistesValides || []));
+  $('#btn-en-ligne').onclick = () => fenetreEnLigne();
   carteNotifications($('#zone-notif'));
   majAlertesAdmin();
   const zone = $('#admin-contenu');

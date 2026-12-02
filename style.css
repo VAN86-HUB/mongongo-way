@@ -968,3 +968,10 @@ a.carte.lien-enseignements > span:last-child { font-size: 1.5em; flex: none; }
 .barre-ecoute { flex-wrap: wrap; background: var(--fond, transparent); padding: 4px 0; }
 .rappel-bible label { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: .92em; }
 .rappel-bible select, #suivi-heure { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--ligne); background: var(--carte); color: var(--texte); font: inherit; }
+
+/* v86 : en ligne + historique des connexions */
+.chiffre-en-ligne { grid-column: 1 / -1; border-color: var(--vert); }
+.chiffre-en-ligne b { color: var(--vert); }
+.point-vert { animation: pulsation 2s ease-in-out infinite; display: inline-block; }
+@keyframes pulsation { 50% { opacity: .35; } }
+.jour-hist { font-size: 14px; color: var(--or); margin: 14px 0 4px; text-transform: capitalize; }
