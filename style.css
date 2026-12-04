@@ -1039,3 +1039,11 @@ button.ligne-stat.actif { border-color: var(--or); box-shadow: 0 0 0 1px var(--o
 button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); font: inherit; background: none; border: 0; padding: 0; }
 .stats-art button.noms-lecteurs.carte { background: var(--carte); border: 1px solid var(--or); padding: 14px; width: 100%; }
 .noms-lecteurs small { color: var(--or) !important; }
+
+/* « J'aime » : le cœur aime, le nombre montre qui a aimé */
+.groupe-jaime { display: inline-flex; }
+.pub-actions .groupe-jaime [data-jaime] { border-radius: 999px 0 0 999px; border-right: 0; padding-right: 10px; }
+.pub-actions .groupe-jaime [data-qui-aime] { border-radius: 0 999px 999px 0; padding-left: 10px; min-width: 40px; text-decoration: underline dotted; text-underline-offset: 3px; }
+.liste-qui-aime { max-height: 60vh; overflow-y: auto; }
+.ligne-qui-aime { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--ligne); color: inherit; text-decoration: none; }
+.modale.au-dessus { z-index: 9600; }

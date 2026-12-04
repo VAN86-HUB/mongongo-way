@@ -3692,8 +3692,9 @@ async function vueFil(onglet = 'actualites') {
       b.disabled = false;
       if (r.error) return erreur(r.error);
       if (aimes.has(id)) { aimes.delete(id); p.nb_jaime = Math.max(0, p.nb_jaime - 1); } else { aimes.add(id); p.nb_jaime++; }
-      b.innerHTML = `${aimes.has(id) ? '<span class="aime">♥</span>' : '♡'} ${p.nb_jaime}`;
+      majJaime(carte, aimes.has(id), p.nb_jaime);
     }
+    if (e.target.closest('[data-qui-aime]')) return quiAime(p);
     if (e.target.closest('[data-com]')) {
       if (p.statut !== 'publie') return toast('Disponible après validation.');
       const zone = $('.zone-com', carte);
@@ -3732,10 +3733,33 @@ function badgeStatutPub(p) {
 }
 function piedReactions(p, aimes) {
   return `<div class="pub-actions">
-      <button class="btn secondaire petit" data-jaime>${aimes.has(p.id) ? '<span class="aime">♥</span>' : '♡'} ${p.nb_jaime}</button>
+      <span class="groupe-jaime"><button class="btn secondaire petit" data-jaime title="J'aime">${aimes.has(p.id) ? '<span class="aime">♥</span>' : '♡'}</button><button class="btn secondaire petit" data-qui-aime title="Voir qui a aimé">${p.nb_jaime}</button></span>
       <button class="btn secondaire petit" data-com>💬 ${p.nb_commentaires}</button>
     </div>
     <div class="zone-com cache"></div>`;
+}
+// Met à jour le cœur et le nombre de « j'aime » d'une carte
+function majJaime(carte, aime, nb) {
+  const c = carte.querySelector('[data-jaime]'), n = carte.querySelector('[data-qui-aime]');
+  if (c) c.innerHTML = aime ? '<span class="aime">♥</span>' : '♡';
+  if (n) n.textContent = nb;
+}
+// Tout le monde peut voir qui a aimé une publication (le plus récent en haut)
+async function quiAime(p) {
+  if (!p.nb_jaime) return toast('Personne n\'a encore aimé cette publication.');
+  $('#modale').classList.toggle('au-dessus', !!$('#lecteur-videos'));   // au-dessus du lecteur vidéo plein écran
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.from('publication_jaimes').select('profil_id, cree_le, profils!profil_id(nom_complet, photo_path)')
+    .eq('publication_id', p.id).order('cree_le', { ascending: false });
+  if (error) { fermerModale(); return erreur(error); }
+  const l = (data || []).filter((x) => !mesBlocages.has(x.profil_id));
+  ouvrirModale(`<h2 style="margin-top:0"><span class="aime">♥</span> Ont aimé</h2>
+    <p class="doux petit">${l.length} personne${l.length > 1 ? 's' : ''}</p>
+    <div class="liste-qui-aime">${l.map((x) => `<a class="ligne-qui-aime" href="#/membre/${x.profil_id}" data-fermer>
+      ${avatar(x.profils?.nom_complet, x.profils?.photo_path)}
+      <div style="flex:1;min-width:0"><b>${esc(x.profils?.nom_complet || 'Membre')}</b>${x.profil_id === etat.session?.user.id ? ' <span class="doux petit">(vous)</span>' : ''}
+        <div class="doux petit">${momentPrecis(x.cree_le)}</div></div></a>`).join('') || '<p class="doux">Personne pour le moment.</p>'}</div>
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
 }
 function cartePublication(p, aimes) {
   const anniv = p.anniversaire_de ? `<div class="pub-anniv">🎂 <b>Anniversaire</b> · ${dateCourte(p.anniversaire_jour)}</div>` : '';
@@ -5425,8 +5449,9 @@ async function vueMembre(id) {
       b.disabled = false;
       if (r.error) return erreur(r.error);
       if (aimes.has(x.id)) { aimes.delete(x.id); x.nb_jaime = Math.max(0, x.nb_jaime - 1); } else { aimes.add(x.id); x.nb_jaime++; }
-      b.innerHTML = `${aimes.has(x.id) ? '<span class="aime">♥</span>' : '♡'} ${x.nb_jaime}`;
+      majJaime(carte, aimes.has(x.id), x.nb_jaime);
     }
+    if (e.target.closest('[data-qui-aime]')) return quiAime(x);
     if (e.target.closest('[data-com]')) {
       if (x.statut !== 'publie') return toast('Disponible après validation.');
       const zone = $('.zone-com', carte);
@@ -7511,7 +7536,7 @@ async function afficherVideoPlein(p) {
     <button class="lv-fermer" title="Retour au fil">✕</button>
     <div class="lv-infos"><b>${esc(p.profils?.nom_complet || 'Membre')}</b>${p.texte ? `<div class="lv-texte">${texteRiche(p.texte)}</div>` : ''}</div>
     <div class="lv-actions">
-      <button data-lv="jaime" class="${aime ? 'aime' : ''}"><span>${aime ? '♥' : '♡'}</span><small>${p.nb_jaime || 0}</small></button>
+      <button data-lv="jaime" class="${aime ? 'aime' : ''}"><span>${aime ? '♥' : '♡'}</span><small data-lv-qui title="Voir qui a aimé">${p.nb_jaime || 0}</small></button>
       <button data-lv="com"><span>💬</span><small>${p.nb_commentaires || 0}</small></button>
       <button data-lv="suiv"><span>🔀</span><small>Suivante</small></button>
     </div>
@@ -7528,17 +7553,18 @@ async function afficherVideoPlein(p) {
     if (b.dataset.lv === 'suiv') { const s = videoAuHasard(); return s ? afficherVideoPlein(s) : toast('Pas d\'autre vidéo pour le moment.'); }
     if (b.dataset.lv === 'com') { const z = el.querySelector('.lv-coms'); if (!z.classList.toggle('cache')) await chargerCommentaires(p, z.querySelector('.zone-com')); return; }
     if (b.dataset.lv === 'jaime') {
+      if (e.target.closest('[data-lv-qui]')) return quiAime(p);
       b.disabled = true;
       const deja = b.classList.contains('aime');
       const r = deja ? await sb.from('publication_jaimes').delete().eq('publication_id', p.id).eq('profil_id', uid)
                      : await sb.from('publication_jaimes').insert({ publication_id: p.id, profil_id: uid });
       b.disabled = false; if (r.error) return erreur(r.error);
       p.nb_jaime = Math.max(0, (p.nb_jaime || 0) + (deja ? -1 : 1));
-      b.classList.toggle('aime', !deja); b.innerHTML = `<span>${deja ? '♡' : '♥'}</span><small>${p.nb_jaime}</small>`;
+      b.classList.toggle('aime', !deja); b.innerHTML = `<span>${deja ? '♡' : '♥'}</span><small data-lv-qui title="Voir qui a aimé">${p.nb_jaime}</small>`;
       if (lecteurVideos.aimes) { if (deja) lecteurVideos.aimes.delete(p.id); else lecteurVideos.aimes.add(p.id); }
       // la carte du fil, en dessous, reste à jour
-      const cb = document.querySelector(`#fil [data-pub="${p.id}"] [data-jaime]`);
-      if (cb) cb.innerHTML = `${deja ? '♡' : '<span class="aime">♥</span>'} ${p.nb_jaime}`;
+      const cb = document.querySelector(`#fil [data-pub="${p.id}"]`);
+      if (cb) majJaime(cb, !deja, p.nb_jaime);
     }
   };
   el.querySelector('[data-lv="fermer-com"]').onclick = () => el.querySelector('.lv-coms').classList.add('cache');
