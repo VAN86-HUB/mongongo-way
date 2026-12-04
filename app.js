@@ -324,6 +324,7 @@ const routes = {
 };
 
 async function router() {
+  if (garde.ignorer) return;
   const [nom, ...reste] = (location.hash.replace(/^#\//, '') || 'accueil').split('/');
   const param = nom === 'album' ? reste.join('/') : reste[0];
   const connecte = !!etat.session;
@@ -434,48 +435,78 @@ async function rappelEvenements() {
   });
 }
 
-// ---------- Bouton « retour » : demander avant de quitter l'application ----------
-// Une étape « garde » est ajoutée à l'historique. Quand l'utilisateur revient jusqu'au tout début,
-// on lui demande s'il veut quitter. S'il appuie encore sur retour, l'application se ferme normalement.
+// ---------- Bouton « retour » ----------
+// Ailleurs que sur l'Accueil : retour = page précédente, jusqu'à l'Accueil.
+// Sur l'Accueil : retour = « Quitter MongongoWay ? ». S'il accepte, l'application se ferme.
+const estAccueil = (h) => { const n = String(h || '').replace(/^#\/?/, '').split('/')[0]; return !n || n === 'accueil' || n === 'fil'; };
+const garde = { ignorer: false, quitter: false, hashAvant: location.hash, demande: false, pos: 1, compteur: 1 };
 (function gardeRetour() {
   try {
-    history.replaceState({ ...(history.state || {}), mw: 'base' }, '', location.href);
-    history.pushState({ mw: 'garde' }, '', location.href);
+    history.replaceState({ ...(history.state || {}), mw: 'base', n: 0 }, '', location.href);
+    history.pushState({ mw: 'garde', n: 1 }, '', location.href);
   } catch (_) { return; }
-  let demandeOuverte = false;
-  window.addEventListener('popstate', (e) => {
-    if (e.state?.mw !== 'base') { if (demandeOuverte) { demandeOuverte = false; fermerModale(); } return; }
-    if (demandeOuverte) return;
-    demandeOuverte = true;
-    const rester = () => { demandeOuverte = false; fermerModale(); try { history.pushState({ mw: 'garde' }, '', location.href); } catch (_) {} };
+  // chaque page de l'historique reçoit un numéro : un numéro plus petit = vrai « retour »
+  const numeroter = () => {
+    if (history.state?.n == null) { try { history.replaceState({ ...(history.state || {}), n: ++garde.compteur }, '', location.href); } catch (_) {} }
+    garde.pos = history.state?.n ?? garde.pos;
+  };
+  const empiler = (url) => { try { history.pushState({ mw: 'garde', n: ++garde.compteur }, '', url); } catch (_) {} garde.pos = garde.compteur; };
+  window.addEventListener('hashchange', () => { if (!garde.ignorer) { garde.hashAvant = location.hash; numeroter(); } });
+  const fermerDemande = () => { if (garde.demande) { garde.demande = false; fermerModale(); } };
+  const rester = () => { fermerDemande(); };
+  const quitter = () => {
+    // Une page ne peut pas fermer l'application elle-même : on revient au tout début de l'historique,
+    // et le prochain « retour » du téléphone ferme MongongoWay.
+    garde.quitter = true; garde.demande = false;
+    try { window.close(); } catch (_) {}
+    const pas = Math.max(1, history.length - 1);
+    try { history.go(-pas); } catch (_) {}
+    setTimeout(() => {
+      if (document.visibilityState === 'hidden') return;
+      ouvrirModale(`<div class="quitter-app"><div class="quitter-icone retour-anime">◁</div>
+        <h2 style="margin:6px 0 4px">Touchez « retour » une dernière fois</h2>
+        <p class="doux petit" style="margin:0 0 16px">Appuyez sur le bouton ou le geste <b>retour</b> du téléphone : MongongoWay se fermera.</p>
+        <button class="btn secondaire plein" id="btn-rester2">Rester dans l'application</button></div>`);
+      $('#btn-rester2').onclick = () => { garde.quitter = false; fermerModale(); empiler('#/accueil'); garde.hashAvant = '#/accueil'; router(); };
+    }, 400);
+  };
+  const demanderSortie = () => {
+    if (garde.demande) return;
+    garde.demande = true;
     ouvrirModale(`
       <div class="quitter-app">
         <div class="quitter-icone">⏻</div>
         <h2 style="margin:6px 0 4px">Quitter MongongoWay ?</h2>
-        <p class="doux petit" style="margin:0 0 16px">Appuyez encore sur « retour » ou touchez « Quitter » pour fermer l'application.</p>
+        <p class="doux petit" style="margin:0 0 16px">Touchez « Quitter » pour fermer l'application.</p>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
           <button class="btn secondaire" id="btn-rester">Rester</button>
           <button class="btn" id="btn-quitter">Quitter</button>
         </div>
       </div>`);
     $('#btn-rester').onclick = rester;
-    $('#modale').addEventListener('click', function fond(ev) { if (ev.target.id === 'modale') { this.removeEventListener('click', fond); if (demandeOuverte) rester(); } });
-    $('#btn-quitter').onclick = () => {
-      // Une application installée ne peut pas se fermer elle-même (règle d'Android et des navigateurs) :
-      // on essaie, puis on guide vers le bouton « retour » du téléphone, qui ferme l'application à cette étape.
-      try { window.close(); } catch (_) {}
-      setTimeout(() => {
-        if (document.visibilityState === 'hidden') return;
-        $('#modale-boite').innerHTML = `
-          <div class="quitter-app">
-            <div class="quitter-icone retour-anime">◁</div>
-            <h2 style="margin:6px 0 4px">Touchez « retour » sur votre téléphone</h2>
-            <p class="doux petit" style="margin:0 0 16px">Le téléphone ne permet pas à une application de se fermer d'elle-même. Appuyez maintenant sur le bouton ou le geste <b>retour</b> du téléphone : MongongoWay se fermera.</p>
-            <button class="btn secondaire plein" id="btn-rester2">Rester dans l'application</button>
-          </div>`;
-        $('#btn-rester2').onclick = rester;
-      }, 250);
-    };
+    $('#btn-quitter').onclick = quitter;
+    $('#modale').addEventListener('click', function fond(ev) { if (ev.target.id === 'modale') { this.removeEventListener('click', fond); rester(); } });
+  };
+  window.addEventListener('popstate', (e) => {
+    if (garde.quitter) return;                              // on sort : laisser faire le téléphone
+    if (typeof lecteurVideos !== 'undefined' && lecteurVideos?.ouvert) return;   // le lecteur vidéo se ferme seul
+    const n = e.state?.n;
+    if (n == null || n >= garde.pos) { if (n != null) garde.pos = n; return; }   // navigation vers l'avant : rien à faire
+    // ---- vrai « retour » ----
+    const avant = garde.hashAvant;
+    if (garde.demande) return quitter();                     // retour pendant la question = quitter
+    if (estAccueil(avant)) {                                 // depuis l'Accueil : on reste et on propose de quitter
+      garde.ignorer = true;
+      empiler(avant || '#/accueil');
+      setTimeout(() => { garde.ignorer = false; garde.hashAvant = location.hash; }, 0);
+      return demanderSortie();
+    }
+    garde.pos = n;
+    if (e.state?.mw === 'base' && !estAccueil(location.hash)) {   // tout au début, mais pas sur l'Accueil : on ramène à l'Accueil
+      try { history.replaceState({ mw: 'base', n: 0 }, '', '#/accueil'); } catch (_) {}
+      empiler('#/accueil'); garde.hashAvant = '#/accueil';
+      router();
+    }
   });
 })();
 
@@ -7220,6 +7251,7 @@ async function vueBibleProgramme() {
   const auj = dateKin();
   const [{ data: prog, error }, { data: reg }, lectures] = await Promise.all([sb.from('bible_programme').select('*').order('jour'), sb.from('bible_reglages').select('date_debut').eq('id', 1).maybeSingle(), mesLecturesBible()]);
   if (error) throw error;
+  if (!reg) { vue.innerHTML = '<div class="vide">Le programme de lecture n\'est pas encore configuré.</div>'; return; }
   const debut = new Date(reg.date_debut + 'T12:00:00Z');
   const ecoule = Math.floor((new Date(auj + 'T12:00:00Z') - debut) / 864e5);
   const cycle = ecoule >= 0 ? Math.floor(ecoule / 365) : 0;
