@@ -1025,3 +1025,14 @@ body.sans-defilement { overflow: hidden; }
 .apercu-yt img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .9; }
 .apercu-yt-play { position: absolute; inset: 0; margin: auto; width: 68px; height: 48px; border-radius: 14px; background: #e62117; color: #fff; display: grid; place-items: center; font-size: 22px; }
 .apercu-yt-txt { position: absolute; left: 10px; bottom: 10px; background: rgba(0,0,0,.65); color: #fff; font-size: .8em; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
+.stats-art { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.stats-art .carte { text-align: center; }
+.stats-art b { display: block; font-size: 1.8em; color: var(--or); }
+.stats-art span { color: var(--doux, #999); font-size: .9em; }
+.ligne-stat { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; color: var(--texte); font: inherit; }
+button.ligne-stat { cursor: pointer; padding: 12px 14px; }
+button.ligne-stat.actif { border-color: var(--or); box-shadow: 0 0 0 1px var(--or) inset; }
+.titre-stat { padding: 10px 2px; border-bottom: 1px solid var(--ligne); }
+.chiffre-stat { display: flex; flex-direction: column; align-items: flex-end; min-width: 62px; flex: none; }
+.chiffre-stat b { font-size: 1.05em; }
+.chiffre-stat small { font-size: .7em; color: var(--doux, #999); }

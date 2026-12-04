@@ -1514,6 +1514,7 @@ async function vueArtiste() {
       <span><b>🙈 Masquer mes chansons au public</b><br><span class="doux petit">${a.masque ? 'Vos chansons et votre page artiste sont cachées : seuls vous et l\'administrateur les voyez.' : 'Vos chansons publiées sont visibles par tous les membres.'}</span></span></label>
     <a class="btn plein" href="#/deposer" style="margin-top:0">＋ Déposer un nouveau titre</a>
     ${a.enseignements ? `<a class="btn secondaire plein" href="#/enseignements/${a.id}" style="margin-top:10px">🎓 Mon espace « Enseignement audio »</a>` : ''}
+    <div id="stats-ecoutes"></div>
     <h2>Soutiens reçus <span class="doux petit">(${sr.length})</span></h2>
     <div class="carte">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="doux">Votre part reçue</span><b style="color:var(--or);font-size:22px">${montant(totalSoutien)}</b></div>
@@ -1523,6 +1524,7 @@ async function vueArtiste() {
     <h2>Mes titres</h2>
     <button class="btn plein cache" id="envoyer-tous" style="margin-bottom:12px"></button>
     <div id="mes-titres">${titres.length ? titres.map(carteMonTitre).join('') : '<div class="vide">Vous n\'avez encore déposé aucun titre.</div>'}</div>`;
+  if (a.statut === 'valide') statsEcoutesArtiste($('#stats-ecoutes'));
 
   $('#chk-masque').onchange = async (e) => {
     const masque = e.target.checked;
@@ -7566,3 +7568,44 @@ function demarrerSurveillanceArrivees() {
   arrivees.minuteur = setInterval(surveillerArrivees, 30000);
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && estAdmin()) surveillerArrivees(); });
+
+// Espace artiste : écoutes de mes chansons — total, par album, par chanson (sans aucun nom de lecteur)
+async function statsEcoutesArtiste(zone) {
+  if (!zone) return;
+  zone.innerHTML = '<div class="carte doux petit">Chargement des écoutes…</div>';
+  const { data, error } = await sb.rpc('stats_ecoutes_artiste');
+  if (error || !data) { zone.innerHTML = ''; return; }
+  const nb = (x) => Number(x || 0).toLocaleString('fr-FR');
+  let filtre = null, tout = false;
+  const dessiner = () => {
+    const titres = (data.titres || []).filter((t) => !filtre || t.album === filtre);
+    const vus = tout ? titres : titres.slice(0, 15);
+    zone.innerHTML = `
+      <h2>📊 Mes écoutes</h2>
+      <div class="stats-art">
+        <div class="carte"><b>${nb(data.lectures)}</b><span>lectures</span></div>
+        <div class="carte"><b>${nb(data.lecteurs)}</b><span>lecteurs différents</span></div>
+      </div>
+      <p class="doux petit">Les noms des lecteurs restent privés : vous voyez seulement les chiffres.</p>
+      <h3>Par album</h3>
+      <div class="liste-albums-stats">${(data.albums || []).map((al) => `
+        <button class="carte ligne-stat ${filtre === al.album ? 'actif' : ''}" data-album-stat="${esc(al.album)}">
+          <span style="flex:1;min-width:0"><b>${esc(al.album)}</b><div class="doux petit">${al.nb_titres} titre${al.nb_titres > 1 ? 's' : ''}</div></span>
+          <span class="chiffre-stat"><b>${nb(al.lectures)}</b><small>lectures</small></span>
+          <span class="chiffre-stat"><b>${nb(al.lecteurs)}</b><small>lecteurs</small></span>
+        </button>`).join('')}</div>
+      <h3>Par chanson ${filtre ? `<span class="doux petit">· ${esc(filtre)} <button class="lien-bouton petit" id="stat-tous">✕ tous les albums</button></span>` : ''}</h3>
+      ${vus.map((t, i) => `
+        <div class="ligne-stat titre-stat">
+          <span class="rang ${i < 3 ? 'podium' : ''}">${i + 1}</span>
+          <span style="flex:1;min-width:0"><b>${esc(t.titre)}</b><div class="doux petit">${esc(t.album)}</div></span>
+          <span class="chiffre-stat"><b>${nb(t.lectures)}</b><small>lectures</small></span>
+          <span class="chiffre-stat"><b>${nb(t.lecteurs)}</b><small>lecteurs</small></span>
+        </div>`).join('') || '<p class="doux">Aucune chanson publiée.</p>'}
+      ${titres.length > 15 ? `<button class="btn secondaire plein" id="stat-plus" style="margin-top:10px">${tout ? 'Voir moins' : `Voir les ${titres.length} chansons`}</button>` : ''}`;
+    zone.querySelectorAll('[data-album-stat]').forEach((b) => b.onclick = () => { filtre = filtre === b.dataset.albumStat ? null : b.dataset.albumStat; tout = false; dessiner(); });
+    zone.querySelector('#stat-tous')?.addEventListener('click', () => { filtre = null; dessiner(); });
+    zone.querySelector('#stat-plus')?.addEventListener('click', () => { tout = !tout; dessiner(); });
+  };
+  dessiner();
+}
