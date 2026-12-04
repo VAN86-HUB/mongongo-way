@@ -3578,7 +3578,7 @@ async function vueFil(onglet = 'actualites') {
 
   $('#form-pub')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const texte = $('#pub-texte').value.trim(), fichiers = photosPub.fichiers(), vid = videoPub?.fichier();
+    const texte = $('#pub-texte').value.trim(), fichiers = photosPub.fichiers(), vid = await videoPub?.fichier();
     if (!texte && !fichiers.length && !vid) return toast('Écrivez un message, ajoutez une photo ou une vidéo.', true);
     const b = e.submitter, libelle = b.textContent; b.disabled = true;
     try {
@@ -3599,7 +3599,7 @@ async function vueFil(onglet = 'actualites') {
       if (isNaN(d)) throw new Error('Choisissez la date et l\'heure.');
       lireChampsBillet();   // vérifie le prix ou les catégories si les billets sont en ligne
       const cats = lireCategories();
-      const video_path = await envoyerVideoPub(videoEvt?.fichier(), b);
+      const video_path = await envoyerVideoPub(await videoEvt?.fichier(), b);
       const images = await envoyerImages(photosEvt.fichiers(), b);
       const { data: cree, error: e2 } = await sb.from('publications').insert({
         auteur_id: uid, type: 'evenement', evt_titre: $('#evt-titre').value.trim(), evt_date: d.toISOString(),
@@ -7367,19 +7367,30 @@ async function envoyerVideoPub(fichier, bouton) {
   }
   if (bouton) bouton.textContent = 'Envoi de la vidéo…';
   const chemin = `${etat.session.user.id}/${Date.now()}.${ext}`;
-  const { error } = await sb.storage.from('videos-pub').upload(chemin, blob, { contentType: type, upsert: true });
+  let { error } = await sb.storage.from('videos-pub').upload(chemin, blob, { contentType: type, upsert: true });
+  if (error && /fetch|network/i.test(error.message)) {   // un nouvel essai automatique avant d'abandonner
+    await new Promise((r) => setTimeout(r, 2000));
+    ({ error } = await sb.storage.from('videos-pub').upload(chemin, blob, { contentType: type, upsert: true }));
+  }
   if (error) throw new Error(/fetch|network/i.test(error.message) ? 'La vidéo n\'a pas pu être envoyée (connexion coupée). Réessayez.' : error.message);
   return chemin;
 }
 // Champ « 🎬 Vidéo » d'un formulaire (une vidéo par publication, aperçu et ✕)
 function selecteurVideo(input, apercu) {
-  let choisie = null;
-  input.onchange = () => {
-    choisie = input.files?.[0] || null; input.value = '';
-    apercu.innerHTML = choisie ? `<div class="apercu-video"><video src="${URL.createObjectURL(choisie)}" muted playsinline preload="metadata"></video><button type="button" class="retirer-video" title="Retirer">✕</button><span class="doux petit">${(choisie.size / 1048576).toFixed(1).replace('.', ',')} Mo${choisie.size > VIDEO_DIRECTE_MAX ? ' · sera réduite automatiquement' : ''}</span></div>` : '';
-    apercu.querySelector('.retirer-video')?.addEventListener('click', () => { choisie = null; apercu.innerHTML = ''; });
+  let choisie = null, enCours = Promise.resolve();
+  input.onchange = () => { enCours = preparer(); };
+  const preparer = async () => {
+    const f = input.files?.[0] || null;
+    if (!f) return;
+    apercu.innerHTML = '<p class="doux petit">Préparation de la vidéo…</p>';
+    // Android peut retirer l'accès au fichier de la galerie : on le copie tout de suite en mémoire (jusqu'à 150 Mo)
+    let type = f.type || (/\.webm$/i.test(f.name) ? 'video/webm' : /\.mov$/i.test(f.name) ? 'video/quicktime' : 'video/mp4');
+    try { choisie = f.size <= 150 * 1024 * 1024 ? new File([await f.arrayBuffer()], f.name || 'video.mp4', { type }) : f; }
+    catch (_) { choisie = null; apercu.innerHTML = ''; return toast('Impossible de lire cette vidéo. Choisissez-la de nouveau.', true); }
+    apercu.innerHTML = `<div class="apercu-vid-pub"><video src="${URL.createObjectURL(choisie)}" muted playsinline preload="metadata"></video><button type="button" class="retirer-video" title="Retirer">✕</button><span class="doux petit">${(choisie.size / 1048576).toFixed(1).replace('.', ',')} Mo${choisie.size > VIDEO_DIRECTE_MAX || !/video\/(mp4|webm)/.test(type) ? ' · sera réduite automatiquement' : ''}</span></div>`;
+    apercu.querySelector('.retirer-video')?.addEventListener('click', () => { choisie = null; apercu.innerHTML = ''; input.value = ''; });
   };
-  return { fichier: () => choisie, vider: () => { choisie = null; apercu.innerHTML = ''; } };
+  return { fichier: async () => { await enCours; return choisie; }, vider: () => { choisie = null; apercu.innerHTML = ''; input.value = ''; } };
 }
 const blocVideoPub = (p) => p.video_path ? `<div class="pub-video" data-video-pub="${p.id}"><video src="${esc(urlVideoPub(p.video_path))}#t=0.5" preload="metadata" muted playsinline></video><span class="pub-video-play">▶</span></div>` : '';
 
