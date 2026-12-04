@@ -1031,6 +1031,14 @@ $('#lecteur-mode')?.addEventListener('click', (e) => {
 
 async function jouer(t, depuisHistorique = false) {
   if (!t?.audio_path && !t?.video_path) return toast('Fichier introuvable.', true);
+  // Une chanson qui a un clip se lit en vidéo (avec les autres clips de la même liste pour enchaîner)
+  if (t.video_path && !t.ensId) {
+    const clips = (etat.file || []).filter((x) => x.video_path);
+    const liste = clips.some((x) => x.id === t.id) ? clips : [t];
+    if (etat.enCours && etat.enCours.id !== t.id && !depuisHistorique) { etat.historique.push(etat.enCours); if (etat.historique.length > 50) etat.historique.shift(); }
+    etat.enCours = t;
+    return regarderClips(liste, liste.findIndex((x) => x.id === t.id));
+  }
   try {
     if (!depuisHistorique && etat.enCours && etat.enCours.id !== t.id) {
       etat.historique.push(etat.enCours);
@@ -2449,6 +2457,17 @@ async function vueAchats() {
 // ADMINISTRATION
 // =========================================================
 // Listes nominatives (ordre alphabétique) derrière les chiffres de l'administration
+// Dernière consultation d'une liste par l'administrateur (« Nouveau » = arrivé depuis). Mémorisée côté serveur,
+// et gardée pendant la visite pour que les badges ne disparaissent pas au rafraîchissement.
+const vuesAdmin = {};
+async function dernierVuAdmin(liste) {
+  if (vuesAdmin[liste]) return vuesAdmin[liste];
+  const moi = etat.session.user.id;
+  const { data } = await sb.from('vues_admin').select('vu_le').eq('profil_id', moi).eq('liste', liste).maybeSingle();
+  vuesAdmin[liste] = data?.vu_le ? new Date(data.vu_le) : new Date(Date.now() - 7 * 864e5);
+  sb.from('vues_admin').upsert({ profil_id: moi, liste, vu_le: new Date().toISOString() }).then(() => {});
+  return vuesAdmin[liste];
+}
 async function listeNominativeAdmin(genre, artistesValides) {
   const tri = (a, b) => String(a).localeCompare(String(b), 'fr', { sensitivity: 'base' });
   const TYPES_ART = { solo: 'Solo', groupe: 'Groupe', chorale: 'Chorale' };
@@ -2458,8 +2477,9 @@ async function listeNominativeAdmin(genre, artistesValides) {
     const { data, error } = await sb.from('profils').select('id, nom_complet, role, photo_path, cree_le').limit(5000);
     if (error) return erreur(error);
     const art = new Map(artistesValides.map((a) => [a.profil_id, a.nom_scene]));
+    const vu = await dernierVuAdmin('membres');
     titre = `Membres inscrits (${data.length})`;
-    lignes = data.sort((a, b) => tri(a.nom_complet || '', b.nom_complet || '')).map((m) => ({ cle: m.nom_complet || 'Membre', html: `${avatar(m.nom_complet, m.photo_path, undefined, m.id)}<span style="flex:1;min-width:0"><b>${esc(m.nom_complet || 'Membre')}</b><div class="doux petit">inscrit le ${dateCourte(m.cree_le)}${art.has(m.id) ? ' · artiste « ' + esc(art.get(m.id)) + ' »' : ''}</div></span>${m.role === 'admin' ? '<span class="badge publie">Admin</span>' : art.has(m.id) ? '<span class="badge">Artiste</span>' : ''}` }));
+    lignes = data.sort((a, b) => tri(a.nom_complet || '', b.nom_complet || '')).map((m) => ({ cle: m.nom_complet || 'Membre', html: `${avatar(m.nom_complet, m.photo_path, undefined, m.id)}<span style="flex:1;min-width:0"><b>${esc(m.nom_complet || 'Membre')}</b>${new Date(m.cree_le) > vu ? ' <span class="badge en_attente">Nouveau</span>' : ''}<div class="doux petit">inscrit le ${dateCourte(m.cree_le)}${art.has(m.id) ? ' · artiste « ' + esc(art.get(m.id)) + ' »' : ''}</div></span>${m.role === 'admin' ? '<span class="badge publie">Admin</span>' : art.has(m.id) ? '<span class="badge">Artiste</span>' : ''}` }));
   } else if (genre === 'artistes') {
     titre = `Artistes (${artistesValides.length})`;
     lignes = [...artistesValides].sort((a, b) => tri(a.nom_scene, b.nom_scene)).map((a) => { const n = (a.titres || []).filter((t) => t.statut === 'publie').length;
@@ -2515,9 +2535,38 @@ async function fenetreEnLigne() {
           <div class="doux petit">${m.role === 'admin' ? 'Administrateur' : m.nom_artiste ? 'Artiste « ' + esc(m.nom_artiste) + ' »' : 'Croyant'}${m.en_ligne_depuis ? ' · connecté depuis ' + heureCourte(m.en_ligne_depuis) + ' (' + dureeSeance(m.en_ligne_depuis, m.vu_le) + ')' : ''}</div></span>
         <span class="doux">›</span></button>`).join('') || '<p class="doux petit">Personne n\'est en ligne en ce moment.</p>'}</div>
     <button class="btn plein" style="margin-top:12px" id="btn-hist-tous">🕘 Historique des connexions (7 derniers jours)</button>
+    <button class="btn plein" style="margin-top:10px" id="btn-temps">⏱ Temps passé dans l'application (classement)</button>
     <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Fermer</button>`);
   $('#liste-en-ligne').onclick = (e) => { const b = e.target.closest('[data-hist]'); if (b) fenetreHistorique(b.dataset.hist, l.find((x) => x.id === b.dataset.hist)?.nom_complet); };
   $('#btn-hist-tous').onclick = () => fenetreHistorique(null);
+  $('#btn-temps').onclick = () => fenetreTempsPasse(30);
+}
+// Temps cumulé de toutes les connexions de chaque personne, du plus grand au plus petit
+const dureeCumul = (sec) => { const m = Math.round(sec / 60); if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return r ? `${h} h ${String(r).padStart(2, '0')}` : `${h} h`; };
+async function fenetreTempsPasse(jours = 30) {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.rpc('temps_connexion', { p_jours: jours });
+  if (error) { fermerModale(); return erreur(error); }
+  const l = data || [];
+  const total = l.reduce((t, x) => t + Number(x.secondes || 0), 0);
+  const max = Math.max(1, ...l.map((x) => Number(x.secondes || 0)));
+  ouvrirModale(`
+    <h2 style="margin-top:0">⏱ Temps passé dans l'application</h2>
+    <div class="choix-periode">${[1, 7, 30, 90, 365].map((n) => `<button data-j="${n}" class="${n === jours ? 'actif' : ''}">${n === 1 ? '24 h' : n === 365 ? '1 an' : n + ' j'}</button>`).join('')}</div>
+    <p class="doux petit">${l.length} personne${l.length > 1 ? 's' : ''} · ${dureeCumul(total)} au total · cumul de toutes les connexions, du plus grand au plus petit.</p>
+    ${l.length > 8 ? '<input id="filtre-temps" placeholder="🔎 Rechercher un nom…" style="margin-bottom:10px">' : ''}
+    <div class="liste-nominative" id="liste-temps">${l.map((x, i) => `
+      <button class="ligne-priorite" data-p="${x.profil_id}" data-cle="${esc(sansAccent(x.nom_complet))}">
+        <span class="rang-temps">${i + 1}</span>
+        <span style="flex:1;min-width:0"><b>${esc(x.nom_complet || 'Sans nom')}</b>
+          <div class="doux petit">${x.nb_connexions} connexion${x.nb_connexions > 1 ? 's' : ''} · dernière ${momentPrecis(x.derniere)}</div>
+          <div class="jauge"><span style="width:${Math.max(2, Math.round(100 * x.secondes / max))}%"></span></div></span>
+        <span class="duree-temps">${dureeCumul(x.secondes)}</span></button>`).join('') || '<p class="doux petit">Aucune connexion sur cette période.</p>'}</div>
+    <button class="btn secondaire plein" style="margin-top:12px" id="temps-retour">‹ Retour à « En ligne »</button>`);
+  $$('.choix-periode [data-j]').forEach((b) => b.onclick = () => fenetreTempsPasse(+b.dataset.j));
+  $('#filtre-temps')?.addEventListener('input', (e) => { const q = sansAccent(e.target.value.trim()); $$('#liste-temps [data-cle]').forEach((x) => { x.style.display = x.dataset.cle.includes(q) ? '' : 'none'; }); });
+  $('#liste-temps').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) fenetreHistorique(b.dataset.p, l.find((x) => x.profil_id === b.dataset.p)?.nom_complet, Math.min(Math.max(jours, 7), 120)); };
+  $('#temps-retour').onclick = () => fenetreEnLigne();
 }
 async function fenetreHistorique(profilId, nom, jours = profilId ? 30 : 7) {
   ouvrirModale('<p class="doux">Chargement…</p>');
@@ -2591,7 +2640,7 @@ async function vueAdmin(onglet = 'artistes') {
       <button data-o="formules" class="${onglet === 'formules' ? 'actif' : ''}">Formules (${nbFormules || 0})</button>
       <button data-o="signalements" class="${onglet === 'signalements' ? 'actif' : ''}">Signalements (${nbSignalements || 0})</button>
       <button data-o="membres" class="${onglet === 'membres' ? 'actif' : ''}">Membres</button>
-      <button data-o="ecoutes" class="${onglet === 'ecoutes' ? 'actif' : ''}">Écoutes</button>
+      <button data-o="ecoutes" class="${onglet === 'ecoutes' ? 'actif' : ''}">🏆 Top 50</button>
       <button data-o="soutiens" class="${onglet === 'soutiens' ? 'actif' : ''}">Soutiens</button>
       <button data-o="tarifs" class="${onglet === 'tarifs' ? 'actif' : ''}">Tarifs</button>
     </div>
@@ -2800,7 +2849,7 @@ async function vueAdmin(onglet = 'artistes') {
         <div class="doux petit">${p.type === 'evenement' ? '📅 Événement' : '✦ Publication'} · ${esc(p.profils?.nom_complet || '')} · ${esc(p.profils?.telephone || '')} · ${momentPrecis(p.cree_le)}</div>
         ${p.type === 'evenement' ? `<h3 style="margin:8px 0 2px">${esc(p.evt_titre)}</h3><div class="doux petit">${dateEvenement(p.evt_date)}${p.evt_lieu ? ' · ' + esc(p.evt_lieu) : ''}</div>` : ''}
         ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
-        ${galerie(p)}
+        ${p.video_path ? `<video src="${esc(urlVideoPub(p.video_path))}" controls playsinline preload="metadata" class="pub-video-admin"></video>` : ''}${galerie(p)}
         <div class="boutons">
           <button class="btn petit" data-valider="${p.id}">✓ Valider</button>
           <button class="btn danger petit" data-refuser="${p.id}">Refuser</button>
@@ -2869,11 +2918,13 @@ async function vueAdmin(onglet = 'artistes') {
       if (min < 1440) return `il y a ${Math.round(min / 60)} h`;
       return `le ${dateCourte(d)}`;
     };
-    const recent = (d) => Date.now() - new Date(d) < 7 * 864e5;
-    const liste = membres || [];
+    // « Nouveau » = inscrit depuis ma dernière consultation de cette liste (gardé pendant toute la visite)
+    const vu = await dernierVuAdmin('membres');
+    const recent = (d) => d && new Date(d) > vu;
+    const liste = [...(membres || [])].sort((a, b) => (recent(b.inscrit_le) ? 1 : 0) - (recent(a.inscrit_le) ? 1 : 0));
     const nbEnLigne = liste.filter((m) => estEnLigne(m.derniere_activite)).length;
     zone.innerHTML = `
-      <p class="doux petit" style="margin-top:0">${liste.length} membre${liste.length > 1 ? 's' : ''} (vous exclu) · <span class="en-ligne">● ${nbEnLigne} en ligne</span> · les plus récemment actifs en premier.</p>
+      <p class="doux petit" style="margin-top:0">${liste.length} membre${liste.length > 1 ? 's' : ''} (vous exclu) · <span class="en-ligne">● ${nbEnLigne} en ligne</span>${liste.filter((m) => recent(m.inscrit_le)).length ? ` · <b>${liste.filter((m) => recent(m.inscrit_le)).length} nouveau${liste.filter((m) => recent(m.inscrit_le)).length > 1 ? 'x' : ''}</b> en tête` : ''} · puis les plus récemment actifs.</p>
       <div class="recherche"><input id="cherche-membre" type="search" placeholder="Rechercher un nom ou un numéro…"></div>
       <div id="liste-membres"></div>`;
     const dessiner = (l) => {
@@ -2886,7 +2937,7 @@ async function vueAdmin(onglet = 'artistes') {
             <div class="petit" style="margin-top:2px">${estEnLigne(m.derniere_activite)
               ? '<span class="en-ligne">● En ligne</span>'
               : `<span class="doux">Dernière connexion : ${momentPrecis(m.derniere_activite)}${m.derniere_activite ? ` (${quand(m.derniere_activite)})` : ''}</span>`}</div>
-            <div class="doux petit">Inscrit le ${dateCourte(m.inscrit_le)}</div>
+            <div class="doux petit">Inscrit ${momentPrecis(m.inscrit_le)}</div>
             <div class="petit" style="margin-top:4px">${m.abonne_jusqu_au ? `<span class="badge valide">Abonné jusqu'au ${dateCourte(m.abonne_jusqu_au)}</span>` : '<span class="badge">Non abonné</span>'}
               <button class="lien-bouton petit" data-abonner="${m.id}" style="margin-left:8px">${m.abonne_jusqu_au ? 'Prolonger' : 'Activer un abonnement'}</button></div>
           </div>
@@ -2920,20 +2971,23 @@ async function vueAdmin(onglet = 'artistes') {
   }
 
   if (onglet === 'ecoutes') {
-    const { data: tit, error: e4 } = await sb.from('titres')
-      .select('id, titre, nb_ecoutes, nb_auditeurs, pochette_path, artistes(nom_scene)')
-      .eq('statut', 'publie').order('nb_auditeurs', { ascending: false }).order('nb_ecoutes', { ascending: false }).limit(300);
+    // Top 50 : général ou par artiste — lectures, lecteurs, puis le détail de chaque lecteur
+    const choixArt = sessionStorage.getItem('mw-top-artiste') || '';
+    const { data: top, error: e4 } = await sb.rpc('top_titres', { p_artiste: choixArt || null, p_limite: 50 });
     if (e4) throw e4;
+    const tit = (top || []).map((t) => ({ id: t.titre_id, titre: t.titre, nb_ecoutes: Number(t.lectures), nb_auditeurs: Number(t.lecteurs), artistes: { nom_scene: t.artiste }, album: t.album }));
+    const artOpts = (artistesValides || []).map((a) => `<option value="${a.id}" ${a.id === choixArt ? 'selected' : ''}>${esc(a.nom_scene)}</option>`).join('');
     zone.innerHTML = `
-      <p class="doux petit" style="margin-top:0">Auditeurs = comptes différents (un numéro compté une seule fois). Lectures = toutes les ouvertures. Touchez un titre pour voir qui l'écoute.</p>
-      ${(tit || []).map((t, i) => `
+      <div class="top-entete"><label>🏆 Top 50 <select id="top-artiste"><option value="">Tous les artistes</option>${artOpts}</select></label></div>
+      <p class="doux petit" style="margin-top:6px">Classé par nombre de lectures. Lecteurs = personnes différentes. Touchez un titre pour voir chaque lecteur et combien de fois il l'a écouté.</p>
+      ${tit.map((t, i) => `
         <button class="carte" data-auditeurs="${t.id}" style="width:100%;display:flex;gap:12px;align-items:center;text-align:left;cursor:pointer;color:var(--texte);font:inherit">
           <div class="rang ${i < 3 ? 'podium' : ''}">${i + 1}</div>
-          ${imgPochette(t.pochette_path)}
-          <div style="flex:1;min-width:0"><b>${esc(t.titre)}</b><div class="doux petit">${esc(t.artistes?.nom_scene || '')}</div></div>
-          <div class="compte-auditeurs"><b>${(t.nb_auditeurs || 0).toLocaleString('fr-FR')}</b><span>auditeurs</span></div>
-          <div class="compte-auditeurs"><b>${(t.nb_ecoutes || 0).toLocaleString('fr-FR')}</b><span>lectures</span></div>
+          <div style="flex:1;min-width:0"><b>${esc(t.titre)}</b><div class="doux petit">${esc(t.artistes.nom_scene || '')}${t.album ? ' · ' + esc(t.album) : ''}</div></div>
+          <div class="compte-auditeurs"><b>${t.nb_ecoutes.toLocaleString('fr-FR')}</b><span>lectures</span></div>
+          <div class="compte-auditeurs"><b>${t.nb_auditeurs.toLocaleString('fr-FR')}</b><span>lecteurs</span></div>
         </button>`).join('') || '<div class="vide">Aucun titre publié.</div>'}`;
+    $('#top-artiste').onchange = (e) => { sessionStorage.setItem('mw-top-artiste', e.target.value); vueAdmin('ecoutes'); };
     zone.onclick = async (e) => {
       const b = e.target.closest('[data-auditeurs]');
       if (!b) return;
@@ -3354,7 +3408,8 @@ async function vueAbonnement() {
 // =========================================================
 const urlImagePub = (p) => (p ? sb.storage.from('publications').getPublicUrl(p).data.publicUrl : '');
 const dateEvenement = (d) => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' à ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-const texteRiche = (t) => esc(t || '').replace(/\n/g, '<br>');
+// Texte d'une publication : retours à la ligne, et **gras** / *italique* écrits comme sur WhatsApp
+const texteRiche = (t) => esc(t || '').replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s.,;:!?)]|$)/gm, '$1<b>$2</b>').replace(/(^|[\s(])_([^_\n]+?)_(?=[\s.,;:!?)]|$)/gm, '$1<i>$2</i>').replace(/\n/g, '<br>');
 
 // Minuit (début de la journée en cours) à l'heure de Kinshasa
 function debutDuJour() {
@@ -3403,6 +3458,7 @@ async function vueFil(onglet = 'actualites') {
   const directEnCours = !!enCoursDirect?.length;
   if (error) throw error;
   const aimes = new Set((mesJaimes || []).map((x) => x.publication_id));
+  try { lecteurVideos.aimes = aimes; } catch (_) {}   // le lecteur vidéo garde les « j'aime » du fil à jour
   // Nouveautés depuis la dernière visite de cet onglet
   const vuAvant = new Date((type === 'message' ? nouveautes?.vu_actualites : nouveautes?.vu_evenements) || 0);
   const estNouveau = (p) => p.statut === 'publie' && p.auteur_id !== uid && p.publie_le && new Date(p.publie_le) > vuAvant;
@@ -3439,12 +3495,13 @@ async function vueFil(onglet = 'actualites') {
     ${type === 'message' ? `
     <form class="carte composeur" id="form-pub">
       <div style="display:flex;gap:12px">
-        ${avatar(etat.profil?.nom_complet, etat.profil?.photo_path, undefined, uid)}
+        <div class="composeur-moi">${avatar(etat.profil?.nom_complet, etat.profil?.photo_path, undefined, uid)}<span class="composeur-nom">${esc(etat.profil?.nom_complet || '')}</span></div>
         <textarea id="pub-texte" maxlength="3000" placeholder="Partagez une nouvelle, un témoignage, une parole…" style="min-height:70px"></textarea>
       </div>
-      <div id="pub-apercu" class="apercu-photos"></div>
+      <div id="pub-apercu" class="apercu-photos"></div><div id="pub-apercu-video"></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:10px">
-        <label class="lien-photo">📷 Photos<input type="file" id="pub-image" accept="image/*" multiple class="cache"></label>
+        <span style="display:flex;gap:14px;flex-wrap:wrap"><label class="lien-photo">📷 Photos<input type="file" id="pub-image" accept="image/*" multiple class="cache"></label>
+        <label class="lien-photo">🎬 Vidéo<input type="file" id="pub-video" accept="video/*" class="cache"></label></span>
         <button class="btn petit" type="submit">Publier</button>
       </div>
       ${estAdmin() ? '' : '<p class="doux petit" style="margin:8px 0 0">Votre publication sera visible par tous après validation par l\'administrateur.</p>'}
@@ -3465,6 +3522,8 @@ async function vueFil(onglet = 'actualites') {
       <label>Affiche et photos (facultatif, ${MAX_PHOTOS} max.)</label>
       <label class="lien-photo" style="display:inline-block;margin:0">📷 Choisir des photos<input type="file" id="evt-image" accept="image/*" multiple class="cache"></label>
       <div id="evt-apercu" class="apercu-photos"></div>
+      <label class="lien-photo" style="display:inline-block;margin:8px 0 0">🎬 Ajouter une courte vidéo (3 min max.)<input type="file" id="evt-video" accept="video/*" class="cache"></label>
+      <div id="evt-apercu-video"></div>
       <button class="btn plein" type="submit">${estAdmin() ? 'Publier l\'événement' : 'Envoyer pour validation'}</button>
     </form>`}
     <div id="fil">${html}</div>`;
@@ -3488,6 +3547,8 @@ async function vueFil(onglet = 'actualites') {
   // Photos choisies (une ou plusieurs), réduites avant envoi
   const photosPub = selecteurPhotos($('#pub-image'), $('#pub-apercu'));
   const photosEvt = selecteurPhotos($('#evt-image'), $('#evt-apercu'));
+  const videoPub = $('#pub-video') ? selecteurVideo($('#pub-video'), $('#pub-apercu-video')) : null;
+  const videoEvt = $('#evt-video') ? selecteurVideo($('#evt-video'), $('#evt-apercu-video')) : null;
   const envoyerImages = async (fichiers, bouton) => {
     const chemins = [];
     for (let i = 0; i < fichiers.length; i++) {
@@ -3517,13 +3578,14 @@ async function vueFil(onglet = 'actualites') {
 
   $('#form-pub')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const texte = $('#pub-texte').value.trim(), fichiers = photosPub.fichiers();
-    if (!texte && !fichiers.length) return toast('Écrivez un message ou ajoutez une photo.', true);
+    const texte = $('#pub-texte').value.trim(), fichiers = photosPub.fichiers(), vid = videoPub?.fichier();
+    if (!texte && !fichiers.length && !vid) return toast('Écrivez un message, ajoutez une photo ou une vidéo.', true);
     const b = e.submitter, libelle = b.textContent; b.disabled = true;
     try {
+      const video_path = await envoyerVideoPub(vid, b);
       const images = await envoyerImages(fichiers, b);
-      const { error: e2 } = await sb.from('publications').insert({ auteur_id: uid, type: 'message', texte: texte || null, images, image_path: images[0] || null });
-      if (e2) { if (images.length) sb.storage.from('publications').remove(images); throw e2; }
+      const { error: e2 } = await sb.from('publications').insert({ auteur_id: uid, type: 'message', texte: texte || null, images, image_path: images[0] || null, video_path });
+      if (e2) { if (images.length) sb.storage.from('publications').remove(images); if (video_path) sb.storage.from('videos-pub').remove([video_path]); throw e2; }
       apresEnvoi(); vueFil('actualites');
     } catch (err) { erreur(err); b.disabled = false; b.textContent = libelle; }
   });
@@ -3537,10 +3599,11 @@ async function vueFil(onglet = 'actualites') {
       if (isNaN(d)) throw new Error('Choisissez la date et l\'heure.');
       lireChampsBillet();   // vérifie le prix ou les catégories si les billets sont en ligne
       const cats = lireCategories();
+      const video_path = await envoyerVideoPub(videoEvt?.fichier(), b);
       const images = await envoyerImages(photosEvt.fichiers(), b);
       const { data: cree, error: e2 } = await sb.from('publications').insert({
         auteur_id: uid, type: 'evenement', evt_titre: $('#evt-titre').value.trim(), evt_date: d.toISOString(),
-        evt_lieu: $('#evt-lieu').value.trim() || null, texte: $('#evt-texte').value.trim() || null, images, image_path: images[0] || null,
+        evt_lieu: $('#evt-lieu').value.trim() || null, texte: $('#evt-texte').value.trim() || null, images, image_path: images[0] || null, video_path,
         ...lireChampsBillet()
       }).select('id').single();
       if (e2) { if (images.length) sb.storage.from('publications').remove(images); throw e2; }
@@ -3560,6 +3623,7 @@ async function vueFil(onglet = 'actualites') {
     if (ph) return visionneuse(photosDe(p), Number(ph.dataset.photo));
     const phe = e.target.closest('[data-photo-evt]');
     if (phe) return visionneuse(photosDe(p.evenement), Number(phe.dataset.photoEvt));
+    if (e.target.closest('[data-video-pub]')) return ouvrirLecteurVideos(p, liste);
     if (e.target.closest('[data-jaime]')) {
       if (p.statut !== 'publie') return toast('Disponible après validation.');
       const b = e.target.closest('[data-jaime]'); b.disabled = true;
@@ -3584,6 +3648,7 @@ async function vueFil(onglet = 'actualites') {
         const { error: e3 } = await sb.from('publications').delete().eq('id', id);
         if (e3) return erreur(e3);
         if (photosDe(p).length) await sb.storage.from('publications').remove(photosDe(p));
+        if (p.video_path) sb.storage.from('videos-pub').remove([p.video_path]);
         fermerModale(); toast('Publication supprimée.'); carte.remove();
       };
     }
@@ -3621,6 +3686,7 @@ function cartePublication(p, aimes) {
     ${p.evenement_id ? photosEvenementRecit(p) : ''}
     ${enteteAuteur(p)}
     ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
+    ${blocVideoPub(p)}
     ${p.evenement_id ? galerieComplete(p) : galerie(p)}
     ${piedReactions(p, aimes)}
   </article>`;
@@ -3787,7 +3853,7 @@ async function ouvrirBillet(p) {
 function carteEvenement(p, aimes, passe = false) {
   const d = new Date(p.evt_date);
   return `<article class="carte pub evenement ${passe ? 'passe' : ''}" data-pub="${p.id}">
-    ${galerie(p)}
+    ${blocVideoPub(p)}${galerie(p)}
     <div style="display:flex;gap:14px;align-items:flex-start;margin-top:${photosDe(p).length ? '12px' : '0'}">
       <div class="date-evt"><b>${d.getDate()}</b><span>${d.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '')}</span></div>
       <div style="flex:1;min-width:0">
@@ -6247,6 +6313,7 @@ async function vueNotifications() {
     if (n.genre === 'appel' && n.acteur_id) { location.hash = `#/messages/${n.acteur_id}`; return; }
     if (n.genre === 'abonnement' || n.genre === 'echeance') { location.hash = '#/formules'; return; }
     if (n.genre === 'bible') { location.hash = '#/bible/jour'; return; }
+    if (n.genre === 'inscription') { location.hash = '#/admin/membres'; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
@@ -6883,8 +6950,15 @@ function brancherTraduction(rafraichir) {
 const lectureVocale = { active: false, i: 0, versets: [] };
 // Musique douce sous la lecture, au choix : aucune, une radio chrétienne (style de la musique de fond) ou des titres MongongoWay
 const accomp = { audio: null, jeton: 0 };
-const choixAccomp = () => { try { return localStorage.getItem('mw-bible-musique') || 'aucune'; } catch (_) { return 'aucune'; } };
+const choixAccomp = () => { try { return localStorage.getItem('mw-bible-musique2') || 'quietseas'; } catch (_) { return 'quietseas'; } };
 const VOLUME_ACCOMP = 0.15;
+// Écran allumé pendant la lecture vocale de la Bible
+const veille = { verrou: null };
+async function garderEcranAllume() {
+  try { if ('wakeLock' in navigator && !veille.verrou) { veille.verrou = await navigator.wakeLock.request('screen'); veille.verrou.addEventListener('release', () => { veille.verrou = null; }); } } catch (_) {}
+}
+function libererEcran() { try { veille.verrou?.release(); } catch (_) {} veille.verrou = null; }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && lectureVocale.active) garderEcranAllume(); });
 function arreterAccomp() {
   accomp.jeton++;
   if (accomp.audio) { accomp.audio.onended = accomp.audio.onerror = null; accomp.audio.pause(); accomp.audio.removeAttribute('src'); accomp.audio.load(); }
@@ -6908,8 +6982,10 @@ async function lancerAccomp() {
       suivante();
     } else {
       const cat = (await chargerCatalogue()).filter((t) => t.audio_path);
+      // Quiet Seas (par défaut) : uniquement les titres de cet album, dans un ordre aléatoire
+      const qs = cat.filter((t) => /quiet\s*seas?/i.test(t.album || ''));
       const instr = cat.filter((t) => /instrument|playback/i.test(`${t.genre} ${t.album || ''} ${t.titre}`));
-      const liste = melanger(instr.length >= 3 ? instr : cat); let i = 0;
+      const liste = melanger(mode === 'quietseas' && qs.length ? qs : instr.length >= 3 ? instr : cat); let i = 0;
       const suivant = async () => { const t = liste[i++ % Math.max(liste.length, 1)]; if (!t || j !== accomp.jeton) return; try { jouerUrl(await urlAudio(t), suivant); } catch (_) { suivant(); } };
       suivant();
     }
@@ -6917,7 +6993,7 @@ async function lancerAccomp() {
 }
 function arreterLectureVocale() {
   lectureVocale.active = false;
-  arreterAccomp();
+  arreterAccomp(); libererEcran();
   try { speechSynthesis.cancel(); } catch (_) {}
   document.querySelectorAll('.verset.lu-voix').forEach((x) => x.classList.remove('lu-voix'));
   const b = document.getElementById('btn-ecouter-bible'); if (b) b.textContent = '🔊 Écouter';
@@ -6935,7 +7011,7 @@ function ecouterVersets() {
   lectureVocale.active = true; lectureVocale.i = 0; lectureVocale.versets = els;
   if (typeof fond !== 'undefined' && fond.actif) { fond.enPause = true; fond.audio?.pause(); }
   const b = document.getElementById('btn-ecouter-bible'); if (b) b.textContent = '⏹ Arrêter';
-  lancerAccomp();
+  lancerAccomp(); garderEcranAllume();
   const v = voixPour(bible.trad);
   if (!v) toast(bible.trad === 'kjv' ? 'Aucune voix anglaise installée : la voix par défaut lira le texte.' : 'Aucune voix française installée : la voix par défaut lira le texte.');
   const lireSuivant = () => {
@@ -6958,7 +7034,7 @@ try { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => {}; }
 function brancherChoixMusique() {
   const sel = $('#bible-musique'); if (!sel) return;
   sel.value = choixAccomp();
-  sel.onchange = () => { try { localStorage.setItem('mw-bible-musique', sel.value); } catch (_) {} if (lectureVocale.active) lancerAccomp(); };
+  sel.onchange = () => { try { localStorage.setItem('mw-bible-musique2', sel.value); } catch (_) {} if (lectureVocale.active) lancerAccomp(); };
 }
 async function programmeDuJour(date) {
   const { data: reg } = await sb.from('bible_reglages').select('date_debut').eq('id', 1).maybeSingle();
@@ -7069,7 +7145,7 @@ async function vueBibleJour(date) {
     <a href="#/bible" class="retour">‹ Bible</a>
     <div class="tete-bible"><div><div class="doux petit">${date === auj ? 'LECTURE D\'AUJOURD\'HUI' : 'LECTURE DU ' + esc(dateLongue(date).toUpperCase())} · JOUR ${p.jour}/365</div>
       <h1 style="margin:4px 0">${esc(refPassage(p))}</h1></div>${choixTraduction()}</div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="aucune">🎵 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas (aléatoire)</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
     <article class="texte-bible">${htmlVersets(vs, true)}</article>
     <div class="carte fin-lecture">
       ${lu ? `<div class="lu-ok">✓ Lu le ${esc(new Date(lu.lu_le).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}${lu.a_temps ? '' : ' <span class="doux petit">(rattrapage)</span>'}</div>
@@ -7112,7 +7188,7 @@ async function vueBibleChapitre(livre, chap) {
   vue.innerHTML = `<a href="#/bible/lire" class="retour">‹ Livres</a>
     <div class="tete-bible"><h1>${esc(nomLivre(livre))} ${chap}</h1>${choixTraduction()}</div>
     <div class="chapitres-bible">${Array.from({ length: l.nb_chapitres }, (_, i) => `<a href="#/bible/lire/${livre}/${i + 1}" class="${i + 1 === chap ? 'actif' : ''}">${i + 1}</a>`).join('')}</div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="aucune">🎵 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas (aléatoire)</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
     <article class="texte-bible">${htmlVersets(vs)}</article>
     <div class="nav-chapitres">${prec ? `<a class="btn secondaire" href="${prec}">‹ Précédent</a>` : '<span></span>'}${suiv ? `<a class="btn secondaire" href="${suiv}">Suivant ›</a>` : ''}</div>`;
   brancherTraduction(() => vueBibleChapitre(livre, chap));
@@ -7191,4 +7267,170 @@ async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-a
     if (!p || p.avant || !zone.isConnected) return;
     zone.innerHTML = `<a class="ligne-ens-accueil ligne-bible ${lu ? 'fait' : ''}" href="#/bible${lu ? '' : '/jour/' + auj}"><span>📖</span><span class="lea-texte"><b>${lu ? '✓ Lecture du jour faite' : 'Lecture du jour'} :</b> ${esc(refPassage(p))}</span><span class="lea-fleche">›</span></a>`;
   } catch (_) {}
+}
+
+// ───────────── Courtes vidéos dans Actualités et Événements ─────────────
+// Réduction automatique dans le téléphone (720p, environ 1,2 Mb/s) quand la vidéo est lourde, puis envoi.
+const VIDEO_DIRECTE_MAX = 20 * 1024 * 1024;   // en dessous, une vidéo MP4/WebM part telle quelle
+const VIDEO_DUREE_MAX = 180;                   // courte vidéo : 3 minutes au plus
+const urlVideoPub = (chemin) => chemin ? sb.storage.from('videos-pub').getPublicUrl(chemin).data.publicUrl : '';
+function dureeVideo(fichier) {
+  return new Promise((ok) => {
+    const v = document.createElement('video'); v.preload = 'metadata'; v.muted = true;
+    const url = URL.createObjectURL(fichier);
+    v.onloadedmetadata = () => { const d = v.duration, l = v.videoWidth, h = v.videoHeight; URL.revokeObjectURL(url); ok({ d, l, h }); };
+    v.onerror = () => { URL.revokeObjectURL(url); ok({ d: NaN, l: 0, h: 0 }); };
+    v.src = url;
+  });
+}
+function formatEnregistrement() {
+  const choix = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  return choix.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || null;
+}
+// Réencode la vidéo en la rejouant en silence (durée réelle de la vidéo), en 720p au plus
+function reduireVideo(fichier, infos, progres) {
+  return new Promise((ok, ko) => {
+    const format = formatEnregistrement();
+    if (!format) return ko(new Error('Ce téléphone ne sait pas réduire les vidéos. Choisissez une vidéo de moins de 20 Mo.'));
+    const echelle = Math.min(1, 1280 / Math.max(infos.l, infos.h), 720 / Math.min(infos.l, infos.h));
+    const L = Math.max(2, Math.round(infos.l * echelle / 2) * 2), H = Math.max(2, Math.round(infos.h * echelle / 2) * 2);
+    const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto';
+    const url = URL.createObjectURL(fichier); v.src = url;
+    const toile = document.createElement('canvas'); toile.width = L; toile.height = H;
+    const ctx = toile.getContext('2d');
+    let ac, flux, rec, morceaux = [], fini = false;
+    const nettoyer = () => { fini = true; try { ac?.close(); } catch (_) {} URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); };
+    v.onerror = () => { nettoyer(); ko(new Error('Vidéo illisible sur ce téléphone.')); };
+    v.oncanplay = async () => {
+      v.oncanplay = null;
+      try {
+        flux = toile.captureStream(30);
+        try {   // le son passe par Web Audio : il est enregistré sans sortir du haut-parleur
+          ac = new (window.AudioContext || window.webkitAudioContext)();
+          const source = ac.createMediaElementSource(v), dest = ac.createMediaStreamDestination();
+          source.connect(dest); dest.stream.getAudioTracks().forEach((p) => flux.addTrack(p));
+        } catch (_) { /* vidéo sans son */ }
+        rec = new MediaRecorder(flux, { mimeType: format, videoBitsPerSecond: 1200000, audioBitsPerSecond: 96000 });
+        rec.ondataavailable = (e) => { if (e.data?.size) morceaux.push(e.data); };
+        rec.onstop = () => { const type = format.split(';')[0]; const blob = new Blob(morceaux, { type }); nettoyer(); ok({ blob, type, ext: type === 'video/mp4' ? 'mp4' : 'webm' }); };
+        const dessiner = () => {
+          if (fini) return;
+          ctx.drawImage(v, 0, 0, L, H);
+          progres(Math.min(1, v.currentTime / (infos.d || 1)));
+          if (!v.ended) (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(dessiner) : requestAnimationFrame(dessiner));
+        };
+        v.onended = () => { progres(1); setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150); };
+        rec.start(1000);
+        await v.play();
+        dessiner();
+      } catch (e) { nettoyer(); ko(e); }
+    };
+  });
+}
+// Prépare puis envoie la vidéo ; renvoie son chemin dans le stockage
+async function envoyerVideoPub(fichier, bouton) {
+  if (!fichier) return null;
+  if (fichier.size > 500 * 1024 * 1024) throw new Error('Vidéo trop lourde (500 Mo max. au départ).');
+  const infos = await dureeVideo(fichier);
+  if (infos.d > VIDEO_DUREE_MAX + 1) throw new Error(`Vidéo trop longue : ${Math.round(infos.d)} s. Les courtes vidéos font 3 minutes au plus.`);
+  let blob = fichier, type = fichier.type || 'video/mp4', ext = /webm/.test(type) ? 'webm' : 'mp4';
+  const directe = fichier.size <= VIDEO_DIRECTE_MAX && /video\/(mp4|webm)/.test(type);
+  if (!directe) {
+    let ecranAllume = null; try { ecranAllume = await navigator.wakeLock?.request('screen'); } catch (_) {}
+    ouvrirModale(`<h3 style="margin-top:0">🎬 Réduction de la vidéo…</h3>
+      <p class="doux petit">${(fichier.size / 1048576).toFixed(1).replace('.', ',')} Mo au départ. La vidéo est rejouée en silence pour être allégée : comptez sa durée (${Math.round(infos.d || 0)} s). Gardez l'écran allumé et restez sur cette page.</p>
+      <div class="jauge" style="height:10px"><span id="jauge-video" style="width:0%"></span></div><p class="doux petit" id="txt-video" style="text-align:center">0 %</p>`);
+    try {
+      const r = await reduireVideo(fichier, infos, (x) => { const j = $('#jauge-video'); if (j) j.style.width = Math.round(x * 100) + '%'; const t = $('#txt-video'); if (t) t.textContent = Math.round(x * 100) + ' %'; });
+      ({ blob, type, ext } = r);
+    } finally { try { ecranAllume?.release(); } catch (_) {} fermerModale(); }
+    if (blob.size > 50 * 1024 * 1024) throw new Error('Même réduite, la vidéo dépasse 50 Mo. Choisissez une vidéo plus courte.');
+    toast(`Vidéo réduite : ${(blob.size / 1048576).toFixed(1).replace('.', ',')} Mo`);
+  }
+  if (bouton) bouton.textContent = 'Envoi de la vidéo…';
+  const chemin = `${etat.session.user.id}/${Date.now()}.${ext}`;
+  const { error } = await sb.storage.from('videos-pub').upload(chemin, blob, { contentType: type, upsert: true });
+  if (error) throw new Error(/fetch|network/i.test(error.message) ? 'La vidéo n\'a pas pu être envoyée (connexion coupée). Réessayez.' : error.message);
+  return chemin;
+}
+// Champ « 🎬 Vidéo » d'un formulaire (une vidéo par publication, aperçu et ✕)
+function selecteurVideo(input, apercu) {
+  let choisie = null;
+  input.onchange = () => {
+    choisie = input.files?.[0] || null; input.value = '';
+    apercu.innerHTML = choisie ? `<div class="apercu-video"><video src="${URL.createObjectURL(choisie)}" muted playsinline preload="metadata"></video><button type="button" class="retirer-video" title="Retirer">✕</button><span class="doux petit">${(choisie.size / 1048576).toFixed(1).replace('.', ',')} Mo${choisie.size > VIDEO_DIRECTE_MAX ? ' · sera réduite automatiquement' : ''}</span></div>` : '';
+    apercu.querySelector('.retirer-video')?.addEventListener('click', () => { choisie = null; apercu.innerHTML = ''; });
+  };
+  return { fichier: () => choisie, vider: () => { choisie = null; apercu.innerHTML = ''; } };
+}
+const blocVideoPub = (p) => p.video_path ? `<div class="pub-video" data-video-pub="${p.id}"><video src="${esc(urlVideoPub(p.video_path))}#t=0.5" preload="metadata" muted playsinline></video><span class="pub-video-play">▶</span></div>` : '';
+
+// Lecteur plein écran : vidéo suivante au hasard, j'aime, commentaires. En le fermant, on retrouve le fil tel quel.
+var lecteurVideos = { pool: [], vues: new Set(), courant: null, ouvert: false };
+async function ouvrirLecteurVideos(p, liste) {
+  lecteurVideos.pool = (liste || []).filter((x) => x.video_path && x.statut === 'publie');
+  lecteurVideos.vues = new Set();
+  // d'autres vidéos publiées pour varier
+  sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path)').eq('statut', 'publie').not('video_path', 'is', null).order('publie_le', { ascending: false }).limit(100)
+    .then(({ data }) => { (data || []).forEach((x) => { if (x.video_path && !lecteurVideos.pool.some((y) => y.id === x.id)) lecteurVideos.pool.push(x); }); });
+  if (!lecteurVideos.ouvert) { history.pushState({ lecteurVideos: true }, ''); lecteurVideos.ouvert = true; }
+  if (typeof fond !== 'undefined' && fond.actif) { fond.enPause = true; fond.audio?.pause(); }
+  audio.pause();
+  afficherVideoPlein(p);
+}
+function fermerLecteurVideos(depuisRetour = false) {
+  const el = $('#lecteur-videos'); if (el) { el.querySelector('video')?.pause(); el.remove(); }
+  document.body.classList.remove('sans-defilement');
+  if (lecteurVideos.ouvert && !depuisRetour) { lecteurVideos.ouvert = false; history.back(); }
+  lecteurVideos.ouvert = false;
+}
+window.addEventListener('popstate', () => { if (lecteurVideos.ouvert) fermerLecteurVideos(true); });
+function videoAuHasard() {
+  const c = lecteurVideos.courant?.id;
+  let reste = lecteurVideos.pool.filter((x) => x.id !== c && !lecteurVideos.vues.has(x.id));
+  if (!reste.length) { lecteurVideos.vues = new Set([c]); reste = lecteurVideos.pool.filter((x) => x.id !== c); }
+  return reste[Math.floor(Math.random() * reste.length)] || null;
+}
+async function afficherVideoPlein(p) {
+  lecteurVideos.courant = p; lecteurVideos.vues.add(p.id);
+  const uid = etat.session.user.id;
+  const { data: aime } = await sb.from('publication_jaimes').select('profil_id').eq('publication_id', p.id).eq('profil_id', uid).maybeSingle();
+  let el = $('#lecteur-videos');
+  if (!el) { el = document.createElement('div'); el.id = 'lecteur-videos'; document.body.appendChild(el); document.body.classList.add('sans-defilement'); }
+  el.innerHTML = `
+    <video src="${esc(urlVideoPub(p.video_path))}" autoplay playsinline controls controlslist="nodownload" class="lv-video"></video>
+    <button class="lv-fermer" title="Retour au fil">✕</button>
+    <div class="lv-infos"><b>${esc(p.profils?.nom_complet || 'Membre')}</b>${p.texte ? `<div class="lv-texte">${texteRiche(p.texte)}</div>` : ''}</div>
+    <div class="lv-actions">
+      <button data-lv="jaime" class="${aime ? 'aime' : ''}"><span>${aime ? '♥' : '♡'}</span><small>${p.nb_jaime || 0}</small></button>
+      <button data-lv="com"><span>💬</span><small>${p.nb_commentaires || 0}</small></button>
+      <button data-lv="suiv"><span>🔀</span><small>Suivante</small></button>
+    </div>
+    <div class="lv-coms cache"><div class="lv-coms-tete"><b>Commentaires</b><button data-lv="fermer-com">✕</button></div><div class="zone-com"></div></div>`;
+  const v = el.querySelector('video');
+  v.onended = () => { const s = videoAuHasard(); if (s) afficherVideoPlein(s); };
+  el.querySelector('.lv-fermer').onclick = () => fermerLecteurVideos();
+  // glisser vers le haut = vidéo suivante au hasard
+  let y0 = null;
+  v.addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+  v.addEventListener('touchend', (e) => { if (y0 != null && y0 - e.changedTouches[0].clientY > 80) { const s = videoAuHasard(); if (s) afficherVideoPlein(s); } y0 = null; });
+  el.querySelector('.lv-actions').onclick = async (e) => {
+    const b = e.target.closest('[data-lv]'); if (!b) return;
+    if (b.dataset.lv === 'suiv') { const s = videoAuHasard(); return s ? afficherVideoPlein(s) : toast('Pas d\'autre vidéo pour le moment.'); }
+    if (b.dataset.lv === 'com') { const z = el.querySelector('.lv-coms'); if (!z.classList.toggle('cache')) await chargerCommentaires(p, z.querySelector('.zone-com')); return; }
+    if (b.dataset.lv === 'jaime') {
+      b.disabled = true;
+      const deja = b.classList.contains('aime');
+      const r = deja ? await sb.from('publication_jaimes').delete().eq('publication_id', p.id).eq('profil_id', uid)
+                     : await sb.from('publication_jaimes').insert({ publication_id: p.id, profil_id: uid });
+      b.disabled = false; if (r.error) return erreur(r.error);
+      p.nb_jaime = Math.max(0, (p.nb_jaime || 0) + (deja ? -1 : 1));
+      b.classList.toggle('aime', !deja); b.innerHTML = `<span>${deja ? '♡' : '♥'}</span><small>${p.nb_jaime}</small>`;
+      if (lecteurVideos.aimes) { if (deja) lecteurVideos.aimes.delete(p.id); else lecteurVideos.aimes.add(p.id); }
+      // la carte du fil, en dessous, reste à jour
+      const cb = document.querySelector(`#fil [data-pub="${p.id}"] [data-jaime]`);
+      if (cb) cb.innerHTML = `${deja ? '♡' : '<span class="aime">♥</span>'} ${p.nb_jaime}`;
+    }
+  };
+  el.querySelector('[data-lv="fermer-com"]').onclick = () => el.querySelector('.lv-coms').classList.add('cache');
 }
