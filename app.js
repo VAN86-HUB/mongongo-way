@@ -1083,6 +1083,7 @@ async function jouer(t, depuisHistorique = false) {
     audio.src = await urlAudio(t);
     await audio.play();
     if (!t.ensId) sb.rpc('compter_ecoute', { p_titre_id: t.id }).then(() => {});
+    else sb.rpc('compter_ecoute_enseignement', { p_id: t.ensId }).then(() => {});   // enseignement : écoute comptée par personne
     if ('mediaSession' in navigator) {
       const pochette = urlPochette(t.pochette_path);
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -3166,6 +3167,7 @@ async function vueEnseignements(artisteId) {
     </div>
     <div class="actions" style="justify-content:flex-start">
       ${pistes.length ? '<button class="btn" id="ens-tout">▶ Tout écouter</button>' : ''}
+      ${estAdmin() ? `<button class="btn secondaire" id="ens-tous-lecteurs">👂 Tous les lecteurs</button>` : ''}
       ${peutPublier ? `<button class="btn secondaire" id="ens-pochette">🖼 ${a.pochette_enseignements ? 'Changer la pochette' : 'Mettre une pochette'}</button><input type="file" id="ens-fichier-pochette" accept="image/jpeg,image/png,image/webp" hidden>` : ''}
     </div>
     ${peutPublier ? `<details class="carte" id="ens-ajout" ${pistes.length && !fichierPret ? '' : 'open'}>
@@ -3190,17 +3192,17 @@ async function vueEnseignements(artisteId) {
         <div class="lt-infos">
           <span class="lt-titre" style="white-space:normal">${esc(e.theme)}</span>
           <span class="lt-artiste">QG : ${dateLongue(e.date_qg)} · Kinshasa : ${dateLongue(e.date_kinshasa)}</span>
-          <span class="lt-artiste">${e.duree_sec ? dureeLongue(e.duree_sec) + ' · ' : ''}publié le ${dateCourte(e.cree_le)}${e.nb_ecoutes ? ' · ' + e.nb_ecoutes + ' écoute' + (e.nb_ecoutes > 1 ? 's' : '') : ''}</span>
+          <span class="lt-artiste">${e.duree_sec ? dureeLongue(e.duree_sec) + ' · ' : ''}publié le ${dateCourte(e.cree_le)}${e.nb_ecoutes ? ' · ' + e.nb_ecoutes + ' écoute' + (e.nb_ecoutes > 1 ? 's' : '') : ''}${peutPublier ? (estAdmin() ? ` · <button class="lien-bouton petit" data-lecteurs-ens="${i}">👂 ${e.nb_lecteurs || 0} lecteur${e.nb_lecteurs > 1 ? 's' : ''} ›</button>` : ` · ${e.nb_lecteurs || 0} lecteur${e.nb_lecteurs > 1 ? 's' : ''}`) : ''}</span>
         </div>
         ${peutPublier ? `<button class="lien-bouton petit" style="color:var(--rouge)" data-suppr-ens="${i}">Supprimer</button>` : ''}
       </div>`; }).join('') || '<div class="vide"><span class="grand">🎓</span>Aucun enseignement publié pour le moment.</div>'}</div>`;
 
-  const ecouter = (i) => {
-    etat.file = pistes; jouer(pistes[i]);
-    sb.rpc('compter_ecoute_enseignement', { p_id: pistes[i].ensId }).then(() => {});
-  };
+  const ecouter = (i) => { etat.file = pistes; jouer(pistes[i]); };   // l'écoute est comptée dans jouer()
   $('#ens-tout')?.addEventListener('click', () => ecouter(0));
+  $('#ens-tous-lecteurs')?.addEventListener('click', () => nomsLecteursEnseignement({ artiste: a.id, titre: `Tous les enseignements de ${a.nom_scene}` }));
   $('#ens-liste').onclick = async (e) => {
+    const lec = e.target.closest('[data-lecteurs-ens]');
+    if (lec) { const x = liste[Number(lec.dataset.lecteursEns)]; return nomsLecteursEnseignement({ id: x.id, titre: `« ${x.theme} »` }); }
     const j = e.target.closest('[data-jouer-ens]'), d = e.target.closest('[data-suppr-ens]');
     if (j) {
       const i = Number(j.dataset.jouerEns);
@@ -7631,5 +7633,21 @@ async function nomsLecteurs(artisteId, d) {
       <div style="flex:1;min-width:0"><b>${esc(x.nom_complet || 'Sans nom')}</b>
         <div class="doux petit">${esc(x.telephone || '')}${d.noms !== 'titre' ? ` · ${x.nb_titres} titre${x.nb_titres > 1 ? 's' : ''}` : ''} · dernière écoute ${momentPrecis(x.derniere)}</div></div>
       <div class="compte-auditeurs"><b>${x.nb}</b><span>fois</span></div></div>`).join('') || '<p class="doux">Personne n\'a encore écouté.</p>'}
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
+}
+
+// Administrateur : qui a écouté un enseignement (ou tous ceux d'un artiste), et combien de fois
+async function nomsLecteursEnseignement(o) {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.rpc('lecteurs_enseignement', { p_id: o.id || null, p_artiste: o.artiste || null });
+  if (error) { fermerModale(); return erreur(error); }
+  const l = data || [];
+  ouvrirModale(`<h2 style="margin-top:0">👂 Lecteurs de l'enseignement</h2>
+    <p class="doux petit">${esc(o.titre)} · ${l.length} lecteur${l.length > 1 ? 's' : ''}</p>
+    ${l.map((x, i) => `<div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--ligne)">
+      <div class="rang ${i < 3 ? 'podium' : ''}">${i + 1}</div>
+      <div style="flex:1;min-width:0"><b>${esc(x.nom_complet || 'Sans nom')}</b>
+        <div class="doux petit">${esc(x.telephone || '')}${o.artiste ? ` · ${x.nb_enseignements} enseignement${x.nb_enseignements > 1 ? 's' : ''}` : ''} · dernière écoute ${momentPrecis(x.derniere)}</div></div>
+      <div class="compte-auditeurs"><b>${x.nb}</b><span>fois</span></div></div>`).join('') || '<p class="doux">Personne encore. Les noms sont enregistrés à partir d\'aujourd\'hui.</p>'}
     <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
 }
