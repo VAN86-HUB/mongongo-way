@@ -1036,3 +1036,6 @@ button.ligne-stat.actif { border-color: var(--or); box-shadow: 0 0 0 1px var(--o
 .chiffre-stat { display: flex; flex-direction: column; align-items: flex-end; min-width: 62px; flex: none; }
 .chiffre-stat b { font-size: 1.05em; }
 .chiffre-stat small { font-size: .7em; color: var(--doux, #999); }
+button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); font: inherit; background: none; border: 0; padding: 0; }
+.stats-art button.noms-lecteurs.carte { background: var(--carte); border: 1px solid var(--or); padding: 14px; width: 100%; }
+.noms-lecteurs small { color: var(--or) !important; }

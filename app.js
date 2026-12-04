@@ -3023,6 +3023,11 @@ async function vueAdmin(onglet = 'artistes') {
           <div class="compte-auditeurs"><b>${t.nb_auditeurs.toLocaleString('fr-FR')}</b><span>lecteurs</span></div>
         </button>`).join('') || '<div class="vide">Aucun titre publié.</div>'}`;
     $('#top-artiste').onchange = (e) => { sessionStorage.setItem('mw-top-artiste', e.target.value); vueAdmin('ecoutes'); };
+    if (choixArt) {   // un artiste choisi : son tableau complet (albums, chansons) avec les noms des lecteurs
+      zone.querySelectorAll('[data-auditeurs], .top-entete ~ p').forEach((x) => x.remove());
+      const z = document.createElement('div'); zone.appendChild(z);
+      statsEcoutesArtiste(z, choixArt);
+    }
     zone.onclick = async (e) => {
       const b = e.target.closest('[data-auditeurs]');
       if (!b) return;
@@ -7570,10 +7575,11 @@ function demarrerSurveillanceArrivees() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && estAdmin()) surveillerArrivees(); });
 
 // Espace artiste : écoutes de mes chansons — total, par album, par chanson (sans aucun nom de lecteur)
-async function statsEcoutesArtiste(zone) {
+async function statsEcoutesArtiste(zone, artisteId = null) {
+  const admin = !!artisteId && estAdmin();
   if (!zone) return;
   zone.innerHTML = '<div class="carte doux petit">Chargement des écoutes…</div>';
-  const { data, error } = await sb.rpc('stats_ecoutes_artiste');
+  const { data, error } = await sb.rpc('stats_ecoutes_artiste', artisteId ? { p_artiste: artisteId } : {});
   if (error || !data) { zone.innerHTML = ''; return; }
   const nb = (x) => Number(x || 0).toLocaleString('fr-FR');
   let filtre = null, tout = false;
@@ -7581,18 +7587,18 @@ async function statsEcoutesArtiste(zone) {
     const titres = (data.titres || []).filter((t) => !filtre || t.album === filtre);
     const vus = tout ? titres : titres.slice(0, 15);
     zone.innerHTML = `
-      <h2>📊 Mes écoutes</h2>
+      <h2>📊 ${admin ? 'Écoutes de l\'artiste' : 'Mes écoutes'}</h2>
       <div class="stats-art">
         <div class="carte"><b>${nb(data.lectures)}</b><span>lectures</span></div>
-        <div class="carte"><b>${nb(data.lecteurs)}</b><span>lecteurs différents</span></div>
+        ${admin ? `<button class="carte noms-lecteurs" data-noms="artiste"><b>${nb(data.lecteurs)}</b><span>lecteurs différents · voir les noms ›</span></button>` : `<div class="carte"><b>${nb(data.lecteurs)}</b><span>lecteurs différents</span></div>`}
       </div>
-      <p class="doux petit">Les noms des lecteurs restent privés : vous voyez seulement les chiffres.</p>
+      <p class="doux petit">${admin ? 'Touchez un nombre de lecteurs pour voir qui écoute, et combien de fois.' : 'Les noms des lecteurs restent privés : vous voyez seulement les chiffres.'}</p>
       <h3>Par album</h3>
       <div class="liste-albums-stats">${(data.albums || []).map((al) => `
         <button class="carte ligne-stat ${filtre === al.album ? 'actif' : ''}" data-album-stat="${esc(al.album)}">
           <span style="flex:1;min-width:0"><b>${esc(al.album)}</b><div class="doux petit">${al.nb_titres} titre${al.nb_titres > 1 ? 's' : ''}</div></span>
           <span class="chiffre-stat"><b>${nb(al.lectures)}</b><small>lectures</small></span>
-          <span class="chiffre-stat"><b>${nb(al.lecteurs)}</b><small>lecteurs</small></span>
+          ${admin ? `<span class="chiffre-stat noms-lecteurs" data-noms="album" data-album="${esc(al.album)}"><b>${nb(al.lecteurs)}</b><small>lecteurs ›</small></span>` : `<span class="chiffre-stat"><b>${nb(al.lecteurs)}</b><small>lecteurs</small></span>`}
         </button>`).join('')}</div>
       <h3>Par chanson ${filtre ? `<span class="doux petit">· ${esc(filtre)} <button class="lien-bouton petit" id="stat-tous">✕ tous les albums</button></span>` : ''}</h3>
       ${vus.map((t, i) => `
@@ -7600,12 +7606,30 @@ async function statsEcoutesArtiste(zone) {
           <span class="rang ${i < 3 ? 'podium' : ''}">${i + 1}</span>
           <span style="flex:1;min-width:0"><b>${esc(t.titre)}</b><div class="doux petit">${esc(t.album)}</div></span>
           <span class="chiffre-stat"><b>${nb(t.lectures)}</b><small>lectures</small></span>
-          <span class="chiffre-stat"><b>${nb(t.lecteurs)}</b><small>lecteurs</small></span>
+          ${admin ? `<button class="chiffre-stat noms-lecteurs" data-noms="titre" data-titre="${t.id}" data-libelle="${esc(t.titre)}"><b>${nb(t.lecteurs)}</b><small>lecteurs ›</small></button>` : `<span class="chiffre-stat"><b>${nb(t.lecteurs)}</b><small>lecteurs</small></span>`}
         </div>`).join('') || '<p class="doux">Aucune chanson publiée.</p>'}
       ${titres.length > 15 ? `<button class="btn secondaire plein" id="stat-plus" style="margin-top:10px">${tout ? 'Voir moins' : `Voir les ${titres.length} chansons`}</button>` : ''}`;
+    if (admin) zone.querySelectorAll('[data-noms]').forEach((x) => x.onclick = (ev) => { ev.stopPropagation(); nomsLecteurs(artisteId, x.dataset); });
     zone.querySelectorAll('[data-album-stat]').forEach((b) => b.onclick = () => { filtre = filtre === b.dataset.albumStat ? null : b.dataset.albumStat; tout = false; dessiner(); });
     zone.querySelector('#stat-tous')?.addEventListener('click', () => { filtre = null; dessiner(); });
     zone.querySelector('#stat-plus')?.addEventListener('click', () => { tout = !tout; dessiner(); });
   };
   dessiner();
+}
+
+// Administrateur : les noms des lecteurs (artiste, album ou chanson) et le nombre d'écoutes de chacun
+async function nomsLecteurs(artisteId, d) {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.rpc('lecteurs_ecoutes', { p_artiste: artisteId, p_album: d.noms === 'album' ? d.album : null, p_titre: d.noms === 'titre' ? d.titre : null });
+  if (error) { fermerModale(); return erreur(error); }
+  const l = data || [];
+  const titre = d.noms === 'album' ? `Album « ${esc(d.album)} »` : d.noms === 'titre' ? `« ${esc(d.libelle)} »` : 'Tous ses titres';
+  ouvrirModale(`<h2 style="margin-top:0">👂 Lecteurs</h2>
+    <p class="doux petit">${titre} · ${l.length} lecteur${l.length > 1 ? 's' : ''} · du plus assidu au moins assidu</p>
+    ${l.map((x, i) => `<div style="display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--ligne)">
+      <div class="rang ${i < 3 ? 'podium' : ''}">${i + 1}</div>
+      <div style="flex:1;min-width:0"><b>${esc(x.nom_complet || 'Sans nom')}</b>
+        <div class="doux petit">${esc(x.telephone || '')}${d.noms !== 'titre' ? ` · ${x.nb_titres} titre${x.nb_titres > 1 ? 's' : ''}` : ''} · dernière écoute ${momentPrecis(x.derniere)}</div></div>
+      <div class="compte-auditeurs"><b>${x.nb}</b><span>fois</span></div></div>`).join('') || '<p class="doux">Personne n\'a encore écouté.</p>'}
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
 }
