@@ -7289,7 +7289,7 @@ async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-a
 
 // ───────────── Courtes vidéos dans Actualités et Événements ─────────────
 // Réduction automatique dans le téléphone (720p, environ 1,2 Mb/s) quand la vidéo est lourde, puis envoi.
-const VIDEO_DIRECTE_MAX = 20 * 1024 * 1024;   // en dessous, une vidéo MP4/WebM part telle quelle
+const VIDEO_DIRECTE_MAX = 6 * 1024 * 1024;    // en dessous, une vidéo MP4/WebM part telle quelle (réseaux mobiles lents)
 const VIDEO_DUREE_MAX = 180;                   // courte vidéo : 3 minutes au plus
 const urlVideoPub = (chemin) => chemin ? sb.storage.from('videos-pub').getPublicUrl(chemin).data.publicUrl : '';
 function dureeVideo(fichier) {
@@ -7328,7 +7328,7 @@ function reduireVideo(fichier, infos, progres) {
           const source = ac.createMediaElementSource(v), dest = ac.createMediaStreamDestination();
           source.connect(dest); dest.stream.getAudioTracks().forEach((p) => flux.addTrack(p));
         } catch (_) { /* vidéo sans son */ }
-        rec = new MediaRecorder(flux, { mimeType: format, videoBitsPerSecond: 1200000, audioBitsPerSecond: 96000 });
+        rec = new MediaRecorder(flux, { mimeType: format, videoBitsPerSecond: 900000, audioBitsPerSecond: 96000 });
         rec.ondataavailable = (e) => { if (e.data?.size) morceaux.push(e.data); };
         rec.onstop = () => { const type = format.split(';')[0]; const blob = new Blob(morceaux, { type }); nettoyer(); ok({ blob, type, ext: type === 'video/mp4' ? 'mp4' : 'webm' }); };
         const dessiner = () => {
@@ -7367,13 +7367,33 @@ async function envoyerVideoPub(fichier, bouton) {
   }
   if (bouton) bouton.textContent = 'Envoi de la vidéo…';
   const chemin = `${etat.session.user.id}/${Date.now()}.${ext}`;
-  let { error } = await sb.storage.from('videos-pub').upload(chemin, blob, { contentType: type, upsert: true });
-  if (error && /fetch|network/i.test(error.message)) {   // un nouvel essai automatique avant d'abandonner
+  const taille = (blob.size / 1048576).toFixed(1).replace('.', ',');
+  const suivre = (x) => { if (bouton) bouton.textContent = `Envoi de la vidéo… ${Math.round(x * 100)} % (${taille} Mo)`; };
+  let { error } = await envoyerAvecProgres('videos-pub', chemin, blob, type, suivre);
+  if (error && /fetch|network|réseau/i.test(error.message)) {   // un nouvel essai automatique avant d'abandonner
     await new Promise((r) => setTimeout(r, 2000));
-    ({ error } = await sb.storage.from('videos-pub').upload(chemin, blob, { contentType: type, upsert: true }));
+    ({ error } = await envoyerAvecProgres('videos-pub', chemin, blob, type, suivre));
   }
   if (error) throw new Error(/fetch|network/i.test(error.message) ? 'La vidéo n\'a pas pu être envoyée (connexion coupée). Réessayez.' : error.message);
   return chemin;
+}
+// Envoi vers le stockage avec pourcentage d'avancement (le client Supabase n'en donne pas)
+async function envoyerAvecProgres(seau, chemin, blob, type, progres) {
+  const { data: { session } } = await sb.auth.getSession();
+  return new Promise((ok) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `${SUPABASE_URL}/storage/v1/object/${seau}/${chemin}`);
+    x.setRequestHeader('Authorization', `Bearer ${session?.access_token || SUPABASE_CLE}`);
+    x.setRequestHeader('apikey', SUPABASE_CLE);
+    x.setRequestHeader('x-upsert', 'true');
+    x.setRequestHeader('Content-Type', type);
+    x.timeout = 15 * 60 * 1000;
+    x.upload.onprogress = (e) => { if (e.lengthComputable) progres(e.loaded / e.total); };
+    x.onload = () => ok(x.status >= 200 && x.status < 300 ? { error: null } : { error: new Error((() => { try { return JSON.parse(x.responseText).message; } catch (_) { return 'Erreur ' + x.status; } })()) });
+    x.onerror = () => ok({ error: new Error('network') });
+    x.ontimeout = () => ok({ error: new Error('network') });
+    progres(0); x.send(blob);
+  });
 }
 // Champ « 🎬 Vidéo » d'un formulaire (une vidéo par publication, aperçu et ✕)
 function selecteurVideo(input, apercu) {
