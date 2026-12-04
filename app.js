@@ -6952,7 +6952,7 @@ const lectureVocale = { active: false, i: 0, versets: [] };
 const accomp = { audio: null, jeton: 0 };
 const choixAccomp = () => { try { return localStorage.getItem('mw-bible-musique2') || 'quietseas'; } catch (_) { return 'quietseas'; } };
 const VOLUME_ACCOMP = 0.15;
-const ALBUMS_BIBLE = ['Quiet Seas', 'Autre selection'];   // musique sous la lecture vocale de la Bible
+const ALBUMS_BIBLE = ['Quiet Seas', 'music instrumentale'];   // musique sous la lecture vocale de la Bible
 // Écran allumé pendant la lecture vocale de la Bible
 const veille = { verrou: null };
 async function garderEcranAllume() {
@@ -6984,7 +6984,7 @@ async function lancerAccomp() {
     } else {
       let liste;
       if (mode === 'quietseas') {
-        // Par défaut : uniquement les albums « Quiet Seas » et « Autre selection », dans un ordre aléatoire
+        // Par défaut : uniquement les albums « Quiet Seas » et « music instrumentale », dans un ordre aléatoire
         const { data } = await sb.from('titres').select('id, titre, album, audio_path, artistes(nom_scene)')
           .eq('statut', 'publie').not('audio_path', 'is', null).in('album', ALBUMS_BIBLE).limit(500);
         liste = melanger((data || []).filter((t) => t.audio_path && ALBUMS_BIBLE.includes(t.album)));
@@ -7153,7 +7153,7 @@ async function vueBibleJour(date) {
     <a href="#/bible" class="retour">‹ Bible</a>
     <div class="tete-bible"><div><div class="doux petit">${date === auj ? 'LECTURE D\'AUJOURD\'HUI' : 'LECTURE DU ' + esc(dateLongue(date).toUpperCase())} · JOUR ${p.jour}/365</div>
       <h1 style="margin:4px 0">${esc(refPassage(p))}</h1></div>${choixTraduction()}</div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas + Autre selection</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas + music instrumentale</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
     <article class="texte-bible">${htmlVersets(vs, true)}</article>
     <div class="carte fin-lecture">
       ${lu ? `<div class="lu-ok">✓ Lu le ${esc(new Date(lu.lu_le).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}${lu.a_temps ? '' : ' <span class="doux petit">(rattrapage)</span>'}</div>
@@ -7196,7 +7196,7 @@ async function vueBibleChapitre(livre, chap) {
   vue.innerHTML = `<a href="#/bible/lire" class="retour">‹ Livres</a>
     <div class="tete-bible"><h1>${esc(nomLivre(livre))} ${chap}</h1>${choixTraduction()}</div>
     <div class="chapitres-bible">${Array.from({ length: l.nb_chapitres }, (_, i) => `<a href="#/bible/lire/${livre}/${i + 1}" class="${i + 1 === chap ? 'actif' : ''}">${i + 1}</a>`).join('')}</div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas + Autre selection</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas + music instrumentale</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
     <article class="texte-bible">${htmlVersets(vs)}</article>
     <div class="nav-chapitres">${prec ? `<a class="btn secondaire" href="${prec}">‹ Précédent</a>` : '<span></span>'}${suiv ? `<a class="btn secondaire" href="${suiv}">Suivant ›</a>` : ''}</div>`;
   brancherTraduction(() => vueBibleChapitre(livre, chap));
