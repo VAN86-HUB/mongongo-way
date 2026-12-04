@@ -281,6 +281,8 @@ async function chargerProfil() {
   etat.profil = profil;
   etat.artiste = artiste;
   majModeLecture();
+  // administrateur : bulles « vient de se connecter » (lancées après le chargement complet du fichier)
+  setTimeout(() => { try { if (estAdmin() && !arrivees.minuteur) demarrerSurveillanceArrivees(); } catch (_) {} }, 1500);
   etat.tarifs = Object.fromEntries((tarifs || []).map((t) => [t.cle, t]));
 }
 
@@ -7483,3 +7485,35 @@ async function afficherVideoPlein(p) {
   };
   el.querySelector('[data-lv="fermer-com"]').onclick = () => el.querySelector('.lv-coms').classList.add('cache');
 }
+
+// ───────────── Administrateur : bulle « vient de se connecter » quand un membre arrive en ligne ─────────────
+var arrivees = { connus: null, minuteur: null };
+async function surveillerArrivees() {
+  if (!etat.session || !estAdmin() || document.visibilityState !== 'visible') return;
+  const { data, error } = await sb.rpc('membres_en_ligne');
+  if (error || !data) return;
+  const moi = etat.session.user.id;
+  const ids = new Set(data.map((m) => m.id));
+  if (arrivees.connus) {   // au premier passage, on mémorise seulement ceux déjà en ligne
+    data.filter((m) => m.id !== moi && !arrivees.connus.has(m.id)).forEach((m) => bulleArrivee(m));
+  }
+  arrivees.connus = ids;
+}
+function bulleArrivee(m) {
+  let pile = document.getElementById('pile-arrivees');
+  if (!pile) { pile = document.createElement('div'); pile.id = 'pile-arrivees'; document.body.appendChild(pile); }
+  const b = document.createElement('button');
+  b.className = 'bulle-arrivee';
+  b.innerHTML = `${avatar(m.nom_complet, m.photo_path)}<span><b>${esc(m.nom_complet || 'Un membre')}</b><br><span class="doux petit">🟢 vient de se connecter</span></span>`;
+  b.onclick = () => { b.remove(); fenetreHistorique(m.id, m.nom_complet); };
+  pile.appendChild(b);
+  setTimeout(() => { b.classList.add('partir'); setTimeout(() => b.remove(), 400); }, 8000);
+}
+function demarrerSurveillanceArrivees() {
+  clearInterval(arrivees.minuteur);
+  arrivees.connus = null;
+  if (!etat.session || !estAdmin()) return;
+  surveillerArrivees();
+  arrivees.minuteur = setInterval(surveillerArrivees, 30000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && estAdmin()) surveillerArrivees(); });
