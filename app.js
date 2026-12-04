@@ -3442,7 +3442,24 @@ async function vueAbonnement() {
 const urlImagePub = (p) => (p ? sb.storage.from('publications').getPublicUrl(p).data.publicUrl : '');
 const dateEvenement = (d) => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' à ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 // Texte d'une publication : retours à la ligne, et **gras** / *italique* écrits comme sur WhatsApp
-const texteRiche = (t) => esc(t || '').replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s.,;:!?)]|$)/gm, '$1<b>$2</b>').replace(/(^|[\s(])_([^_\n]+?)_(?=[\s.,;:!?)]|$)/gm, '$1<i>$2</i>').replace(/\n/g, '<br>');
+// Mise en forme d'un morceau de texte sans lien : **gras**, *gras*, _italique_, retours à la ligne
+const formaterTexte = (t) => esc(t || '').replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s.,;:!?)]|$)/gm, '$1<b>$2</b>').replace(/(^|[\s(])_([^_\n]+?)_(?=[\s.,;:!?)]|$)/gm, '$1<i>$2</i>').replace(/\n/g, '<br>');
+// Texte d'une publication : mise en forme + adresses web cliquables (ouvertes à l'extérieur)
+const texteRiche = (t) => {
+  const morceaux = String(t || '').split(/(https?:\/\/[^\s<>"]+)/g);
+  return morceaux.map((m, i) => {
+    if (i % 2 === 0) return formaterTexte(m);
+    const url = m.replace(/[.,;:!?)\]]+$/, ''), reste = m.slice(url.length);
+    const court = url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48) + (url.replace(/^https?:\/\/(www\.)?/, '').length > 48 ? '…' : '');
+    return `<a class="lien-texte" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(court)}</a>${esc(reste)}`;
+  }).join('');
+};
+// Aperçu YouTube sous le texte quand la publication contient un lien YouTube
+const apercuYoutube = (t) => {
+  const m = String(t || '').match(/https?:\/\/[^\s<>"]+/g) || [];
+  const id = m.map((u) => extraireYoutube(u)).find(Boolean);
+  return id ? `<a class="apercu-yt" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener noreferrer"><img src="${miniatureYoutube(id)}" alt="" loading="lazy"><span class="apercu-yt-play">▶</span><span class="apercu-yt-txt">Regarder sur YouTube</span></a>` : '';
+};
 
 // Minuit (début de la journée en cours) à l'heure de Kinshasa
 function debutDuJour() {
@@ -3718,7 +3735,7 @@ function cartePublication(p, aimes) {
     ${anniv}${recit}
     ${p.evenement_id ? photosEvenementRecit(p) : ''}
     ${enteteAuteur(p)}
-    ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
+    ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>${apercuYoutube(p.texte)}` : ''}
     ${blocVideoPub(p)}
     ${p.evenement_id ? galerieComplete(p) : galerie(p)}
     ${piedReactions(p, aimes)}
@@ -3897,7 +3914,7 @@ function carteEvenement(p, aimes, passe = false) {
       </div>
     </div>
     ${p.billetterie && !passe ? blocBillet(p) : ''}
-    ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
+    ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>${apercuYoutube(p.texte)}` : ''}
     <div class="doux petit" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center"><span>Annoncé par <a href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'un membre')}</a>${p.modifie_le ? ' · modifié' : ''}</span><span>${boutonModifPub(p)}${boutonSupprPub(p)}${p.auteur_id !== etat.session?.user.id && p.statut === 'publie' ? `<button class="lien-bouton bouton-signaler" data-signaler-pub="${p.id}" data-auteur="${p.auteur_id}" title="Signaler" aria-label="Signaler">⚑</button>` : ''}</span></div>
     ${badgeStatutPub(p)}
     ${piedReactions(p, aimes)}
