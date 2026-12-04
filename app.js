@@ -6960,6 +6960,16 @@ async function garderEcranAllume() {
 }
 function libererEcran() { try { veille.verrou?.release(); } catch (_) {} veille.verrou = null; }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && lectureVocale.active) garderEcranAllume(); });
+// La musique suit la voix : si la voix est coupée (arrêt, écran verrouillé, appel, application quittée), la musique s'arrête aussi
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && lectureVocale.active) arreterLectureVocale(); });
+setInterval(() => {
+  if (!lectureVocale.active) { if (accomp.audio) arreterAccomp(); return; }
+  try {
+    if (speechSynthesis.speaking || speechSynthesis.pending) { lectureVocale.silence = 0; return; }
+    lectureVocale.silence = (lectureVocale.silence || 0) + 1;
+    if (lectureVocale.silence >= 3) arreterLectureVocale();   // plus de voix depuis ~6 s : on coupe la musique
+  } catch (_) {}
+}, 2000);
 function arreterAccomp() {
   accomp.jeton++;
   if (accomp.audio) { accomp.audio.onended = accomp.audio.onerror = null; accomp.audio.pause(); accomp.audio.removeAttribute('src'); accomp.audio.load(); }
@@ -7031,7 +7041,7 @@ function ecouterVersets() {
     const u = new SpeechSynthesisUtterance(el.textContent.replace(/^\s*\d+\s*/, ''));
     u.lang = bible.trad === 'kjv' ? 'en-US' : 'fr-FR'; if (v) u.voice = v; u.rate = 0.95;
     u.onend = () => { lectureVocale.i++; lireSuivant(); };
-    u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') { lectureVocale.i++; lireSuivant(); } };
+    u.onerror = (e) => { if (e.error === 'interrupted' || e.error === 'canceled') { if (lectureVocale.active) arreterLectureVocale(); } else { lectureVocale.i++; lireSuivant(); } };
     speechSynthesis.speak(u);
   };
   lireSuivant();
