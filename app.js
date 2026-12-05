@@ -4548,15 +4548,49 @@ function ecranAppel(a) {
     <video id="video-distante" autoplay playsinline></video>
     <audio id="audio-distant" autoplay></audio>
     <video id="video-locale" autoplay playsinline muted></video>
+    <button type="button" class="appel-reduire cache" id="appel-reduire" title="Réduire l'appel et utiliser l'application">⌄ Réduire</button>
     <div class="appel-haut">
       <div class="appel-avatar">${esc((a.nom || '?').charAt(0).toUpperCase())}</div>
       <div class="appel-nom">${esc(a.nom || 'Membre')}</div>
       <div class="appel-etat" id="appel-etat">…</div>
+      <div class="appel-muet cache" id="appel-muet">🔇 ${esc((a.nom || 'Le membre').split(' ')[0])} a coupé son micro</div>
+      <div class="appel-moi-muet cache" id="appel-moi-muet">🔇 Votre micro est coupé</div>
     </div>
     <div class="appel-boutons" id="appel-boutons"></div>`;
   document.body.appendChild(el);
   document.body.classList.add('en-appel');
+  // Réduire : l'appel continue dans une petite bulle, on peut utiliser le reste de l'application
+  $('#appel-reduire', el).onclick = (e) => { e.stopPropagation(); reduireAppel(true); };
+  el.addEventListener('click', (e) => { if (el.classList.contains('reduit') && !e.target.closest('[data-act]')) reduireAppel(false); });
   return el;
+}
+function reduireAppel(oui) {
+  const el = $('#ecran-appel'); if (!el) return;
+  el.classList.toggle('reduit', oui);
+  document.body.classList.toggle('en-appel', !oui);
+  document.body.classList.toggle('appel-reduit', oui);
+}
+// Sortie du son : écouteur (contre l'oreille) ou haut-parleur.
+// Sur Android, Chrome suit le « micro » choisi : « Headset earpiece » = écouteur, « Speakerphone » = haut-parleur.
+async function choisirSortie(c, hautParleur) {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const motif = hautParleur ? /speaker|haut.?parleur/i : /earpiece|[ée]couteur|combin[ée]|receiver/i;
+    const cible = devs.find((d) => d.kind === 'audioinput' && motif.test(d.label));
+    if (cible) {
+      const nf = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: cible.deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const nt = nf.getAudioTracks()[0], anc = c.flux.getAudioTracks()[0];
+      if (anc) nt.enabled = anc.enabled;
+      await c.pc?.getSenders().find((x) => x.track?.kind === 'audio')?.replaceTrack(nt);
+      if (anc) { c.flux.removeTrack(anc); anc.stop(); }
+      c.flux.addTrack(nt);
+      return true;
+    }
+    const el = c.type === 'video' ? $('#video-distante') : $('#audio-distant');
+    const sortie = devs.find((d) => d.kind === 'audiooutput' && motif.test(d.label));
+    if (sortie && el?.setSinkId) { await el.setSinkId(sortie.deviceId); return true; }
+  } catch (e) { console.warn('sortie audio', e); }
+  return false;
 }
 function etatAppel(t) { const e = $('#appel-etat'); if (e) e.textContent = t; }
 function boutonsAppel(html) { const b = $('#appel-boutons'); if (b) b.innerHTML = html; }
@@ -4630,6 +4664,7 @@ function ouvrirCanal(c) {
       })
       .on('broadcast', { event: 'ice' }, ({ payload }) => { if (payload.de !== c.role) ajouterCandidat(c, payload.candidat); })
       .on('broadcast', { event: 'fin' }, ({ payload }) => finAppel(payload?.raison || 'Appel terminé.', false))
+      .on('broadcast', { event: 'micro' }, ({ payload }) => { c.autreMuet = !!payload?.coupe; $('#appel-muet')?.classList.toggle('cache', !c.autreMuet); $('#ecran-appel')?.classList.toggle('autre-muet', c.autreMuet); })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'appels', filter: `id=eq.${c.id}` }, ({ new: n }) => {
         if (n.statut === 'refuse' && c.role === 'appelant') finAppel(`${c.nom || 'Le membre'} a refusé l'appel.`, false);
         else if (n.statut === 'annule' && c.role === 'appele') finAppel('Appel annulé.', false);
@@ -4649,14 +4684,27 @@ function chrono(c) {
 function boutonsEnCours(c) {
   const video = c.type === 'video';
   boutonsAppel(`
-    <button class="rond-appel" data-act="micro" title="Couper le micro">🎙</button>
-    ${video ? '<button class="rond-appel" data-act="camera" title="Couper la caméra">📷</button><button class="rond-appel" data-act="tourner" title="Changer de caméra">🔄</button>' : ''}
-    <button class="rond-appel rouge" data-act="raccrocher" title="Raccrocher">✆</button>`);
+    <button class="rond-appel ${c.micCoupe ? 'coupe' : ''}" data-act="micro" title="Couper le micro"><span>${c.micCoupe ? '🔇' : '🎙'}</span><small>${c.micCoupe ? 'Micro coupé' : 'Micro'}</small></button>
+    <button class="rond-appel ${c.hautParleur ? 'actif' : ''}" data-act="hp" title="Haut-parleur"><span>${c.hautParleur ? '🔊' : '🔈'}</span><small>${c.hautParleur ? 'Haut-parleur' : 'Écouteur'}</small></button>
+    ${video ? '<button class="rond-appel" data-act="camera" title="Couper la caméra"><span>📷</span><small>Caméra</small></button><button class="rond-appel" data-act="tourner" title="Changer de caméra"><span>🔄</span><small>Tourner</small></button>' : ''}
+    <button class="rond-appel rouge" data-act="raccrocher" title="Raccrocher"><span>✆</span><small>Raccrocher</small></button>`);
+  $('#appel-reduire')?.classList.remove('cache');
   $('#appel-boutons').onclick = async (e) => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const act = b.dataset.act;
     if (act === 'raccrocher') return finAppel('Appel terminé.');
-    if (act === 'micro') { const t = c.flux.getAudioTracks()[0]; if (t) { t.enabled = !t.enabled; b.classList.toggle('coupe', !t.enabled); } }
+    if (act === 'micro') {
+      const t = c.flux.getAudioTracks()[0]; if (!t) return;
+      t.enabled = !t.enabled; c.micCoupe = !t.enabled;
+      try { c.canal?.send({ type: 'broadcast', event: 'micro', payload: { coupe: c.micCoupe } }); } catch (_) {}   // l'autre est prévenu
+      $('#appel-moi-muet')?.classList.toggle('cache', !c.micCoupe);
+      return boutonsEnCours(c);
+    }
+    if (act === 'hp') {
+      const voulu = !c.hautParleur;
+      if (await choisirSortie(c, voulu)) { c.hautParleur = voulu; toast(voulu ? '🔊 Haut-parleur activé' : '🔈 Son dans l\'écouteur'); return boutonsEnCours(c); }
+      return toast('Ce téléphone ne permet pas de changer la sortie du son depuis l\'application.', true);
+    }
     if (act === 'camera') { const t = c.flux.getVideoTracks()[0]; if (t) { t.enabled = !t.enabled; b.classList.toggle('coupe', !t.enabled); } }
     if (act === 'tourner') {
       try {
@@ -4690,7 +4738,7 @@ async function finAppel(raison = 'Appel terminé.', prevenir = true) {
   etatAppel(d ? `${raison} · ${duree(d)}` : raison);
   boutonsAppel('');
   setTimeout(() => {
-    $('#ecran-appel')?.remove(); document.body.classList.remove('en-appel');
+    $('#ecran-appel')?.remove(); document.body.classList.remove('en-appel', 'appel-reduit');
     if (appelEnCours === c) appelEnCours = null;
     if (location.hash.startsWith('#/messages/') && typeof window.__rafraichirConversation === 'function') window.__rafraichirConversation();
   }, 1600);
@@ -4708,6 +4756,8 @@ async function lancerAppel(autreId, nom, type = 'audio') {
   try {
     c.flux = await obtenirMedias(type);
     if (!c.flux.getVideoTracks().length) { c.type = 'audio'; $('#ecran-appel').className = 'ecran-appel audio'; }
+    c.hautParleur = c.type === 'video';
+    if (!c.hautParleur) await choisirSortie(c, false);   // appel audio : d'abord l'écouteur
     $('#video-locale').srcObject = c.flux; if (c.flux.getVideoTracks().length) $('#ecran-appel')?.classList.add('image-locale');
     if (c.fini) return;
     const { data, error } = await sb.from('appels').insert({ appelant_id: etat.session.user.id, appele_id: autreId, type: c.type }).select('id').single();
@@ -4756,6 +4806,8 @@ async function appelEntrant(a) {
     try {
       if (b.dataset.act === 'audio') c.type = 'audio_seul';
       c.flux = await obtenirMedias(b.dataset.act === 'audio' ? 'audio' : c.type);
+      c.hautParleur = c.type === 'video' && b.dataset.act !== 'audio';
+      if (!c.hautParleur) await choisirSortie(c, false);   // appel audio : d'abord l'écouteur
       if (c.type === 'audio_seul') c.type = 'video';   // on reçoit quand même l'image de l'autre
       $('#video-locale').srcObject = c.flux; if (c.flux.getVideoTracks().length) $('#ecran-appel')?.classList.add('image-locale');
       try { c.verrou = await navigator.wakeLock?.request('screen'); } catch (_) {}

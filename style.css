@@ -1071,3 +1071,32 @@ button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); fon
 .va-infos { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; opacity: .8; }
 .bulle-audio.en-cours .va-jouer { animation: pulse-vocal 1.2s infinite; }
 @keyframes pulse-vocal { 50% { box-shadow: 0 0 0 6px rgba(201,146,42,.25); } }
+
+/* Appel : boutons avec libellé, haut-parleur, micro coupé, réduction */
+.rond-appel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 74px; height: 74px; }
+.rond-appel span { font-size: 24px; line-height: 1; }
+.rond-appel small { font-size: 10px; font-weight: 600; opacity: .9; white-space: nowrap; }
+.rond-appel.rouge { transform: none; }
+.rond-appel.rouge span { display: inline-block; transform: rotate(135deg); }
+.rond-appel.coupe { background: #fff; color: #c0392b; }
+.rond-appel.actif { background: var(--or); color: #1a1426; }
+.appel-boutons { flex-wrap: wrap; gap: 16px; }
+.appel-muet, .appel-moi-muet { margin: 10px auto 0; display: inline-block; padding: 6px 14px; border-radius: 99px; font-size: 14px; font-weight: 600; background: rgba(224,82,82,.9); color: #fff; }
+.appel-moi-muet { background: rgba(255,255,255,.2); }
+.appel-haut > div.cache { display: none; }
+.appel-reduire { position: absolute; left: 14px; top: calc(env(safe-area-inset-top) + 12px); z-index: 3; border: 0; border-radius: 99px; padding: 8px 14px; font: inherit; font-size: 14px; font-weight: 600; color: #fff; background: rgba(255,255,255,.18); cursor: pointer; }
+.appel-reduire.cache { display: none; }
+/* Appel réduit : petite bulle en haut de l'écran */
+.ecran-appel.reduit { inset: auto; top: calc(env(safe-area-inset-top) + 8px); left: 50%; transform: translateX(-50%); width: auto; max-width: 92vw; height: auto; padding: 8px 16px 8px 10px; border-radius: 99px; flex-direction: row; justify-content: flex-start; gap: 10px; background: #2fae6f; box-shadow: 0 6px 20px rgba(0,0,0,.35); cursor: pointer; animation: none; }
+.ecran-appel.reduit .appel-boutons, .ecran-appel.reduit .appel-reduire, .ecran-appel.reduit video, .ecran-appel.reduit .appel-moi-muet { display: none !important; }
+.ecran-appel.reduit .appel-haut { display: flex; align-items: center; gap: 8px; text-shadow: none; }
+.ecran-appel.reduit .appel-avatar { width: 30px; height: 30px; font-size: 15px; margin: 0; box-shadow: none; animation: none; }
+.ecran-appel.reduit .appel-nom { font-size: 14px; font-weight: 700; margin: 0; }
+.ecran-appel.reduit .appel-etat { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ecran-appel.reduit .appel-etat::before { content: '📞 '; }
+.ecran-appel.reduit .appel-muet { margin: 0; padding: 2px 8px; font-size: 11px; }
+.ecran-appel.reduit { top: calc(env(safe-area-inset-top) + 66px); }
+.ecran-appel.reduit .appel-nom, .ecran-appel.reduit .appel-etat { white-space: nowrap; }
+.ecran-appel.reduit .appel-nom { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+.ecran-appel.reduit .appel-muet { font-size: 0; padding: 2px 6px; }
+.ecran-appel.reduit .appel-muet::after { content: '🔇'; font-size: 13px; }
