@@ -473,6 +473,23 @@ const garde = { ignorer: false, quitter: false, hashAvant: location.hash, demand
   const demanderSortie = () => {
     if (garde.demande) return;
     garde.demande = true;
+    if (audio.src && !audio.paused) {
+      const ens = !!etat.enCours?.ensId;
+      ouvrirModale(`
+      <div class="quitter-app">
+        <div class="quitter-icone">🎧</div>
+        <h2 style="margin:6px 0 4px">${ens ? 'Un enseignement est en cours' : 'Une écoute est en cours'}</h2>
+        <p class="doux petit" style="margin:0 0 12px">Pour l'écouter jusqu'à la fin, ne fermez pas l'application : appuyez sur le bouton <b>Accueil</b> (○) de votre téléphone. Le son continue, même écran éteint, et vous pouvez l'arrêter depuis la barre de notifications.</p>
+        <div style="display:grid;gap:10px">
+          <button class="btn" id="btn-rester">🎧 Continuer l'écoute</button>
+          <button class="btn secondaire" id="btn-quitter">Arrêter et quitter</button>
+        </div>
+      </div>`);
+      $('#btn-rester').onclick = rester;
+      $('#btn-quitter').onclick = () => { audio.pause(); quitter(); };
+      $('#modale').addEventListener('click', function fond(ev) { if (ev.target.id === 'modale') { this.removeEventListener('click', fond); rester(); } });
+      return;
+    }
     ouvrirModale(`
       <div class="quitter-app">
         <div class="quitter-icone">⏻</div>
@@ -494,6 +511,11 @@ const garde = { ignorer: false, quitter: false, hashAvant: location.hash, demand
     if (n == null || n >= garde.pos) { if (n != null) garde.pos = n; return; }   // navigation vers l'avant : rien à faire
     // ---- vrai « retour » ----
     const avant = garde.hashAvant;
+    if (garde.demande && audio.src && !audio.paused) {        // écoute en cours : retour = on garde l'écoute
+      garde.ignorer = true; empiler(avant || '#/accueil');
+      setTimeout(() => { garde.ignorer = false; garde.hashAvant = location.hash; }, 0);
+      return fermerDemande();
+    }
     if (garde.demande) return quitter();                     // retour pendant la question = quitter
     if (estAccueil(avant)) {                                 // depuis l'Accueil : on reste et on propose de quitter
       garde.ignorer = true;
@@ -1085,8 +1107,8 @@ async function jouer(t, depuisHistorique = false) {
     etat.enCours = t;
     afficherLecteur(t);
     $('#lecteur-bouton').textContent = '…';
-    audio.src = await urlAudio(t);
-    await audio.play();
+    etat.chargementAudio = true;
+    try { audio.src = await urlAudio(t); await audio.play(); } finally { etat.chargementAudio = false; }
     if (!t.ensId) sb.rpc('compter_ecoute', { p_titre_id: t.id }).then(() => {});
     else sb.rpc('compter_ecoute_enseignement', { p_id: t.ensId }).then(() => {});   // enseignement : écoute comptée par personne
     if ('mediaSession' in navigator) {
@@ -6780,10 +6802,11 @@ function occupe() {
   const clip = $$('video').some((v) => !v.paused);
   const saisie = $$('textarea, input:not([type=file]):not([type=search]):not([type=radio]):not([type=checkbox])').some((x) => x.value && x.offsetParent && !x.readOnly && x.id !== 'tel-paie' && x.id !== 'tel-don');
   const envoi = $$('button[disabled]').length > 0 || !!$('.progression:not(.cache)');
-  return !audio.paused || clip || saisie || envoi || !$('#modale').classList.contains('cache');
+  return !audio.paused || etat.chargementAudio || clip || saisie || envoi || !$('#modale').classList.contains('cache');
 }
 function appliquerMiseAJour() {
   if (!majEnAttente) return;
+  if (document.visibilityState !== 'visible') return;   // en arrière-plan : on n'interrompt jamais l'écoute
   if (!occupe()) { location.reload(); return; }
   // Occupé : on propose sans forcer
   if (!$('#bandeau-maj')) {
