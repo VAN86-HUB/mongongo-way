@@ -1100,3 +1100,15 @@ button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); fon
 .ecran-appel.reduit .appel-nom { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
 .ecran-appel.reduit .appel-muet { font-size: 0; padding: 2px 6px; }
 .ecran-appel.reduit .appel-muet::after { content: '🔇'; font-size: 13px; }
+
+/* Témoignages sous les enseignements */
+.ens-temo-bloc { padding: 0 12px 12px 70px; border-bottom: 1px solid var(--bord, rgba(127,127,127,.15)); margin-bottom: 4px; }
+.temo-bouton { border: 1px solid var(--or); background: transparent; color: var(--texte); border-radius: 99px; padding: 6px 14px; font: inherit; font-size: 14px; cursor: pointer; }
+.temo-bouton b { color: var(--or); }
+.temo-bouton .temo-action { color: var(--or); font-weight: 600; }
+.zone-temo { margin-top: 10px; }
+.zone-temo.cache { display: none; }
+.liste-temo { margin-top: 10px; }
+.temoignage { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--bord, rgba(127,127,127,.15)); }
+.temoignage .com-texte { margin: 4px 0; }
+@media (max-width: 500px) { .ens-temo-bloc { padding-left: 12px; } }

@@ -3157,6 +3157,51 @@ async function raccourciEnseignements(zone, fine = false) {
       <span class="doux">›</span></a>`;
   } catch (_) { /* raccourci facultatif */ }
 }
+// ---------- Témoignages sous chaque enseignement ----------
+async function chargerTemoignages(ens, zone, i) {
+  zone.innerHTML = '<p class="doux petit">Chargement…</p>';
+  const { data, error } = await sb.from('temoignages_enseignements')
+    .select('id, contenu, cree_le, profil_id, profils(nom_complet, photo_path)')
+    .eq('enseignement_id', ens.id).order('cree_le', { ascending: false }).limit(300);
+  if (error) { zone.innerHTML = ''; return erreur(error); }
+  const uid = etat.session?.user?.id;
+  const majCompteur = (n) => {
+    ens.nb_temoignages = n;
+    const b = $(`[data-nb-temo="${i}"]`);
+    if (b) { b.textContent = n; b.nextSibling.textContent = ' ' + (n > 1 ? 'témoignages' : 'témoignage') + ' · '; }
+  };
+  majCompteur((data || []).length);
+  zone.innerHTML = `
+    ${uid ? `<form class="form-commentaire form-temo"><textarea class="zone-ecrire" rows="1" maxlength="2000" placeholder="Votre témoignage…" required></textarea><button class="btn petit" type="submit">Envoyer</button></form>` : '<p class="doux petit"><a href="#/connexion">Connectez-vous</a> pour témoigner.</p>'}
+    <div class="liste-temo">${(data || []).map((t) => `
+      <div class="temoignage">
+        ${avatar(t.profils?.nom_complet, t.profils?.photo_path, undefined, t.profil_id)}
+        <div style="flex:1;min-width:0">
+          <div><a class="auteur" href="#/membre/${t.profil_id}">${esc(t.profils?.nom_complet || 'Membre')}</a> <span class="doux petit">${momentPrecis(t.cree_le)}</span></div>
+          <p class="com-texte">${texteRiche(t.contenu)}</p>
+          ${t.profil_id === uid || estAdmin() ? `<button class="lien-bouton petit" style="color:var(--doux)" data-suppr-temo="${t.id}">Supprimer</button>` : ''}
+        </div>
+      </div>`).join('') || '<p class="doux petit" style="margin:8px 0 0">Aucun témoignage pour le moment. Soyez le premier à témoigner !</p>'}</div>`;
+  const f = $('.form-temo', zone);
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    const t = $('textarea', f), contenu = t.value.trim(); if (!contenu) return;
+    const b = $('button', f); b.disabled = true;
+    const { error: e2 } = await sb.from('temoignages_enseignements').insert({ enseignement_id: ens.id, profil_id: uid, contenu });
+    b.disabled = false;
+    if (e2) return erreur(e2);
+    toast('🙏 Merci pour votre témoignage !');
+    chargerTemoignages(ens, zone, i);
+  };
+  zone.onclick = async (e) => {
+    const d = e.target.closest('[data-suppr-temo]'); if (!d) return;
+    if (!confirm('Supprimer ce témoignage ?')) return;
+    d.disabled = true;
+    const { error: e3 } = await sb.from('temoignages_enseignements').delete().eq('id', d.dataset.supprTemo);
+    if (e3) { d.disabled = false; return erreur(e3); }
+    chargerTemoignages(ens, zone, i);
+  };
+}
 async function vueEnseignements(artisteId) {
   chargement();
   let q = sb.from('artistes').select('id, nom_scene, profil_id, enseignements, pochette_enseignements').eq('enseignements', true);
@@ -3222,12 +3267,24 @@ async function vueEnseignements(artisteId) {
           <span class="lt-artiste">${e.duree_sec ? dureeLongue(e.duree_sec) + ' · ' : ''}publié le ${dateCourte(e.cree_le)}${e.nb_ecoutes ? ' · ' + e.nb_ecoutes + ' écoute' + (e.nb_ecoutes > 1 ? 's' : '') : ''}${peutPublier ? (estAdmin() ? ` · <button class="lien-bouton petit" data-lecteurs-ens="${i}">👂 ${e.nb_lecteurs || 0} lecteur${e.nb_lecteurs > 1 ? 's' : ''} ›</button>` : ` · ${e.nb_lecteurs || 0} lecteur${e.nb_lecteurs > 1 ? 's' : ''}`) : ''}</span>
         </div>
         ${peutPublier ? `<button class="lien-bouton petit" style="color:var(--rouge)" data-suppr-ens="${i}">Supprimer</button>` : ''}
+      </div>
+      <div class="ens-temo-bloc">
+        <button class="temo-bouton" data-temo="${i}">💬 <b data-nb-temo="${i}">${e.nb_temoignages || 0}</b> ${(e.nb_temoignages || 0) > 1 ? 'témoignages' : 'témoignage'} · <span class="temo-action">Lire et témoigner</span></button>
+        <div class="zone-temo cache" id="temo-${i}"></div>
       </div>`; }).join('') || '<div class="vide"><span class="grand">🎓</span>Aucun enseignement publié pour le moment.</div>'}</div>`;
 
   const ecouter = (i) => { etat.file = pistes; jouer(pistes[i]); };   // l'écoute est comptée dans jouer()
   $('#ens-tout')?.addEventListener('click', () => ecouter(0));
   $('#ens-tous-lecteurs')?.addEventListener('click', () => nomsLecteursEnseignement({ artiste: a.id, titre: `Tous les enseignements de ${a.nom_scene}` }));
   $('#ens-liste').onclick = async (e) => {
+    const tb = e.target.closest('[data-temo]');
+    if (tb) {
+      const i = Number(tb.dataset.temo), zone = $('#temo-' + i);
+      const ouvert = !zone.classList.toggle('cache');
+      $('.temo-action', tb).textContent = ouvert ? 'Fermer' : 'Lire et témoigner';
+      if (ouvert) chargerTemoignages(liste[i], zone, i);
+      return;
+    }
     const lec = e.target.closest('[data-lecteurs-ens]');
     if (lec) { const x = liste[Number(lec.dataset.lecteursEns)]; return nomsLecteursEnseignement({ id: x.id, titre: `« ${x.theme} »` }); }
     const j = e.target.closest('[data-jouer-ens]'), d = e.target.closest('[data-suppr-ens]');
