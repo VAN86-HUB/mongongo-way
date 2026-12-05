@@ -1047,3 +1047,27 @@ button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); fon
 .liste-qui-aime { max-height: 60vh; overflow-y: auto; }
 .ligne-qui-aime { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--ligne); color: inherit; text-decoration: none; }
 .modale.au-dessus { z-index: 9600; }
+
+/* Zones d'écriture : grandissent avec le texte, plus grandes pendant l'écriture */
+.form-commentaire { align-items: flex-end; }
+.form-commentaire textarea.zone-ecrire { flex: 1; min-height: 46px; max-height: 200px; padding: 12px 16px; border-radius: 22px; resize: none; font-size: 16px; line-height: 1.4; overflow-y: auto; transition: min-height .15s, font-size .15s; }
+.form-commentaire textarea.zone-ecrire:focus { min-height: 64px; font-size: 18px; border-radius: 18px; }
+.form-commentaire .btn { flex-shrink: 0; min-height: 46px; }
+.form-msg textarea#msg-texte { font-size: 16px; line-height: 1.4; transition: min-height .15s, font-size .15s; max-height: 200px; }
+.form-msg textarea#msg-texte:focus { min-height: 64px; font-size: 18px; border-radius: 18px; }
+.bulle-texte { font-size: 16.5px; line-height: 1.45; }
+
+/* Message vocal */
+.bulle-audio[data-vocal] { display: flex; align-items: center; gap: 10px; min-width: 220px; max-width: 280px; padding: 4px 2px; }
+.va-jouer { flex: none; width: 42px; height: 42px; border-radius: 50%; border: 0; cursor: pointer; font-size: 16px; display: grid; place-items: center; background: var(--or); color: #1a1426; box-shadow: 0 2px 6px rgba(0,0,0,.18); }
+.bulle.moi .va-jouer { background: #1a1426; color: var(--or); }
+.va-milieu { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.va-barre { position: relative; height: 6px; border-radius: 99px; background: rgba(127,127,127,.3); cursor: pointer; }
+.bulle.moi .va-barre { background: rgba(0,0,0,.18); }
+.va-plein { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 99px; background: var(--or); }
+.bulle.moi .va-plein { background: #1a1426; }
+.va-point { position: absolute; top: 50%; left: 0; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--or); }
+.bulle.moi .va-point { background: #1a1426; }
+.va-infos { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; opacity: .8; }
+.bulle-audio.en-cours .va-jouer { animation: pulse-vocal 1.2s infinite; }
+@keyframes pulse-vocal { 50% { box-shadow: 0 0 0 6px rgba(201,146,42,.25); } }

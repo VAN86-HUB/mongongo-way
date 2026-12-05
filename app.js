@@ -1247,7 +1247,7 @@ async function vueTitre(id) {
     ${t.statut === 'publie' ? `
     <h2>Commentaires <span class="doux petit">(${coms?.length || 0})</span></h2>
     <form class="form-commentaire" id="form-com">
-      <input id="com" maxlength="1000" placeholder="Un mot pour l'artiste…" required>
+      <textarea id="com" class="zone-ecrire" rows="1" maxlength="1000" placeholder="Un mot pour l'artiste…" required></textarea>
       <button class="btn petit" type="submit">Envoyer</button>
     </form>
     <div id="coms">${(coms || []).map(commentaireHtml).join('') || '<p class="doux petit">Soyez le premier à commenter.</p>'}</div>` : ''}`;
@@ -4275,7 +4275,7 @@ async function vueConversation(autre) {
   const bulle = (m) => m.estAppel ? ligneAppel(m) : `<div class="bulle ${m.expediteur_id === uid ? 'moi' : 'lui'}" data-msg="${m.id}">
       ${m.contexte_type ? lienContexte(m) : ''}
       ${m.reponse_a ? `<div class="citation dans-bulle" data-aller="${m.reponse_a}">${resume(messages.find((x) => x.id === m.reponse_a))}</div>` : ''}
-      ${m.audio_path ? `<div class="bulle-audio"><span>🎤</span><audio controls controlslist="nodownload noplaybackrate" preload="none" src="${esc(liensAudio[m.audio_path] || '')}"></audio>${m.audio_duree ? `<span class="doux petit">${duree(m.audio_duree)}</span>` : ''}</div>` : ''}
+      ${m.audio_path ? `<div class="bulle-audio" data-vocal data-duree="${m.audio_duree || 0}"><button type="button" class="va-jouer" aria-label="Écouter">▶</button><div class="va-milieu"><div class="va-barre"><div class="va-plein"></div><span class="va-point"></span></div><div class="va-infos"><span>🎤 Message vocal</span><span class="va-temps">${m.audio_duree ? duree(m.audio_duree) : '0:00'}</span></div></div><audio preload="none" src="${esc(liensAudio[m.audio_path] || '')}"></audio></div>` : ''}
       ${m.contenu?.trim() ? `<div class="bulle-texte">${texteRiche(m.contenu)}</div>` : ''}
       <div class="bulle-heure">${momentPrecis(m.cree_le)}${m.expediteur_id === uid ? (m.lu_le ? ' · Lu' : ' · Envoyé') : ''}</div>
     </div>`;
@@ -4316,7 +4316,7 @@ async function vueConversation(autre) {
   minuterieConversation = setInterval(() => { if (document.visibilityState === 'visible' && $('#fil-messages')) charger(false); }, 8000);
 
   const ta = $('#msg-texte');
-  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; });
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 200) + 'px'; });
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); $('#form-msg').requestSubmit(); } });
   // ---------- Origine du message (annonce, candidature, artiste…) ----------
   let contexte = await lireContexteMessage();
@@ -6289,7 +6289,7 @@ async function chargerCommentaires(p, zone) {
   };
   const html = racines.map((r) => ligne(r, false) + tous.filter((c) => c.id !== r.id && c.parent_id && racine(c) === r.id).map((c) => ligne(c, true)).join('')).join('');
   zone.innerHTML = `${html}
-    <form class="form-commentaire" data-principal><input maxlength="1000" placeholder="Écrire un commentaire…" required><button class="btn petit" type="submit">Envoyer</button></form>`;
+    <form class="form-commentaire" data-principal><textarea class="zone-ecrire" rows="1" maxlength="1000" placeholder="Écrire un commentaire…" required></textarea><button class="btn petit" type="submit">Envoyer</button></form>`;
   const compteur = () => { const b = zone.closest('[data-pub]')?.querySelector('[data-com]'); if (b) b.textContent = `💬 ${p.nb_commentaires}`; };
   const envoyer = async (contenu, parent) => {
     const { error: e2 } = await sb.from('publication_commentaires').insert({ publication_id: p.id, profil_id: uid, contenu, parent_id: parent || null });
@@ -6300,7 +6300,7 @@ async function chargerCommentaires(p, zone) {
   };
   $('form[data-principal]', zone).onsubmit = async (e) => {
     e.preventDefault();
-    const inp = $('input', e.target), contenu = inp.value.trim();
+    const inp = $('textarea', e.target), contenu = inp.value.trim();
     if (contenu) await envoyer(contenu, null);
   };
   zone.onclick = async (e) => {
@@ -6323,14 +6323,14 @@ async function chargerCommentaires(p, zone) {
     if (rep) {
       const c = parId[rep.dataset.repondre], bloc = rep.closest('.commentaire');
       $$('.form-reponse', zone).forEach((f) => f.remove());
-      bloc.insertAdjacentHTML('beforeend', `<form class="form-commentaire form-reponse"><input maxlength="1000" placeholder="Répondre à ${esc(c.profils?.nom_complet || 'ce membre')}…" required><button class="btn petit" type="submit">Répondre</button></form>`);
-      const f = $('.form-reponse', bloc); $('input', f).focus();
-      f.onsubmit = async (ev) => { ev.preventDefault(); const t = $('input', f).value.trim(); if (t) await envoyer(t, c.id); };
+      bloc.insertAdjacentHTML('beforeend', `<form class="form-commentaire form-reponse"><textarea class="zone-ecrire" rows="1" maxlength="1000" placeholder="Répondre à ${esc(c.profils?.nom_complet || 'ce membre')}…" required></textarea><button class="btn petit" type="submit">Répondre</button></form>`);
+      const f = $('.form-reponse', bloc); $('textarea', f).focus();
+      f.onsubmit = async (ev) => { ev.preventDefault(); const t = $('textarea', f).value.trim(); if (t) await envoyer(t, c.id); };
     }
     if (mod) {
       const c = parId[mod.dataset.modifCom], bloc = mod.closest('.commentaire'), texte = $('.com-texte', bloc);
-      texte.outerHTML = `<form class="form-commentaire form-modif"><input maxlength="1000" value="${esc(c.contenu)}" required><button class="btn petit" type="submit">Enregistrer</button><button class="btn secondaire petit" type="button" data-annuler>Annuler</button></form>`;
-      const f = $('.form-modif', bloc); const i = $('input', f); i.focus(); i.setSelectionRange(i.value.length, i.value.length);
+      texte.outerHTML = `<form class="form-commentaire form-modif"><textarea class="zone-ecrire" rows="1" maxlength="1000" required>${esc(c.contenu)}</textarea><button class="btn petit" type="submit">Enregistrer</button><button class="btn secondaire petit" type="button" data-annuler>Annuler</button></form>`;
+      const f = $('.form-modif', bloc); const i = $('textarea', f); ajusterZone(i); i.focus(); i.setSelectionRange(i.value.length, i.value.length);
       $('[data-annuler]', f).onclick = () => chargerCommentaires(p, zone);
       f.onsubmit = async (ev) => {
         ev.preventDefault();
@@ -6572,7 +6572,7 @@ async function vueDirect(id) {
       <div class="direct-chat carte">
         <h3 style="margin:0 0 8px">${enDirect ? 'Discussion en direct' : 'Discussion'}</h3>
         <div id="chat-direct" class="chat-direct"><div class="doux petit">Chargement…</div></div>
-        ${enDirect ? `<form id="f-chat" class="form-commentaire"><input maxlength="300" placeholder="Écrire un message…" required><button class="btn petit" type="submit">Envoyer</button></form>`
+        ${enDirect ? `<form id="f-chat" class="form-commentaire"><textarea class="zone-ecrire" rows="1" maxlength="300" placeholder="Écrire un message…" required></textarea><button class="btn petit" type="submit">Envoyer</button></form>`
           : `<p class="doux petit" style="margin:8px 0 0">${d.statut === 'programme' ? 'La discussion s\'ouvrira au début du direct.' : 'La discussion est fermée : voici les messages échangés pendant le direct.'}</p>`}
       </div>
     </div>`;
@@ -6598,7 +6598,7 @@ async function vueDirect(id) {
   };
   $('#f-chat')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const inp = $('input', e.target), contenu = inp.value.trim(); if (!contenu) return;
+    const inp = $('textarea', e.target), contenu = inp.value.trim(); if (!contenu) return;
     const { error: e2 } = await sb.from('direct_messages').insert({ direct_id: id, profil_id: uid, contenu });
     if (e2) return erreur(e2);
     inp.value = ''; await chargerChat(); $('#chat-direct').scrollTop = 1e6;
@@ -7705,3 +7705,49 @@ async function nomsLecteursEnseignement(o) {
       <div class="compte-auditeurs"><b>${x.nb}</b><span>fois</span></div></div>`).join('') || '<p class="doux">Personne encore. Les noms sont enregistrés à partir d\'aujourd\'hui.</p>'}
     <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
 }
+
+// ---------- Zones d'écriture qui grandissent avec le texte ----------
+function ajusterZone(z) { if (!z) return; z.style.height = 'auto'; z.style.height = Math.min(z.scrollHeight + 2, 200) + 'px'; }
+document.addEventListener('input', (e) => { if (e.target.matches?.('textarea.zone-ecrire')) ajusterZone(e.target); });
+// Vidée après l'envoi : on la remet à sa taille de départ
+document.addEventListener('submit', (e) => { const z = e.target.querySelector?.('textarea.zone-ecrire'); if (z) setTimeout(() => { if (!z.value) z.style.height = ''; }, 600); }, true);
+document.addEventListener('keydown', (e) => {
+  const z = e.target;
+  if (z.matches?.('textarea.zone-ecrire') && e.key === 'Enter' && !e.shiftKey && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); z.form?.requestSubmit(); }
+});
+
+// ---------- Lecteur des messages vocaux ----------
+const tempsVocal = (s) => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function majVocal(b) {
+  const a = $('audio', b); if (!a) return;
+  const tot = isFinite(a.duration) && a.duration ? a.duration : Number(b.dataset.duree) || 0;
+  const p = tot ? Math.min(1, a.currentTime / tot) : 0;
+  $('.va-plein', b).style.width = (p * 100) + '%';
+  $('.va-point', b).style.left = (p * 100) + '%';
+  $('.va-temps', b).textContent = a.currentTime > 0 && !a.ended ? tempsVocal(a.currentTime) + ' / ' + tempsVocal(tot) : tempsVocal(tot);
+  $('.va-jouer', b).textContent = a.paused ? '▶' : '❚❚';
+  b.classList.toggle('en-cours', !a.paused);
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-vocal]'); if (!b) return;
+  e.stopPropagation();                                     // ne pas ouvrir le menu du message
+  const a = $('audio', b);
+  if (!a.dataset.branche) {
+    a.dataset.branche = '1';
+    ['timeupdate', 'play', 'pause', 'loadedmetadata'].forEach((ev) => a.addEventListener(ev, () => majVocal(b)));
+    a.addEventListener('ended', () => { a.currentTime = 0; majVocal(b); });
+  }
+  const barre = e.target.closest('.va-barre');
+  if (barre) {                                             // toucher la barre = aller à cet endroit
+    const r = barre.getBoundingClientRect(), tot = isFinite(a.duration) && a.duration ? a.duration : Number(b.dataset.duree) || 0;
+    if (tot) { try { a.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * tot; } catch (_) {} }
+    if (a.paused) a.play().catch(() => {});
+    return;
+  }
+  if (!e.target.closest('.va-jouer')) return;
+  if (a.paused) {
+    $$('[data-vocal] audio').forEach((x) => { if (x !== a) x.pause(); });
+    if (!audio.paused) audio.pause();                      // la musique s'arrête pendant le vocal
+    a.play().catch(() => toast('Lecture impossible pour le moment.', true));
+  } else a.pause();
+}, true);
