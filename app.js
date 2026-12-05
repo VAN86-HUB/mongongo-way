@@ -578,6 +578,10 @@ async function vueAccueil() {
     .limit(1000);
   if (error) throw error;
   etat.catalogue = titres;
+  // Nouveautés : seulement les titres publiés depuis moins de 5 jours
+  const limiteNouv = Date.now() - 5 * 86400000;
+  const recents = titres.filter((t) => t.publie_le && new Date(t.publie_le).getTime() >= limiteNouv);
+  if (!vueAccueil.tri) vueAccueil.tri = recents.length ? 'nouveautes' : 'albums';
 
   const prenom = (etat.profil?.nom_complet || '').split(' ')[0];
   vue.innerHTML = `
@@ -615,11 +619,12 @@ async function vueAccueil() {
     }
     $('#liste').className = 'liste';
     const classement = vueAccueil.tri === 'ecoutes';
-    const liste = classement ? [...liste0].sort(parAuditeurs) : liste0;
+    const liste = classement ? [...liste0].sort(parAuditeurs) : (q ? liste0 : liste0.filter((t) => recents.includes(t)));
     etat.file = liste;
     $('#liste').innerHTML = liste.length ? liste.map((t, i) => classement ? ligneClassement(t, i) : ligneTitre(t)).join('') : `
-      <div class="vide"><span class="grand">♪</span>${titres.length ? 'Aucun résultat.' : 'Aucun titre publié pour le moment.<br>Les premiers chants arrivent bientôt !'}</div>`;
+      <div class="vide"><span class="grand">♪</span>${q ? 'Aucun résultat.' : !classement && titres.length ? 'Aucune nouveauté ces 5 derniers jours.<br>Découvrez les <a href="#" id="voir-albums" style="color:var(--or)">albums</a>.' : titres.length ? 'Aucun résultat.' : 'Aucun titre publié pour le moment.<br>Les premiers chants arrivent bientôt !'}</div>`;
     brancherLignes($('#liste'));
+    $('#voir-albums')?.addEventListener('click', (e) => { e.preventDefault(); $('[data-tri="albums"]').click(); });
   };
   dessinerListe(titres);
   $$('[data-tri]').forEach((b) => b.onclick = () => {
