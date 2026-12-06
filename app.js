@@ -7040,6 +7040,7 @@ sb.auth.onAuthStateChange((evenement, session) => {
 // Radio Browser. La radio décide de l'ordre des chansons. Elle se coupe dès qu'un titre ou un clip de
 // MongongoWay joue, puis reprend quand il s'arrête.
 const STYLES_FOND = [
+  { id: 'theway', nom: '🎶 Theway-musique', artiste: /theway/i },   // toutes les chansons de l'artiste, ordre aléatoire
   { id: 'gospel', nom: 'Gospel', q: [{ tagList: 'gospel' }, { tag: 'gospel' }] },
   { id: 'rnb', nom: 'R&B', q: [{ tagList: 'christian,r&b' }, { tagList: 'gospel,rnb' }, { tagList: 'christian,rnb' }, { tag: 'urban gospel' }, { tagList: 'gospel,soul' }] },
   { id: 'pop', nom: 'Pop', q: [{ tagList: 'christian,pop' }, { tag: 'christian pop' }, { tag: 'ccm' }, { tag: 'christian contemporary' }] },
@@ -7111,10 +7112,36 @@ function attendreGeste() {
   const go = () => { document.removeEventListener('pointerdown', go, true); if (fond.actif && fond.audio && !fond.enPause) fond.audio.play().catch(() => {}); };
   document.addEventListener('pointerdown', go, true);
 }
+// Musique de fond tirée des chansons d'un artiste MongongoWay (Theway-musique), au hasard, sans lecteur visible
+async function demarrerFondArtiste(st, g) {
+  const { data: arts } = await sb.from('artistes').select('id, nom_scene');
+  const ids = (arts || []).filter((a) => st.artiste.test(a.nom_scene || '')).map((a) => a.id);
+  const { data } = ids.length ? await sb.from('titres').select('id, titre, album, audio_path, artiste_id')
+    .eq('statut', 'publie').not('audio_path', 'is', null).in('artiste_id', ids).limit(1000) : { data: [] };
+  if (g !== fond.genre) return;
+  let liste = melanger((data || []).filter((t) => t.audio_path));
+  if (!liste.length) return toast('Aucune chanson de Theway-musique disponible pour le moment.', true);
+  fond.radio = null; let i = 0, erreurs = 0;
+  const suivant = async () => {
+    if (g !== fond.genre || !fond.actif) return;
+    if (i >= liste.length) { liste = melanger(liste); i = 0; }   // tout joué : nouveau tirage au hasard
+    const t = liste[i++];
+    arreterAudioFond();
+    const a = new Audio(); a.preload = 'auto'; a.volume = 0.6; a.dataset.fond = '1'; fond.audio = a;
+    a.onended = () => { erreurs = 0; suivant(); };
+    a.onerror = () => { if (++erreurs < 5) suivant(); };
+    try { a.src = await urlAudio(t); } catch (_) { if (++erreurs < 5) suivant(); return; }
+    if (g !== fond.genre || fond.audio !== a) return;
+    if (!fond.enPause) a.play().catch((e) => { if (e?.name === 'NotAllowedError') attendreGeste(); });
+  };
+  fond.enPause = !!mediaMongongoEnCours() || lectureVocale.active;
+  suivant();
+}
 async function demarrerFond(styleId) {
   const st = STYLES_FOND.find((s) => s.id === styleId); if (!st) return;
   fond.genre++; const g = fond.genre;
   arreterAudioFond(); fond.style = st.id; fond.actif = true; sauverFond(); majBoutonFond();
+  if (st.artiste) return demarrerFondArtiste(st, g);
   fond.stations = await stationsDuStyle(st); fond.i = 0;
   if (g !== fond.genre) return;
   if (!fond.stations.length) { toast('Impossible de joindre les radios. Vérifiez votre connexion Internet.', true); return; }
@@ -7132,18 +7159,24 @@ document.addEventListener('play', (e) => {
 const reprendreFond = (e) => {
   if (e.target?.dataset?.fond) return;
   setTimeout(() => {
-    if (!fond.actif || mediaMongongoEnCours()) return;
+    if (!fond.actif || mediaMongongoEnCours() || lectureVocale.active) return;   // pas pendant la lecture de la Bible
     fond.enPause = false;
-    if (fond.audio) { fond.audio.src = fond.radio?.url || fond.audio.src; fond.audio.play().catch(() => attendreGeste()); }
+    if (fond.audio) { if (fond.radio) fond.audio.src = fond.radio.url; fond.audio.play().catch(() => attendreGeste()); }
   }, 600);
 };
+// Coupe immédiatement tout ce qui joue : chanson, clip, vidéo, messages vocaux et musique de fond
+function couperTousLesSons(sauf = null) {
+  try { if (!audio.paused) audio.pause(); } catch (_) {}
+  document.querySelectorAll('audio, video').forEach((m) => { if (m !== sauf && !m.dataset.fond && !m.paused && m.id !== 'audio-distant' && m.id !== 'video-distante' && m.id !== 'video-locale') m.pause(); });
+  if (typeof fond !== 'undefined') { fond.enPause = true; fond.audio?.pause(); }
+}
 document.addEventListener('pause', reprendreFond, true);
 document.addEventListener('ended', reprendreFond, true);
 
 function modaleFond() {
   const actuel = fond.actif ? fond.style : null;
   ouvrirModale(`<h3>🎵 Musique de fond</h3>
-    <p class="doux petit">Musique chrétienne (français et anglais) diffusée par des radios Internet. Elle joue pendant que vous êtes dans l'application, sans lecteur à l'écran. Elle s'arrête quand vous écoutez une chanson ou un clip de MongongoWay, puis reprend ensuite.</p>
+    <p class="doux petit">Toutes les chansons de <b>Theway-musique</b> au hasard, ou de la musique chrétienne (français et anglais) diffusée par des radios Internet. Elle joue pendant que vous êtes dans l'application, sans lecteur à l'écran. Elle s'arrête quand vous écoutez une chanson, un clip, un message vocal ou la Bible audio, puis reprend ensuite.</p>
     <div class="styles-fond">${STYLES_FOND.map((s) => `<button class="puce-fond${s.id === actuel ? ' choisi' : ''}" data-style-fond="${s.id}">${s.nom}</button>`).join('')}</div>
     ${fond.actif && fond.radio ? `<p class="doux petit" style="margin-top:10px">En ce moment : ${esc(fond.radio.nom)}</p>` : ''}
     <div style="display:flex;gap:8px;margin-top:14px">
@@ -7266,7 +7299,7 @@ async function lancerAccomp() {
   };
   try {
     if (mode === 'radio') {
-      const st = STYLES_FOND.find((x) => x.id === (fond.style || 'instrumental')) || STYLES_FOND[0];
+      const st = STYLES_FOND.find((x) => x.id === (fond.style || 'instrumental') && x.q) || STYLES_FOND.find((x) => x.id === 'instrumental');
       const stations = await stationsDuStyle(st); let i = 0;
       const suivante = () => { const s = stations[i++]; if (s) jouerUrl(s.url, suivante); };
       suivante();
@@ -7306,7 +7339,7 @@ function ecouterVersets() {
   const els = [...vue.querySelectorAll('.verset')];
   if (!els.length) return;
   lectureVocale.active = true; lectureVocale.i = 0; lectureVocale.versets = els;
-  if (typeof fond !== 'undefined' && fond.actif) { fond.enPause = true; fond.audio?.pause(); }
+  couperTousLesSons();   // chanson, clip et musique de fond s'arrêtent tout de suite
   const b = document.getElementById('btn-ecouter-bible'); if (b) b.textContent = '⏹ Arrêter';
   lancerAccomp(); garderEcranAllume();
   const v = voixPour(bible.trad);
@@ -7913,8 +7946,8 @@ document.addEventListener('click', (e) => {
   }
   if (!e.target.closest('.va-jouer')) return;
   if (a.paused) {
-    $$('[data-vocal] audio').forEach((x) => { if (x !== a) x.pause(); });
-    if (!audio.paused) audio.pause();                      // la musique s'arrête pendant le vocal
+    if (lectureVocale.active) arreterLectureVocale();
+    couperTousLesSons(a);                                  // chanson, clip, autres vocaux et musique de fond s'arrêtent
     a.play().catch(() => toast('Lecture impossible pour le moment.', true));
   } else a.pause();
 }, true);
