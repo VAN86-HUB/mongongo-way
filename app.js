@@ -3255,6 +3255,14 @@ async function chargerTemoignages(ens, zone, i) {
 }
 async function vueEnseignements(artisteId) {
   chargement();
+  // Lien d'une notification : #/enseignements/partage/<id de l'enseignement> → on ouvre ses partages du cœur
+  if (artisteId === 'partage') {
+    const ensId = location.hash.split('/')[3];
+    const { data: en } = ensId ? await sb.from('enseignements_audio').select('artiste_id').eq('id', ensId).maybeSingle() : { data: null };
+    try { if (ensId) sessionStorage.setItem('mw-ouvrir-partage', ensId); } catch (_) {}
+    artisteId = en?.artiste_id || null;
+    if (artisteId) history.replaceState(null, '', `#/enseignements/${artisteId}`);
+  }
   let q = sb.from('artistes').select('id, nom_scene, profil_id, enseignements, pochette_enseignements').eq('enseignements', true);
   if (artisteId) q = q.eq('id', artisteId);
   const { data: arts, error } = await q.limit(1);
@@ -3327,6 +3335,13 @@ async function vueEnseignements(artisteId) {
   const ecouter = (i) => { etat.file = pistes; jouer(pistes[i]); };   // l'écoute est comptée dans jouer()
   $('#ens-tout')?.addEventListener('click', () => ecouter(0));
   $('#ens-tous-lecteurs')?.addEventListener('click', () => nomsLecteursEnseignement({ artiste: a.id, titre: `Tous les enseignements de ${a.nom_scene}` }));
+  // Ouvrir directement les partages du cœur d'un enseignement (venu d'une notification)
+  setTimeout(() => {
+    let cible = null; try { cible = sessionStorage.getItem('mw-ouvrir-partage'); sessionStorage.removeItem('mw-ouvrir-partage'); } catch (_) {}
+    const k = cible ? liste.findIndex((x) => x.id === cible) : -1;
+    const bt = k >= 0 ? $(`[data-temo="${k}"]`) : null;
+    if (bt) { bt.click(); bt.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  }, 300);
   $('#ens-liste').onclick = async (e) => {
     const tb = e.target.closest('[data-temo]');
     if (tb) {
@@ -6677,7 +6692,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', nouveaute: '✦', paiement: '💰' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', priorite_activite: '⭐', nouveaute: '✦', paiement: '💰', moderation: '🛡' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
@@ -6701,6 +6716,7 @@ async function vueNotifications() {
     if (n.genre === 'bible') { location.hash = '#/bible/jour'; return; }
     if (n.genre === 'inscription') { location.hash = '#/admin/membres'; return; }
     if (n.genre === 'moderation') { location.hash = '#/moderation'; return; }
+    if (n.genre === 'priorite_activite' && n.enseignement_id) { location.hash = '#/enseignements/partage/' + n.enseignement_id; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
