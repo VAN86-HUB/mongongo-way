@@ -1121,3 +1121,12 @@ button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); fon
 /* Glisser pour répondre */
 .bulle { position: relative; touch-action: pan-y; }
 .bulle.glisse-ok::before { content: '↩'; position: absolute; left: -34px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--or); color: #1a1426; font-size: 15px; }
+
+/* Partages du cœur : j'aime et réponses */
+.actions-temo { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.jaime-temo { color: var(--doux); font-weight: 600; }
+.jaime-temo.aime { color: #e0525a; }
+.reponses-temo { margin-top: 4px; }
+.temoignage.reponse-temo { padding: 8px 0 4px; border-top: 0; }
+.temoignage.reponse-temo .avatar { width: 30px; height: 30px; font-size: 13px; }
+.zone-rep-temo .form-commentaire { margin-top: 8px; }
