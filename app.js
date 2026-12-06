@@ -229,8 +229,8 @@ function ouvrirModale(html) {
   $('#modale-boite').innerHTML = html;
   $('#modale').classList.remove('cache');
 }
-function fermerModale() { $('#modale').classList.add('cache'); }
-$('#modale').addEventListener('click', (e) => { if (e.target.id === 'modale' || e.target.closest('[data-fermer]')) fermerModale(); });
+function fermerModale() { $('#modale').classList.add('cache'); $('#modale').classList.remove('obligatoire'); }
+$('#modale').addEventListener('click', (e) => { if ((e.target.id === 'modale' && !$('#modale').classList.contains('obligatoire')) || e.target.closest('[data-fermer]')) fermerModale(); });
 
 const estAdmin = () => etat.profil?.role === 'admin';
 
@@ -550,7 +550,13 @@ function vueConnexion() {
         <form class="form-connexion" id="form-auth">
           ${mode === 'inscription' ? `
             <label for="nom">Nom complet</label>
-            <input id="nom" required autocomplete="name" placeholder="Ex. Grâce Mbuyi">` : ''}
+            <input id="nom" required autocomplete="name" placeholder="Ex. Grâce Mbuyi">
+            <div class="deux-colonnes">
+              <div><label for="ins-pays">Pays</label><input id="ins-pays" required list="liste-pays-ins" maxlength="80" autocomplete="country-name" placeholder="Ex. RD Congo"></div>
+              <div><label for="ins-ville">Ville</label><input id="ins-ville" required maxlength="80" autocomplete="address-level2" placeholder="Ex. Kinshasa"></div>
+            </div>
+            <datalist id="liste-pays-ins">${PAYS.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+            <p class="doux petit" style="margin:4px 0 0">🔒 Pays et ville : visibles seulement par l'administration.</p>` : ''}
           <label for="tel">Numéro de téléphone</label>
           <input id="tel" type="tel" required inputmode="tel" autocomplete="tel" placeholder="Ex. 0812345678">
           <label for="mdp">Mot de passe</label>
@@ -569,8 +575,11 @@ function vueConnexion() {
       try {
         if (mode === 'inscription') {
           const nom = $('#nom').value.trim();
+          const lieu = { pays: $('#ins-pays').value.trim(), ville: $('#ins-ville').value.trim() };
+          if (lieu.pays.length < 2 || !lieu.ville) return toast('Indiquez votre pays et votre ville.', true);
           const { data, error } = await sb.auth.signUp({ email, password, options: { data: { nom_complet: nom, telephone: '+' + tel } } });
           if (error) throw error;
+          try { localStorage.setItem('mw-lieu-attente', JSON.stringify(lieu)); } catch (_) {}   // enregistré dès la première session
           if (!data.session) {
             toast('Compte créé. Il doit être activé par l\'administrateur avant la connexion.');
             mode = 'connexion'; dessiner();
@@ -2366,7 +2375,10 @@ function lireDuree(fichier) {
 async function vueProfil() {
   await chargerProfil();
   const p = etat.profil || {};
-  const { data: naiss } = await sb.from('naissances').select('date_naissance, affichage').eq('profil_id', p.id).maybeSingle();
+  const [{ data: naiss }, { data: lieu }] = await Promise.all([
+    sb.from('naissances').select('date_naissance, affichage').eq('profil_id', p.id).maybeSingle(),
+    sb.from('localisations').select('pays, ville').eq('profil_id', p.id).maybeSingle()
+  ]);
   vue.innerHTML = `
     <div class="profil-tete">
       <div class="photo-profil">
@@ -2397,6 +2409,7 @@ async function vueProfil() {
       <a href="#/bloques">Membres bloqués <span class="doux petit">· gérer</span></a>
       <a href="#/archives">Mes événements passés <span class="doux petit">· archives et récits</span></a>
       <button id="modif-nom">Modifier mon nom</button>
+      <button id="modif-lieu">📍 Pays et ville <span class="doux" id="lieu-actuel">${lieu ? esc(lieu.ville + ', ' + lieu.pays) : 'à renseigner'}</span></button>
       <button id="modif-naissance">Date de naissance <span class="doux" id="naiss-actuelle">${naiss ? esc(dateNaissanceTexte(naiss)) : 'à renseigner'}</span></button>
       <button id="choix-theme">Apparence <span class="doux" id="theme-actuel">${themeActuel() === 'jour' ? '☀ Jour' : '☾ Nuit'}</span></button>
       <button id="installer" class="cache">Installer l'application sur ce téléphone</button>
@@ -2413,6 +2426,7 @@ async function vueProfil() {
       Idée originale : <b style="color:var(--texte)">Danny Mulumba</b><br>
       Conçu et développé par <b style="color:var(--texte)">Van MUFWAR</b> (BVM), à Kinshasa
     </div>`;
+  $('#modif-lieu').onclick = () => formulaireLocalisation(lieu, () => vueProfil());
   $('#changer-photo').onclick = () => $('#fichier-photo').click();
   $('#fichier-photo').onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = '';
@@ -2970,7 +2984,8 @@ async function vueAdmin(onglet = 'artistes') {
   }
 
   if (onglet === 'membres') {
-    const { data: membres, error: e3 } = await sb.rpc('liste_membres');
+    const [{ data: membres, error: e3 }, { data: lieux }] = await Promise.all([sb.rpc('liste_membres'), sb.from('localisations').select('profil_id, pays, ville')]);
+    const lieuDe = Object.fromEntries((lieux || []).map((x) => [x.profil_id, x]));
     if (e3) throw e3;
     const roles = { croyant: 'Croyant', artiste: 'Artiste', admin: 'Administrateur' };
     const quand = (d) => {
@@ -2988,7 +3003,7 @@ async function vueAdmin(onglet = 'artistes') {
     const nbEnLigne = liste.filter((m) => estEnLigne(m.derniere_activite)).length;
     zone.innerHTML = `
       <p class="doux petit" style="margin-top:0">${liste.length} membre${liste.length > 1 ? 's' : ''} (vous exclu) · <span class="en-ligne">● ${nbEnLigne} en ligne</span>${liste.filter((m) => recent(m.inscrit_le)).length ? ` · <b>${liste.filter((m) => recent(m.inscrit_le)).length} nouveau${liste.filter((m) => recent(m.inscrit_le)).length > 1 ? 'x' : ''}</b> en tête` : ''} · puis les plus récemment actifs.</p>
-      <div class="recherche"><input id="cherche-membre" type="search" placeholder="Rechercher un nom ou un numéro…"></div>
+      <div class="recherche"><input id="cherche-membre" type="search" placeholder="Rechercher un nom, un numéro, une ville ou un pays…"></div>
       <div id="liste-membres"></div>`;
     const dessiner = (l) => {
       $('#liste-membres').innerHTML = l.length ? l.map((m) => `
@@ -2997,6 +3012,7 @@ async function vueAdmin(onglet = 'artistes') {
           <div style="flex:1;min-width:0">
             <div style="font-weight:600">${esc(m.nom_complet || 'Sans nom')} ${recent(m.inscrit_le) ? '<span class="badge en_attente">Nouveau</span>' : ''}</div>
             <div class="doux petit">${esc(m.telephone || '')} · ${m.role === 'admin' ? 'Administrateur' : m.nom_artiste ? 'Artiste' : 'Croyant'}${m.nom_artiste ? ' (' + esc(m.nom_artiste) + ')' : ''}</div>
+            <div class="petit">${lieuDe[m.id] ? `📍 ${esc(lieuDe[m.id].ville)}, ${esc(lieuDe[m.id].pays)}` : '<span class="doux">📍 Pays et ville pas encore renseignés</span>'}</div>
             <div class="petit" style="margin-top:2px">${estEnLigne(m.derniere_activite)
               ? '<span class="en-ligne">● En ligne</span>'
               : `<span class="doux">Dernière connexion : ${momentPrecis(m.derniere_activite)}${m.derniere_activite ? ` (${quand(m.derniere_activite)})` : ''}</span>`}</div>
@@ -3029,7 +3045,7 @@ async function vueAdmin(onglet = 'artistes') {
     };
     $('#cherche-membre').oninput = (e) => {
       const q = sansAccent(e.target.value.trim());
-      dessiner(!q ? liste : liste.filter((m) => sansAccent(m.nom_complet).includes(q) || (m.telephone || '').includes(q)));
+      dessiner(!q ? liste : liste.filter((m) => sansAccent(m.nom_complet).includes(q) || (m.telephone || '').includes(q) || sansAccent((lieuDe[m.id]?.ville || '') + ' ' + (lieuDe[m.id]?.pays || '')).includes(q)));
     };
   }
 
@@ -5424,6 +5440,46 @@ async function proposerDateNaissance(essai = 0) {
     formulaireNaissance(null, null, true);
   } catch (_) {}
 }
+// ---------- Pays et ville (visibles seulement par le membre et l'administrateur) ----------
+const PAYS = ['RD Congo', 'Congo-Brazzaville', 'Angola', 'Burundi', 'Rwanda', 'Ouganda', 'Tanzanie', 'Zambie', 'Kenya', 'Cameroun', 'Gabon', 'Centrafrique', 'Tchad', "Côte d'Ivoire", 'Sénégal', 'Mali', 'Burkina Faso', 'Guinée', 'Bénin', 'Togo', 'Niger', 'Nigeria', 'Ghana', 'Afrique du Sud', 'Maroc', 'Algérie', 'Tunisie', 'Égypte', 'Madagascar', 'France', 'Belgique', 'Suisse', 'Luxembourg', 'Allemagne', 'Royaume-Uni', 'Irlande', 'Pays-Bas', 'Espagne', 'Portugal', 'Italie', 'Suède', 'Norvège', 'Canada', 'États-Unis', 'Brésil', 'Chine', 'Inde', 'Émirats arabes unis', 'Israël', 'Australie'];
+function formulaireLocalisation(l, apres, obligatoire = false) {
+  ouvrirModale(`
+    <h2 style="margin-top:0">📍 Où habitez-vous ?</h2>
+    <p class="doux petit">${obligatoire ? 'Pour continuer, indiquez votre pays et votre ville. ' : ''}Ces informations ne sont <b>jamais montrées aux autres membres</b> : seule l'administration de MongongoWay les voit.</p>
+    <label for="lieu-pays">Pays *</label>
+    <input id="lieu-pays" list="liste-pays" maxlength="80" placeholder="Ex. : RD Congo" value="${esc(l?.pays || '')}" autocomplete="country-name">
+    <datalist id="liste-pays">${PAYS.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+    <label for="lieu-ville">Ville *</label>
+    <input id="lieu-ville" maxlength="80" placeholder="Ex. : Kinshasa" value="${esc(l?.ville || '')}" autocomplete="address-level2">
+    <button class="btn plein" id="ok-lieu" style="margin-top:14px">Enregistrer</button>
+    ${obligatoire ? '' : '<button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>'}`);
+  $('#modale').classList.toggle('obligatoire', obligatoire);
+  $('#ok-lieu').onclick = async () => {
+    const pays = $('#lieu-pays').value.trim(), ville = $('#lieu-ville').value.trim();
+    if (pays.length < 2) return toast('Indiquez votre pays.', true);
+    if (!ville) return toast('Indiquez votre ville.', true);
+    const b = $('#ok-lieu'); b.disabled = true;
+    const { error } = await sb.from('localisations').upsert({ profil_id: etat.session.user.id, pays, ville, mis_a_jour_le: new Date().toISOString() });
+    b.disabled = false;
+    if (error) return erreur(error);
+    fermerModale(); toast('✓ Pays et ville enregistrés.'); apres?.();
+  };
+}
+// À l'ouverture : tant que le pays et la ville manquent, on les demande (obligatoire)
+async function proposerLocalisation(essai = 0) {
+  try {
+    if (!etat.session) return;
+    if (!$('#modale').classList.contains('cache')) { if (essai < 24) setTimeout(() => proposerLocalisation(essai + 1), 5000); return; }
+    const { data } = await sb.from('localisations').select('profil_id').eq('profil_id', etat.session.user.id).maybeSingle();
+    let attente = null; try { attente = JSON.parse(localStorage.getItem('mw-lieu-attente') || 'null'); } catch (_) {}
+    if (data) { localStorage.removeItem('mw-lieu-attente'); return; }
+    if (attente?.pays && attente?.ville) {   // saisis à l'inscription
+      const { error } = await sb.from('localisations').upsert({ profil_id: etat.session.user.id, pays: attente.pays, ville: attente.ville });
+      if (!error) { localStorage.removeItem('mw-lieu-attente'); return; }
+    }
+    formulaireLocalisation(attente, null, true);
+  } catch (_) {}
+}
 // Bandeau « anniversaire du jour » sur l'Accueil
 async function bandeauAnniversaires(zone) {
   try {
@@ -5512,12 +5568,14 @@ async function vueMembre(id) {
     ? `<a class="carte direct-ligne" href="#/direct/${x.id}"><span class="direct-ico">${x.statut === 'en_direct' ? '🔴' : '📺'}</span><div style="flex:1;min-width:0"><b>${esc(x.titre || 'Direct')}</b><div class="doux petit">${x.statut === 'en_direct' ? 'En direct maintenant' : x.statut === 'programme' ? 'Direct prévu le ' + momentPrecis(x.debut_prevu) : 'Direct du ' + momentPrecis(x.demarre_le || x.debut_prevu || x.cree_le)}</div></div><span class="doux">›</span></a>`
     : x.type === 'evenement' ? carteEvenement(x, aimes, new Date(x.evt_date) < debutDuJour()) : cartePublication(x, aimes)).join('');
   lectureSeule = false;
+  const lieuMembre = estAdmin() || moi ? (await sb.from('localisations').select('pays, ville').eq('profil_id', p.id).maybeSingle()).data : null;
   vue.innerHTML = `
     <div class="profil-tete membre-tete">
       <button class="photo-membre" id="photo-membre" ${urlPhoto ? '' : 'disabled'} title="${urlPhoto ? 'Afficher en grand' : ''}">${avatar(p.nom_complet, p.photo_path, 'avatar')}</button>
       <div style="min-width:0"><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
         <div class="doux">${p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div>
         ${pro?.titre ? `<div class="doux petit">💼 ${esc(pro.titre)}</div>` : ''}
+        ${estAdmin() || moi ? `<div class="petit" title="Visible seulement par ${moi && !estAdmin() ? 'vous et ' : ''}l'administration">📍 ${lieuMembre ? esc(lieuMembre.ville + ', ' + lieuMembre.pays) : '<span class="doux">pays et ville non renseignés</span>'} <span class="doux">· 🔒 ${moi && !estAdmin() ? 'visible par vous et l\'administration' : 'administration seulement'}</span></div>` : ''}
         <div class="compteurs-membre"><span><b>${nb.priorites}</b> priorité${nb.priorites > 1 ? 's' : ''}</span><span><b>${nb.choisi_par}</b> l'${nb.choisi_par > 1 ? 'ont' : 'a'} choisi${moi ? '(e)' : ''}</span><span><b>${elements.length}</b> partage${elements.length > 1 ? 's' : ''}</span></div>
       </div>
     </div>
@@ -6947,7 +7005,7 @@ sb.auth.onAuthStateChange((evenement, session) => {
       }
       await router();
       if (session) { try { ecouterAppelsEntrants(); } catch (e) { console.warn(e); } }
-      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(rappelEvenements, 1500); setTimeout(proposerDateNaissance, 6000); }
+      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(rappelEvenements, 1500); setTimeout(proposerDateNaissance, 6000); setTimeout(proposerLocalisation, 2500); }
     }, 0);
   }
 });
