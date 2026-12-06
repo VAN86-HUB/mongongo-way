@@ -233,6 +233,8 @@ function fermerModale() { $('#modale').classList.add('cache'); $('#modale').clas
 $('#modale').addEventListener('click', (e) => { if ((e.target.id === 'modale' && !$('#modale').classList.contains('obligatoire')) || e.target.closest('[data-fermer]')) fermerModale(); });
 
 const estAdmin = () => etat.profil?.role === 'admin';
+// Administrateur B : active les publications en attente, voit la présence en ligne (sauf l'administrateur), publie sans validation, suit la lecture biblique
+const estModerateur = () => !!etat.moderateur && !estAdmin();
 
 // ---------- Vidéo : le cadre prend la forme de la vidéo (verticale, carrée ou horizontale) ----------
 function adapterVideo(v) {
@@ -280,9 +282,10 @@ async function chargerProfil() {
   etat.finAbo = finAbo || null;
   etat.profil = profil;
   etat.artiste = artiste;
+  etat.moderateur = !!(await sb.rpc('est_moderateur')).data;
   majModeLecture();
-  // administrateur : bulles « vient de se connecter » (lancées après le chargement complet du fichier)
-  setTimeout(() => { try { if (estAdmin() && !arrivees.minuteur) demarrerSurveillanceArrivees(); } catch (_) {} }, 1500);
+  // administrateur (A et B) : bulles « vient de se connecter » (lancées après le chargement complet du fichier)
+  setTimeout(() => { try { if ((estAdmin() || estModerateur()) && !arrivees.minuteur) demarrerSurveillanceArrivees(); } catch (_) {} }, 1500);
   etat.tarifs = Object.fromEntries((tarifs || []).map((t) => [t.cle, t]));
 }
 
@@ -299,6 +302,7 @@ const routes = {
   deposer: vueDeposer,
   profil: vueProfil,
   admin: vueAdmin,
+  moderation: vueModeration,
   achats: vueAchats,
   soutien: vueSoutien,
   a: vuePageArtiste,
@@ -2402,6 +2406,7 @@ async function vueProfil() {
       <a href="#/artiste">${etat.artiste ? 'Mon espace artiste' : 'Devenir artiste'}</a>
       <a href="#/recruteur">Espace recruteur <span class="doux petit">· trouver des candidats</span></a>
       ${estAdmin() ? '<a href="#/admin"><span>Administration <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
+      ${estModerateur() ? '<a href="#/moderation"><span>🛡 Administration B <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
       <a href="#/formules">Mes formules <span class="doux petit">· dossier et recruteur</span></a>
       <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
       <a href="#/candidatures">Mes candidatures <span class="doux petit">· dossiers envoyés et reçus</span></a>
@@ -2612,11 +2617,11 @@ async function fenetreEnLigne() {
           <div class="doux petit">${m.role === 'admin' ? 'Administrateur' : m.nom_artiste ? 'Artiste « ' + esc(m.nom_artiste) + ' »' : 'Croyant'}${m.en_ligne_depuis ? ' · connecté depuis ' + heureCourte(m.en_ligne_depuis) + ' (' + dureeSeance(m.en_ligne_depuis, m.vu_le) + ')' : ''}</div></span>
         <span class="doux">›</span></button>`).join('') || '<p class="doux petit">Personne n\'est en ligne en ce moment.</p>'}</div>
     <button class="btn plein" style="margin-top:12px" id="btn-hist-tous">🕘 Historique des connexions (7 derniers jours)</button>
-    <button class="btn plein" style="margin-top:10px" id="btn-temps">⏱ Temps passé dans l'application (classement)</button>
+    ${estAdmin() ? '<button class="btn plein" style="margin-top:10px" id="btn-temps">⏱ Temps passé dans l\'application (classement)</button>' : ''}
     <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Fermer</button>`);
   $('#liste-en-ligne').onclick = (e) => { const b = e.target.closest('[data-hist]'); if (b) fenetreHistorique(b.dataset.hist, l.find((x) => x.id === b.dataset.hist)?.nom_complet); };
   $('#btn-hist-tous').onclick = () => fenetreHistorique(null);
-  $('#btn-temps').onclick = () => fenetreTempsPasse(30);
+  $('#btn-temps')?.addEventListener('click', () => fenetreTempsPasse(30));
 }
 // Temps cumulé de toutes les connexions de chaque personne, du plus grand au plus petit
 const dureeCumul = (sec) => { const m = Math.round(sec / 60); if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return r ? `${h} h ${String(r).padStart(2, '0')}` : `${h} h`; };
@@ -3663,7 +3668,7 @@ async function vueFil(onglet = 'actualites') {
         <label class="lien-photo">🎬 Vidéo<input type="file" id="pub-video" accept="video/*" class="cache"></label></span>
         <button class="btn petit" type="submit">Publier</button>
       </div>
-      ${estAdmin() ? '' : '<p class="doux petit" style="margin:8px 0 0">Votre publication sera visible par tous après validation par l\'administrateur.</p>'}
+      ${estAdmin() || estModerateur() ? '' : '<p class="doux petit" style="margin:8px 0 0">Votre publication sera visible par tous après validation par l\'administrateur.</p>'}
     </form>` : `
     <div class="deux-boutons" style="margin:0 0 14px">
       <button class="btn" id="btn-annoncer">＋ Annoncer un événement</button>
@@ -3733,7 +3738,7 @@ async function vueFil(onglet = 'actualites') {
     }
     return chemins;
   };
-  const apresEnvoi = () => toast(estAdmin() ? 'Publié.' : 'Envoyé ! Visible par tous après validation de l\'administrateur.');
+  const apresEnvoi = () => toast(estAdmin() || estModerateur() ? 'Publié.' : 'Envoyé ! Visible par tous après validation de l\'administrateur.');
 
   $('#form-pub')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -5047,7 +5052,7 @@ function formulaireRecit(e) {
       const { error } = await sb.from('publications').insert({ auteur_id: etat.session.user.id, type: 'message', texte, images, image_path: images[0] || null, evenement_id: e.id });
       if (error) throw error;
       fermerModale();
-      toast(estAdmin() ? '✓ Récit publié dans l\'Actualité.' : '✓ Récit envoyé. Il sera publié après validation.');
+      toast(estAdmin() || estModerateur() ? '✓ Récit publié dans l\'Actualité.' : '✓ Récit envoyé. Il sera publié après validation.');
       vueArchives();
     } catch (err) {
       if (images.length) sb.storage.from('publications').remove(images);
@@ -5534,6 +5539,46 @@ async function cacheVide() {
 }
 
 // Page d'un membre : son nom, sa page artiste éventuelle, et le bouton « Envoyer un message »
+// ---------- Espace « Administration B » ----------
+async function basculerModerateur(id, nom, oui) {
+  if (!confirm(oui ? `Nommer ${nom} administrateur B ?\n\nIl pourra activer les publications en attente, voir qui est en ligne (sauf vous), publier sans validation et suivre la lecture biblique.` : `Retirer le rôle d'administrateur B à ${nom} ?`)) return false;
+  const { error } = oui ? await sb.from('moderateurs').insert({ profil_id: id }) : await sb.from('moderateurs').delete().eq('profil_id', id);
+  if (error) { erreur(error); return false; }
+  toast(oui ? `🛡 ${nom} est maintenant administrateur B. Il a été prévenu.` : `Rôle retiré à ${nom}.`);
+  return true;
+}
+async function vueModeration() {
+  if (!estModerateur() && !estAdmin()) { location.hash = '#/accueil'; return; }
+  const { data: pubs, error } = await sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path)').eq('statut', 'en_attente').order('cree_le');
+  if (error) throw error;
+  const l = pubs || [];
+  vue.innerHTML = `
+    <h1>🛡 Administration B</h1>
+    <p class="doux petit">Vous aidez l'administrateur à faire vivre MongongoWay. Vos publications paraissent directement, sans validation.</p>
+    <div class="grille-moderation">
+      <button class="carte" id="mod-en-ligne"><b>● En ligne maintenant</b><br><span class="doux petit">qui est connecté, depuis quand, historique</span></button>
+      <a class="carte" href="#/bible/suivi"><b>📖 Lecture biblique</b><br><span class="doux petit">qui a lu, qui n'a pas lu · encourager</span></a>
+    </div>
+    <h2>Publications à activer (${l.length})</h2>
+    <div id="mod-pubs">${l.map((p) => `
+      <div class="carte" data-mod="${p.id}">
+        <div class="doux petit">${p.type === 'evenement' ? '📅 Événement' : '✦ Publication'} · <b>${esc(p.profils?.nom_complet || 'Membre')}</b> · ${momentPrecis(p.cree_le)}</div>
+        ${p.type === 'evenement' ? `<h3 style="margin:8px 0 2px">${esc(p.evt_titre || '')}</h3><div class="doux petit">${dateEvenement(p.evt_date)}${p.evt_lieu ? ' · ' + esc(p.evt_lieu) : ''}</div>` : ''}
+        ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
+        ${p.video_path ? `<video src="${esc(urlVideoPub(p.video_path))}" controls playsinline preload="metadata" class="pub-video-admin"></video>` : ''}${galerie(p)}
+        <div class="boutons"><button class="btn petit" data-activer="${p.id}">✓ Activer la publication</button></div>
+      </div>`).join('') || '<div class="vide">Aucune publication en attente. 🙏</div>'}</div>
+    <p class="doux petit" style="margin-top:14px">Une publication qui ne convient pas : laissez-la en attente, l'administrateur s'en occupera.</p>`;
+  $('#mod-en-ligne').onclick = () => fenetreEnLigne();
+  $('#mod-pubs').onclick = async (e) => {
+    const b = e.target.closest('[data-activer]'); if (!b) return;
+    b.disabled = true;
+    const { error: e2 } = await sb.from('publications').update({ statut: 'publie' }).eq('id', b.dataset.activer);
+    if (e2) { b.disabled = false; return erreur(e2); }
+    toast('✓ Publication activée : visible par tous.');
+    vueModeration(); majAlertesAdmin();
+  };
+}
 async function vueMembre(id) {
   chargement();
   const uid = etat.session.user.id;
@@ -5569,6 +5614,7 @@ async function vueMembre(id) {
     : x.type === 'evenement' ? carteEvenement(x, aimes, new Date(x.evt_date) < debutDuJour()) : cartePublication(x, aimes)).join('');
   lectureSeule = false;
   const lieuMembre = estAdmin() || moi ? (await sb.from('localisations').select('pays, ville').eq('profil_id', p.id).maybeSingle()).data : null;
+  const estModB = estAdmin() && !moi ? !!(await sb.from('moderateurs').select('profil_id').eq('profil_id', p.id).maybeSingle()).data : false;
   vue.innerHTML = `
     <div class="profil-tete membre-tete">
       <button class="photo-membre" id="photo-membre" ${urlPhoto ? '' : 'disabled'} title="${urlPhoto ? 'Afficher en grand' : ''}">${avatar(p.nom_complet, p.photo_path, 'avatar')}</button>
@@ -5576,6 +5622,7 @@ async function vueMembre(id) {
         <div class="doux">${p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div>
         ${pro?.titre ? `<div class="doux petit">💼 ${esc(pro.titre)}</div>` : ''}
         ${estAdmin() || moi ? `<div class="petit" title="Visible seulement par ${moi && !estAdmin() ? 'vous et ' : ''}l'administration">📍 ${lieuMembre ? esc(lieuMembre.ville + ', ' + lieuMembre.pays) : '<span class="doux">pays et ville non renseignés</span>'} <span class="doux">· 🔒 ${moi && !estAdmin() ? 'visible par vous et l\'administration' : 'administration seulement'}</span></div>` : ''}
+        ${estAdmin() && !moi && p.role !== 'admin' ? `<div style="margin-top:8px">${estModB ? '<span class="badge publie">🛡 Administrateur B</span> <button class="lien-bouton petit" id="mod-b" data-oui="0">Retirer ce rôle</button>' : '<button class="btn secondaire petit" id="mod-b" data-oui="1">🛡 Nommer administrateur B</button>'}</div>` : ''}
         <div class="compteurs-membre"><span><b>${nb.priorites}</b> priorité${nb.priorites > 1 ? 's' : ''}</span><span><b>${nb.choisi_par}</b> l'${nb.choisi_par > 1 ? 'ont' : 'a'} choisi${moi ? '(e)' : ''}</span><span><b>${elements.length}</b> partage${elements.length > 1 ? 's' : ''}</span></div>
       </div>
     </div>
@@ -5625,6 +5672,7 @@ async function vueMembre(id) {
       toast('⭐ Priorité réciproque.'); return recharger();
     }
   });
+  $('#mod-b')?.addEventListener('click', async (e) => { if (await basculerModerateur(p.id, p.nom_complet || 'ce membre', e.currentTarget.dataset.oui === '1')) vueMembre(id); });
   // Photos, j'aime et commentaires (sans modification possible ici)
   $('#fil-membre').onclick = async (e) => {
     const carte = e.target.closest('[data-pub]'); if (!carte) return;
@@ -5662,6 +5710,14 @@ let nbDemandesPrec = null;
 
 async function majAlertesAdmin() {
   const pastille = $('#pastille-admin');
+  if (etat.session && estModerateur()) {
+    const { count } = await sb.from('publications').select('id', { count: 'exact', head: true }).eq('statut', 'en_attente');
+    const n = Number(count || 0);
+    $$('[data-nb-admin]').forEach((x) => { x.textContent = n; x.classList.toggle('cache', !n); });
+    const zone = $('#alerte-admin');
+    if (zone) zone.innerHTML = n ? `<a class="alerte-admin" href="#/moderation">🛡 <span><b>${n} publication${n > 1 ? 's' : ''} à activer</b></span><span class="btn petit">Voir</span></a>` : '';
+    return;
+  }
   if (!etat.session || !estAdmin()) { pastille?.classList.add('cache'); return; }
   const { data, error } = await sb.rpc('nb_demandes_en_attente');
   if (error) return;
@@ -6520,7 +6576,7 @@ function modifierPublication(p, apres) {
   const evt = p.type === 'evenement';
   const local = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
   ouvrirModale(`<h2 style="margin-top:0">Modifier ${evt ? 'l\'événement' : 'la publication'}</h2>
-    <p class="doux petit">Encore ${minutesRestantes(p.cree_le)} min pour modifier.${!estAdmin() && p.statut === 'publie' ? ' Après modification, elle repassera en validation par l\'administrateur.' : ''}</p>
+    <p class="doux petit">Encore ${minutesRestantes(p.cree_le)} min pour modifier.${!estAdmin() && !estModerateur() && p.statut === 'publie' ? ' Après modification, elle repassera en validation par l\'administrateur.' : ''}</p>
     <form id="f-modif-pub">
       ${evt ? `<label for="m-titre">Titre</label><input id="m-titre" required maxlength="120" value="${esc(p.evt_titre || '')}">
         <label for="m-date">Date et heure</label><input id="m-date" type="datetime-local" required value="${local(p.evt_date)}">
@@ -6544,7 +6600,7 @@ function modifierPublication(p, apres) {
     if (error) return erreur(error);
     if (evt) { try { await enregistrerCategories(p.id, cats || []); } catch (err) { return erreur(err); } }
     fermerModale();
-    toast(!estAdmin() && p.statut === 'publie' ? 'Modifiée. Elle sera de nouveau visible après validation.' : 'Publication modifiée.');
+    toast(!estAdmin() && !estModerateur() && p.statut === 'publie' ? 'Modifiée. Elle sera de nouveau visible après validation.' : 'Publication modifiée.');
     apres?.();
   };
 }
@@ -6592,6 +6648,7 @@ async function vueNotifications() {
     if (n.genre === 'abonnement' || n.genre === 'echeance') { location.hash = '#/formules'; return; }
     if (n.genre === 'bible') { location.hash = '#/bible/jour'; return; }
     if (n.genre === 'inscription') { location.hash = '#/admin/membres'; return; }
+    if (n.genre === 'moderation') { location.hash = '#/moderation'; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
@@ -7434,7 +7491,7 @@ async function vueBible(sous) {
     <div class="liens-bible">
       <a class="carte" href="#/bible/lire">📚 Lire la Bible<br><span class="doux petit">Genèse → Apocalypse, chapitre par chapitre</span></a>
       <a class="carte" href="#/bible/programme">🗓 Le programme<br><span class="doux petit">les 365 lectures et ce que j'ai lu</span></a>
-      ${estAdmin() ? '<a class="carte" href="#/bible/suivi">👥 Suivi des lecteurs<br><span class="doux petit">qui a lu, qui n\'a pas lu</span></a>' : ''}
+      ${estAdmin() || estModerateur() ? '<a class="carte" href="#/bible/suivi">👥 Suivi des lecteurs<br><span class="doux petit">qui a lu, qui n\'a pas lu</span></a>' : ''}
     </div>`;
   brancherTraduction(() => vueBible());
   (async () => {
@@ -7547,7 +7604,7 @@ async function vueBibleProgramme() {
 }
 
 async function vueBibleSuivi(date) {
-  if (!estAdmin()) { location.hash = '#/bible'; return; }
+  if (!estAdmin() && !estModerateur()) { location.hash = '#/bible'; return; }
   const auj = dateKin(); date = date && date <= auj ? date : auj;
   let periode = +(sessionStorage.getItem('mw-suivi-periode') || 30);
   const [{ data, error }, p, { data: reg }] = await Promise.all([sb.rpc('suivi_lecture_bible', { p_date: date, p_jours: periode }), programmeDuJour(date), sb.from('bible_reglages').select('date_debut, heure_rappel').eq('id', 1).maybeSingle()]);
@@ -7568,18 +7625,18 @@ async function vueBibleSuivi(date) {
     <div class="chiffres-suivi"><div><b>${ont.length}</b><span>ont lu</span></div><div><b>${pas.length}</b><span>n'ont pas lu</span></div><div><b>${data.length ? Math.round(100 * ont.length / data.length) : 0} %</b><span>des membres</span></div></div>
     <h3>✓ Ont lu (${ont.length})</h3>${ont.map(ligne).join('') || '<p class="doux">Personne pour le moment.</p>'}
     <h3>✗ N'ont pas lu (${pas.length}) <span class="doux petit">· ceux qui lisent le moins en premier</span></h3>${pas.map(ligne).join('') || '<p class="doux">Tout le monde a lu 🎉</p>'}
-    <div class="carte" style="margin-top:18px"><b>Début du programme</b><p class="doux petit">Jour 1 (Genèse 1) : ${esc(dateLongue(reg.date_debut))}. Changer cette date décale tout le programme.</p>
+    ${estAdmin() ? `<div class="carte" style="margin-top:18px"><b>Début du programme</b><p class="doux petit">Jour 1 (Genèse 1) : ${esc(dateLongue(reg.date_debut))}. Changer cette date décale tout le programme.</p>
       <input type="date" id="suivi-debut" value="${reg.date_debut}"> <button class="btn secondaire petit" id="suivi-debut-ok">Enregistrer</button></div>
     <div class="carte"><b>🔔 Rappel quotidien</b><p class="doux petit">Heure par défaut du rappel envoyé à ceux qui n'ont pas encore lu (chaque membre peut choisir la sienne ou le désactiver).</p>
-      <select id="suivi-heure">${Array.from({ length: 18 }, (_, i) => i + 5).map((h) => `<option value="${h}" ${h === reg.heure_rappel ? 'selected' : ''}>${h} h</option>`).join('')}</select></div>`;
-  $('#suivi-heure').onchange = async (e) => {
+      <select id="suivi-heure">${Array.from({ length: 18 }, (_, i) => i + 5).map((h) => `<option value="${h}" ${h === reg.heure_rappel ? 'selected' : ''}>${h} h</option>`).join('')}</select></div>` : ''}`;
+  if ($('#suivi-heure')) $('#suivi-heure').onchange = async (e) => {
     const { error: er } = await sb.from('bible_reglages').update({ heure_rappel: +e.target.value, modifie_le: new Date().toISOString() }).eq('id', 1);
     if (er) return erreur(er);
     toast(`Rappel par défaut : ${e.target.value} h`);
   };
   $('#suivi-date').onchange = (e) => { location.hash = '#/bible/suivi/' + e.target.value; };
   $('#suivi-periode').onchange = (e) => { sessionStorage.setItem('mw-suivi-periode', e.target.value); vueBibleSuivi(date); };
-  $('#suivi-debut-ok').onclick = async () => {
+  if ($('#suivi-debut-ok')) $('#suivi-debut-ok').onclick = async () => {
     const v = $('#suivi-debut').value; if (!v) return;
     if (!confirm(`Le jour 1 (Genèse 1) sera le ${dateLongue(v)}. Tout le programme sera décalé. Continuer ?`)) return;
     const { error: e } = await sb.from('bible_reglages').update({ date_debut: v, modifie_le: new Date().toISOString() }).eq('id', 1);
@@ -7801,7 +7858,7 @@ async function afficherVideoPlein(p) {
 // ───────────── Administrateur : bulle « vient de se connecter » quand un membre arrive en ligne ─────────────
 var arrivees = { connus: null, minuteur: null };
 async function surveillerArrivees() {
-  if (!etat.session || !estAdmin() || document.visibilityState !== 'visible') return;
+  if (!etat.session || !(estAdmin() || estModerateur()) || document.visibilityState !== 'visible') return;
   const { data, error } = await sb.rpc('membres_en_ligne');
   if (error || !data) return;
   const moi = etat.session.user.id;
@@ -7824,7 +7881,7 @@ function bulleArrivee(m) {
 function demarrerSurveillanceArrivees() {
   clearInterval(arrivees.minuteur);
   arrivees.connus = null;
-  if (!etat.session || !estAdmin()) return;
+  if (!etat.session || !(estAdmin() || estModerateur())) return;
   surveillerArrivees();
   arrivees.minuteur = setInterval(surveillerArrivees, 30000);
 }

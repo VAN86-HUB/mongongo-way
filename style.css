@@ -1112,3 +1112,8 @@ button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); fon
 .temoignage { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--bord, rgba(127,127,127,.15)); }
 .temoignage .com-texte { margin: 4px 0; }
 @media (max-width: 500px) { .ens-temo-bloc { padding-left: 12px; } }
+
+/* Administration B */
+.grille-moderation { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 6px; }
+.grille-moderation .carte { text-align: left; font: inherit; color: inherit; cursor: pointer; margin: 0; }
+@media (max-width: 420px) { .grille-moderation { grid-template-columns: 1fr; } }
