@@ -3183,7 +3183,7 @@ const motPartage = (n) => (n > 1 ? 'partages du cœur' : 'partage du cœur');
 async function chargerTemoignages(ens, zone, i) {
   zone.innerHTML = '<p class="doux petit">Chargement…</p>';
   const { data, error } = await sb.from('temoignages_enseignements')
-    .select('id, contenu, cree_le, profil_id, reponse_a, nb_jaime, profils(nom_complet, photo_path)')
+    .select('id, contenu, cree_le, profil_id, reponse_a, nb_jaime, profils!profil_id(nom_complet, photo_path)')
     .eq('enseignement_id', ens.id).order('cree_le', { ascending: true }).limit(500);
   if (error) { zone.innerHTML = ''; return erreur(error); }
   const uid = etat.session?.user?.id;
