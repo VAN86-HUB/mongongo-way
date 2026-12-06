@@ -1117,3 +1117,7 @@ button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); fon
 .grille-moderation { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 6px; }
 .grille-moderation .carte { text-align: left; font: inherit; color: inherit; cursor: pointer; margin: 0; }
 @media (max-width: 420px) { .grille-moderation { grid-template-columns: 1fr; } }
+
+/* Glisser pour répondre */
+.bulle { position: relative; touch-action: pan-y; }
+.bulle.glisse-ok::before { content: '↩'; position: absolute; left: -34px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--or); color: #1a1426; font-size: 15px; }

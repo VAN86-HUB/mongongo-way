@@ -4534,7 +4534,29 @@ async function vueConversation(autre) {
     ta.value = ''; ta.style.height = 'auto'; choisirReponse(null); if (contexte) oublierContexte(); ta.focus();
     await charger(true);
   };
+  // Glisser une bulle vers la droite = répondre à ce message
+  (() => {
+    const fil = $('#fil-messages'); let d = null;
+    fil.addEventListener('touchstart', (e) => {
+      const bl = e.target.closest('.bulle'); if (!bl || e.target.closest('.va-barre')) return;
+      d = { bl, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, actif: false };
+    }, { passive: true });
+    fil.addEventListener('touchmove', (e) => {
+      if (!d) return;
+      const dx = e.touches[0].clientX - d.x, dy = e.touches[0].clientY - d.y;
+      if (!d.actif) { if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { d = null; return; } if (dx > 12) d.actif = true; }
+      if (d.actif) { d.dx = Math.max(0, Math.min(dx, 90)); d.bl.style.transform = `translateX(${d.dx}px)`; d.bl.classList.toggle('glisse-ok', d.dx > 60); }
+    }, { passive: true });
+    const fin = () => {
+      if (!d) return;
+      const { bl, dx, actif } = d; d = null;
+      bl.style.transition = 'transform .2s'; bl.style.transform = ''; setTimeout(() => { bl.style.transition = ''; bl.classList.remove('glisse-ok'); }, 220);
+      if (actif && dx > 60) { const m = messages.find((x) => x.id === bl.dataset.msg); if (m) { choisirReponse(m); if (navigator.vibrate) navigator.vibrate(15); } bl.dataset.glisse = '1'; setTimeout(() => delete bl.dataset.glisse, 400); }
+    };
+    fil.addEventListener('touchend', fin); fil.addEventListener('touchcancel', fin);
+  })();
   $('#fil-messages').onclick = (e) => {
+    if (e.target.closest('[data-glisse]')) return;
     const rappel = e.target.closest('[data-rappel]');
     if (rappel) return lancerAppel(autre, p.nom_complet, rappel.dataset.rappel === 'video' ? 'video' : 'audio');
     // Toucher la citation : on remonte au message d'origine
@@ -7987,7 +8009,8 @@ function majVocal(b) {
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-vocal]'); if (!b) return;
-  e.stopPropagation();                                     // ne pas ouvrir le menu du message
+  if (!e.target.closest('.va-jouer, .va-barre')) return;   // ailleurs dans la bulle : menu du message (répondre…)
+  e.stopPropagation();                                     // le bouton ▶ et la barre ne déclenchent pas le menu
   const a = $('audio', b);
   if (!a.dataset.branche) {
     a.dataset.branche = '1';
