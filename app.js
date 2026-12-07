@@ -7321,6 +7321,7 @@ async function demarrerFondArtiste(st, g) {
   suivant();
 }
 async function demarrerFond(styleId) {
+  if (etat.profil && !fondToutesRadios() && styleId !== 'theway') styleId = 'theway';   // radios réservées aux administrateurs
   const st = STYLES_FOND.find((s) => s.id === styleId); if (!st) return;
   fond.genre++; const g = fond.genre;
   arreterAudioFond(); fond.style = st.id; fond.actif = true; sauverFond(); majBoutonFond();
@@ -7356,11 +7357,15 @@ function couperTousLesSons(sauf = null) {
 document.addEventListener('pause', reprendreFond, true);
 document.addEventListener('ended', reprendreFond, true);
 
+// Les radios ne sont proposées qu'aux administrateurs (A et B) ; les autres membres ont Theway-musique
+const fondToutesRadios = () => estAdmin() || estModerateur();
+const stylesFondPermis = () => (fondToutesRadios() ? STYLES_FOND : STYLES_FOND.filter((x) => x.id === 'theway'));
 function modaleFond() {
   const actuel = fond.actif ? fond.style : null;
+  const tout = fondToutesRadios();
   ouvrirModale(`<h3>🎵 Musique de fond</h3>
-    <p class="doux petit">Toutes les chansons de <b>Theway-musique</b> au hasard, ou de la musique chrétienne (français et anglais) diffusée par des radios Internet. Elle joue pendant que vous êtes dans l'application, sans lecteur à l'écran. Elle s'arrête quand vous écoutez une chanson, un clip, un message vocal ou la Bible audio, puis reprend ensuite.</p>
-    <div class="styles-fond">${STYLES_FOND.map((s) => `<button class="puce-fond${s.id === actuel ? ' choisi' : ''}" data-style-fond="${s.id}">${s.nom}</button>`).join('')}</div>
+    <p class="doux petit">${tout ? 'Toutes les chansons de <b>Theway-musique</b> au hasard, ou de la musique chrétienne (français et anglais) diffusée par des radios Internet.' : 'Toutes les chansons de <b>Theway-musique</b>, dans un ordre aléatoire.'} Elle joue pendant que vous êtes dans l'application, sans lecteur à l'écran. Elle s'arrête quand vous écoutez une chanson, un clip, un message vocal ou la Bible audio, puis reprend ensuite.</p>
+    <div class="styles-fond">${stylesFondPermis().map((s) => `<button class="puce-fond${s.id === actuel ? ' choisi' : ''}" data-style-fond="${s.id}">${s.nom}</button>`).join('')}</div>
     ${fond.actif && fond.radio ? `<p class="doux petit" style="margin-top:10px">En ce moment : ${esc(fond.radio.nom)}</p>` : ''}
     <div style="display:flex;gap:8px;margin-top:14px">
       ${fond.actif ? '<button class="btn secondaire" id="fond-couper">⏹ Couper la musique</button>' : ''}
@@ -7375,7 +7380,13 @@ function modaleFond() {
 }
 $('#btn-fond')?.addEventListener('click', modaleFond);
 majBoutonFond();
-if (fond.actif && fond.style) demarrerFond(fond.style);
+// Au démarrage : on attend de savoir qui est connecté (administrateur ou non) avant de relancer la musique de fond
+(function relancerFond(essai = 0) {
+  if (!fond.actif || !fond.style) return;
+  if (!etat.profil && essai < 30) return setTimeout(() => relancerFond(essai + 1), 300);
+  if (!stylesFondPermis().some((x) => x.id === fond.style)) { fond.style = 'theway'; sauverFond(); }
+  demarrerFond(fond.style);
+})();
 
 // ───────────── Bible : lecture du jour (Genèse → Apocalypse en 365 jours), verset du jour, méditation, audio, suivi ─────────────
 // Textes du domaine public : Louis Segond 1910 (français) et King James (anglais), stockés dans Supabase.
