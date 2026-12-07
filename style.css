@@ -1157,3 +1157,20 @@ button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); fon
 .liste-reac .ligne-reac { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(127,127,127,.15); }
 .liste-reac .reac-emoji { font-size: 24px; }
 .liste-reac .ligne-reac span:nth-child(2) { flex: 1; }
+
+/* ===== Écran adapté à chaque téléphone : pas de débordement ni de « vacillement » ===== */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }          /* pas d'agrandissement automatique du texte par Chrome */
+html, body { max-width: 100%; overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; }
+body { min-height: 100vh; min-height: 100dvh; overscroll-behavior-y: none; } /* pas de rebond ni de rechargement en tirant vers le bas */
+img, video, iframe, canvas, svg { max-width: 100%; }
+button, a, input, select, textarea, label { touch-action: manipulation; }   /* pas de zoom au double appui */
+.pub-texte, .com-texte, .bulle-texte, .carte p, .notif-texte, h1, h2, h3 { overflow-wrap: anywhere; word-break: normal; }
+.vue { padding-left: max(12px, min(16px, 4vw)); padding-right: max(12px, min(16px, 4vw)); }
+/* En-tête qui s'ajuste à la largeur de l'écran */
+.entete { padding-left: max(10px, min(18px, 4vw)); padding-right: max(10px, min(18px, 4vw)); gap: 8px; }
+.logo { min-width: 0; flex-shrink: 1; overflow: hidden; }
+.logo .marque { font-size: clamp(16px, 5.4vw, 22px); white-space: nowrap; }
+.entete-actions { gap: clamp(4px, 1.6vw, 8px); flex-shrink: 0; }
+.entete-actions .rond { width: clamp(32px, 10vw, 40px); height: clamp(32px, 10vw, 40px); font-size: clamp(14px, 4.4vw, 18px); }
+.nav a { min-width: 0; }
+.modale-boite { max-width: min(560px, 100vw); }
