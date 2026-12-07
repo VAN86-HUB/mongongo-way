@@ -1130,3 +1130,30 @@ button.noms-lecteurs, .noms-lecteurs { cursor: pointer; color: var(--texte); fon
 .temoignage.reponse-temo { padding: 8px 0 4px; border-top: 0; }
 .temoignage.reponse-temo .avatar { width: 30px; height: 30px; font-size: 13px; }
 .zone-rep-temo .form-commentaire { margin-top: 8px; }
+
+/* Réactions par emoji */
+.bulle[data-msg], .commentaire .com-texte, .temoignage .com-texte { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.zone-reac:empty { display: none; }
+.zone-reac { margin-top: 4px; }
+.pastilles-reac { display: inline-flex; gap: 4px; align-items: center; padding: 2px 8px; border-radius: 99px; border: 1px solid rgba(127,127,127,.25); background: var(--carte, #fff); color: var(--texte); font: inherit; font-size: 15px; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.pastilles-reac.moi { border-color: var(--or); }
+.pastilles-reac small { font-size: 11px; margin-left: 1px; opacity: .8; }
+.bulle .zone-reac { margin: 4px 0 -2px; }
+.bulle.moi .pastilles-reac { color: #1a1426; background: #fff7e6; }
+#voile-reac { position: fixed; inset: 0; z-index: 9998; background: rgba(0,0,0,.25); }
+#barre-reac { position: fixed; z-index: 9999; max-width: 94vw; background: var(--carte, #fff); color: var(--texte); border-radius: 22px; box-shadow: 0 8px 28px rgba(0,0,0,.3); padding: 6px; animation: reac-entree .15s ease-out; }
+@keyframes reac-entree { from { transform: scale(.85); opacity: 0; } }
+.reac-emojis, .reac-tous { display: flex; flex-wrap: wrap; gap: 2px; justify-content: center; }
+.reac-tous { border-top: 1px solid rgba(127,127,127,.2); margin-top: 6px; padding-top: 6px; max-width: 330px; }
+.reac-tous.cache { display: none; }
+#barre-reac [data-emoji] { width: 44px; height: 44px; border: 0; background: none; border-radius: 50%; font-size: 26px; cursor: pointer; transition: transform .1s; }
+#barre-reac [data-emoji]:active { transform: scale(1.3); }
+#barre-reac [data-emoji].choisi { background: rgba(201,146,42,.25); }
+.reac-plus { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(127,127,127,.15); color: var(--texte); font-size: 22px; cursor: pointer; }
+.reac-actions { display: flex; gap: 4px; justify-content: center; border-top: 1px solid rgba(127,127,127,.2); margin-top: 6px; padding-top: 4px; flex-wrap: wrap; }
+.reac-actions button { border: 0; background: none; color: var(--texte); font: inherit; font-size: 14px; font-weight: 600; padding: 8px 10px; border-radius: 12px; cursor: pointer; }
+.reac-actions button:active { background: rgba(127,127,127,.15); }
+.reac-cible { position: relative; z-index: 9999; }
+.liste-reac .ligne-reac { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(127,127,127,.15); }
+.liste-reac .reac-emoji { font-size: 24px; }
+.liste-reac .ligne-reac span:nth-child(2) { flex: 1; }

@@ -3190,6 +3190,7 @@ async function chargerTemoignages(ens, zone, i) {
   const tous = data || [];
   const { data: mesJaime } = uid && tous.length ? await sb.from('jaimes_temoignages').select('temoignage_id').eq('profil_id', uid).in('temoignage_id', tous.map((t) => t.id)) : { data: [] };
   const aime = new Set((mesJaime || []).map((x) => x.temoignage_id));
+  await lireReactions('partage', tous.map((t) => t.id));
   const partages = tous.filter((t) => !t.reponse_a).reverse();          // les plus récents en haut
   const reponses = (id) => tous.filter((t) => t.reponse_a === id);        // réponses dans l'ordre
   const n = partages.length;
@@ -3202,6 +3203,7 @@ async function chargerTemoignages(ens, zone, i) {
       <div style="flex:1;min-width:0">
         <div><a class="auteur" href="#/membre/${t.profil_id}">${esc(t.profils?.nom_complet || 'Membre')}</a> <span class="doux petit">${momentPrecis(t.cree_le)}</span></div>
         <p class="com-texte">${texteRiche(t.contenu)}</p>
+        ${zoneReac('partage', t.id)}
         <div class="actions-temo">
           ${uid ? `<button class="lien-bouton petit jaime-temo ${aime.has(t.id) ? 'aime' : ''}" data-jaime-temo="${t.id}">${aime.has(t.id) ? '♥' : '♡'} ${t.nb_jaime || ''}</button>` : (t.nb_jaime ? `<span class="doux petit">♥ ${t.nb_jaime}</span>` : '')}
           ${uid ? `<button class="lien-bouton petit" data-repondre-temo="${rep ? t.reponse_a : t.id}" data-nom="${esc(t.profils?.nom_complet || '')}">Répondre</button>` : ''}
@@ -3221,6 +3223,11 @@ async function chargerTemoignages(ens, zone, i) {
     toast(reponseA ? '✓ Réponse envoyée.' : '🙏 Merci pour votre partage du cœur !');
     chargerTemoignages(ens, zone, i);
   };
+  activerAppuiLong(zone, '.temoignage[data-tid]', (el) => {
+    const t = tous.find((x) => x.id === el.dataset.tid); if (!t) return;
+    ouvrirBarreReac($('.com-texte', el) || el, 'partage', t.id, [
+      { libelle: '↩ Répondre', faire: () => $(`[data-repondre-temo="${t.reponse_a || t.id}"]`, el)?.click() }, actionCopier(t.contenu)]);
+  });
   const f = $('.form-temo', zone);
   if (f) f.onsubmit = (e) => { e.preventDefault(); const c = $('textarea', f).value.trim(); if (c) envoyer(c, null, $('button', f)); };
   zone.onclick = async (e) => {
@@ -4401,7 +4408,9 @@ async function vueConversation(autre) {
       ${m.audio_path ? `<div class="bulle-audio" data-vocal data-duree="${m.audio_duree || 0}"><button type="button" class="va-jouer" aria-label="Écouter">▶</button><div class="va-milieu"><div class="va-barre"><div class="va-plein"></div><span class="va-point"></span></div><div class="va-infos"><span>🎤 Message vocal</span><span class="va-temps">${m.audio_duree ? duree(m.audio_duree) : '0:00'}</span></div></div><audio preload="none" src="${esc(liensAudio[m.audio_path] || '')}"></audio></div>` : ''}
       ${m.contenu?.trim() ? `<div class="bulle-texte">${texteRiche(m.contenu)}</div>` : ''}
       <div class="bulle-heure">${momentPrecis(m.cree_le)}${m.expediteur_id === uid ? (m.lu_le ? ' · Lu' : ' · Envoyé') : ''}</div>
+      ${zoneReac('message', m.id)}
     </div>`;
+  let signatureReac = '';
   const charger = async (defiler) => {
     let q = sb.from('messages').select('*')
       .or(`and(expediteur_id.eq.${uid},destinataire_id.eq.${autre}),and(expediteur_id.eq.${autre},destinataire_id.eq.${uid})`);
@@ -4419,7 +4428,10 @@ async function vueConversation(autre) {
       const { data: liens } = await sb.storage.from('messages-audio').createSignedUrls(aSigner, 60 * 60 * 6);
       (liens || []).forEach((l, i) => { if (l?.signedUrl) liensAudio[aSigner[i]] = l.signedUrl; });
     }
-    const change = nouveaux.length !== messages.length || nouveaux.some((m, i) => m.id !== messages[i]?.id || m.lu_le !== messages[i]?.lu_le);
+    await lireReactions('message', nouveaux.filter((m) => !m.estAppel).map((m) => m.id));
+    const sigReac = nouveaux.map((m) => (reactionsCache['message:' + m.id] || []).map((r) => r.profil_id + r.emoji).join()).join('|');
+    const change = nouveaux.length !== messages.length || nouveaux.some((m, i) => m.id !== messages[i]?.id || m.lu_le !== messages[i]?.lu_le) || sigReac !== signatureReac;
+    signatureReac = sigReac;
     messages = nouveaux;
     const zone = $('#fil-messages');
     if (!zone) return;
@@ -4600,6 +4612,14 @@ async function vueConversation(autre) {
     };
     fil.addEventListener('touchend', fin); fil.addEventListener('touchcancel', fin);
   })();
+  // Appui long sur une bulle : réagir (emoji), répondre, copier, supprimer
+  activerAppuiLong($('#fil-messages'), '.bulle[data-msg]', (bl) => {
+    const m = messages.find((x) => x.id === bl.dataset.msg); if (!m) return;
+    const actions = [{ libelle: '↩ Répondre', faire: () => choisirReponse(m) }];
+    if (m.contenu?.trim()) actions.push(actionCopier(m.contenu.trim()));
+    if (m.expediteur_id === uid) actions.push({ libelle: '🗑 Supprimer', faire: () => { bl.click(); setTimeout(() => $('#suppr-msg')?.click(), 50); } });
+    ouvrirBarreReac(bl, 'message', m.id, actions);
+  });
   $('#fil-messages').onclick = (e) => {
     if (e.target.closest('[data-glisse]')) return;
     const rappel = e.target.closest('[data-rappel]');
@@ -6554,6 +6574,7 @@ async function chargerCommentaires(p, zone) {
   if (error) return erreur(error);
   const uid = etat.session.user.id;
   const tous = data || [];
+  await lireReactions('commentaire', tous.map((c) => c.id));
   const parId = Object.fromEntries(tous.map((c) => [c.id, c]));
   const racine = (c) => { let x = c, n = 0; while (x.parent_id && parId[x.parent_id] && n++ < 50) x = parId[x.parent_id]; return x.id; };
   const racines = tous.filter((c) => !c.parent_id || !parId[c.parent_id]);
@@ -6569,6 +6590,7 @@ async function chargerCommentaires(p, zone) {
         <span class="date">${momentPrecis(c.cree_le)}${c.modifie_le ? ' · modifié' : ''}</span></div>
       ${estReponse && visé && visé.parent_id ? `<div class="doux petit">↪ en réponse à ${esc(visé.profils?.nom_complet || 'Membre')}</div>` : ''}
       <p class="com-texte">${texteRiche(c.contenu)}</p>
+      ${zoneReac('commentaire', c.id)}
       <div class="com-actions">
         ${boutonJaimeCom(c)}
         <button class="lien-bouton petit" data-repondre="${c.id}">Répondre</button>
@@ -6593,6 +6615,11 @@ async function chargerCommentaires(p, zone) {
     const inp = $('textarea', e.target), contenu = inp.value.trim();
     if (contenu) await envoyer(contenu, null);
   };
+  activerAppuiLong(zone, '.commentaire[data-c]', (el) => {
+    const c = parId[el.dataset.c]; if (!c) return;
+    ouvrirBarreReac($('.com-texte', el) || el, 'commentaire', c.id, [
+      { libelle: '↩ Répondre', faire: () => $(`[data-repondre="${c.id}"]`, el)?.click() }, actionCopier(c.contenu)]);
+  });
   zone.onclick = async (e) => {
     const rep = e.target.closest('[data-repondre]'), mod = e.target.closest('[data-modif-com]'), sup = e.target.closest('[data-suppr-com]');
     const jc = e.target.closest('[data-jaime-com]');
@@ -8076,4 +8103,117 @@ document.addEventListener('click', (e) => {
     couperTousLesSons(a);                                  // chanson, clip, autres vocaux et musique de fond s'arrêtent
     a.play().catch(() => toast('Lecture impossible pour le moment.', true));
   } else a.pause();
+}, true);
+
+// =========================================================
+// RÉACTIONS PAR EMOJI (appui long) : messages, partages du cœur, commentaires
+// =========================================================
+const EMOJIS_RAPIDES = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const EMOJIS_PLUS = ['🔥', '👏', '🙌', '😍', '🥰', '😇', '💯', '✅', '🎉', '💪', '🤲', '✝️', '🕊️', '😊', '🤔', '😅', '🎵', '🌟', '😭', '🙂', '👌', '🤝', '💛', '😁'];
+const TABLES_REACTION = { message: ['reactions_messages', 'message_id'], partage: ['reactions_partages', 'partage_id'], commentaire: ['reactions_commentaires', 'commentaire_id'] };
+const reactionsCache = {};   // "type:id" → [{ emoji, profil_id, nom }]
+
+async function lireReactions(type, ids) {
+  const [table, col] = TABLES_REACTION[type];
+  ids = [...new Set(ids)].filter(Boolean);
+  ids.forEach((id) => { reactionsCache[type + ':' + id] = []; });
+  if (!ids.length) return;
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await sb.from(table).select(`${col}, emoji, profil_id, cree_le, profils!profil_id(nom_complet)`).in(col, ids.slice(i, i + 150)).order('cree_le');
+    (data || []).forEach((r) => reactionsCache[type + ':' + r[col]].push({ emoji: r.emoji, profil_id: r.profil_id, nom: r.profils?.nom_complet || 'Membre' }));
+  }
+}
+function htmlReactions(type, id) {
+  const l = reactionsCache[type + ':' + id] || [];
+  if (!l.length) return '';
+  const uid = etat.session?.user?.id, parEmoji = {};
+  l.forEach((r) => { parEmoji[r.emoji] = (parEmoji[r.emoji] || 0) + 1; });
+  const moi = l.some((r) => r.profil_id === uid);
+  return `<button type="button" class="pastilles-reac ${moi ? 'moi' : ''}" data-voir-reac="${type}:${id}">${Object.entries(parEmoji).sort((a, b) => b[1] - a[1]).map(([e, n]) => `<span>${e}${n > 1 ? `<small>${n}</small>` : ''}</span>`).join('')}</button>`;
+}
+const zoneReac = (type, id) => `<div class="zone-reac" data-reac="${type}:${id}">${htmlReactions(type, id)}</div>`;
+function majZoneReac(type, id) { $$(`[data-reac="${type}:${id}"]`).forEach((z) => { z.innerHTML = htmlReactions(type, id); }); }
+
+async function reagir(type, id, emoji) {
+  const [table, col] = TABLES_REACTION[type], uid = etat.session.user.id, cle = type + ':' + id;
+  const l = reactionsCache[cle] || (reactionsCache[cle] = []);
+  const mienne = l.find((r) => r.profil_id === uid);
+  let error;
+  if (mienne && mienne.emoji === emoji) {           // même emoji : on retire
+    ({ error } = await sb.from(table).delete().eq(col, id).eq('profil_id', uid));
+    if (!error) reactionsCache[cle] = l.filter((r) => r.profil_id !== uid);
+  } else {
+    ({ error } = await sb.from(table).upsert({ [col]: id, profil_id: uid, emoji }));
+    if (!error) { reactionsCache[cle] = [...l.filter((r) => r.profil_id !== uid), { emoji, profil_id: uid, nom: etat.profil?.nom_complet || 'Vous' }]; }
+  }
+  if (error) return erreur(error);
+  majZoneReac(type, id);
+  if (navigator.vibrate) navigator.vibrate(12);
+}
+
+// Barre d'emojis (+ actions) au-dessus de l'élément touché longtemps
+function fermerBarreReac() { $('#barre-reac')?.remove(); $('#voile-reac')?.remove(); $$('.reac-cible').forEach((x) => x.classList.remove('reac-cible')); }
+function ouvrirBarreReac(el, type, id, actions = []) {
+  fermerBarreReac();
+  const uid = etat.session?.user?.id; if (!uid) return;
+  const mienne = (reactionsCache[type + ':' + id] || []).find((r) => r.profil_id === uid)?.emoji;
+  el.classList.add('reac-cible');
+  document.body.insertAdjacentHTML('beforeend', `<div id="voile-reac"></div>
+    <div id="barre-reac" role="dialog" aria-label="Réagir">
+      <div class="reac-emojis">${EMOJIS_RAPIDES.map((e) => `<button type="button" data-emoji="${e}" class="${e === mienne ? 'choisi' : ''}">${e}</button>`).join('')}<button type="button" class="reac-plus" data-plus aria-label="Plus d'emojis">＋</button></div>
+      <div class="reac-tous cache">${EMOJIS_PLUS.map((e) => `<button type="button" data-emoji="${e}" class="${e === mienne ? 'choisi' : ''}">${e}</button>`).join('')}</div>
+      ${actions.length ? `<div class="reac-actions">${actions.map((a, i) => `<button type="button" data-action="${i}">${a.libelle}</button>`).join('')}</div>` : ''}
+    </div>`);
+  const barre = $('#barre-reac'), r = el.getBoundingClientRect();
+  const h = barre.offsetHeight, w = barre.offsetWidth;
+  let top = r.top - h - 8; if (top < 70) top = Math.min(r.bottom + 8, innerHeight - h - 10);
+  barre.style.top = Math.max(10, top) + 'px';
+  barre.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+  $('#voile-reac').onclick = fermerBarreReac;
+  barre.onclick = async (e) => {
+    if (e.target.closest('[data-plus]')) { $('.reac-tous', barre).classList.toggle('cache'); return; }
+    const em = e.target.closest('[data-emoji]');
+    if (em) { fermerBarreReac(); return reagir(type, id, em.dataset.emoji); }
+    const ac = e.target.closest('[data-action]');
+    if (ac) { fermerBarreReac(); actions[Number(ac.dataset.action)].faire(); }
+  };
+}
+const actionCopier = (texte) => ({ libelle: '📋 Copier', faire: async () => { try { await navigator.clipboard.writeText(texte); toast('Texte copié.'); } catch (_) { toast('Copie impossible sur cet appareil.', true); } } });
+
+// Appui long (téléphone) ou clic droit (ordinateur) sur les éléments d'une zone
+function activerAppuiLong(zone, selecteur, quand0) {
+  if (!zone) return;
+  zone.__appuiLong = quand0;                       // toujours la dernière version (liste rechargée)
+  if (zone.dataset.appuiLong) return;
+  zone.dataset.appuiLong = '1';
+  const quand = (el) => zone.__appuiLong(el);
+  let t = null, x0 = 0, y0 = 0, cible = null;
+  const annuler = () => { clearTimeout(t); t = null; };
+  zone.addEventListener('touchstart', (e) => {
+    const el = e.target.closest(selecteur); if (!el || e.target.closest('button, a, textarea, input, audio, video, .va-barre')) return;
+    cible = el; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+    annuler(); t = setTimeout(() => { t = null; cible.dataset.appuiFait = '1'; setTimeout(() => delete cible?.dataset.appuiFait, 700); quand(cible); }, 480);
+  }, { passive: true });
+  zone.addEventListener('touchmove', (e) => { if (t && Math.hypot(e.touches[0].clientX - x0, e.touches[0].clientY - y0) > 10) annuler(); }, { passive: true });
+  zone.addEventListener('touchend', annuler); zone.addEventListener('touchcancel', annuler);
+  zone.addEventListener('contextmenu', (e) => {
+    const el = e.target.closest(selecteur); if (!el || e.target.closest('a, textarea, input, audio, video')) return;
+    e.preventDefault();
+    if (el.dataset.appuiFait) return;
+    quand(el);
+  });
+  // Après un appui long, le « clic » qui suit ne doit pas ouvrir autre chose
+  zone.addEventListener('click', (e) => { const el = e.target.closest(selecteur); if (el?.dataset.appuiFait) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+
+// Toucher les pastilles : qui a réagi
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-voir-reac]'); if (!b) return;
+  e.stopPropagation();
+  const [type, id] = b.dataset.voirReac.split(':'), uid = etat.session?.user?.id;
+  const l = reactionsCache[type + ':' + id] || [];
+  ouvrirModale(`<h2 style="margin-top:0">Réactions</h2>
+    <div class="liste-reac">${l.map((r) => `<div class="ligne-reac"><span class="reac-emoji">${r.emoji}</span><span>${esc(r.profil_id === uid ? 'Vous' : r.nom)}</span>${r.profil_id === uid ? '<button class="lien-bouton petit" id="retirer-reac">Retirer</button>' : ''}</div>`).join('')}</div>
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
+  $('#retirer-reac')?.addEventListener('click', async () => { const mienne = l.find((r) => r.profil_id === uid); fermerModale(); if (mienne) await reagir(type, id, mienne.emoji); });
 }, true);
