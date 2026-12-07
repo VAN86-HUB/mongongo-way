@@ -1251,6 +1251,7 @@ async function vueTitre(id) {
         ${t.statut === 'publie' ? '<button class="btn secondaire" id="btn-partager" title="Partager le lien">↗ Partager</button>' : ''}
       </div>
       ${t.statut === 'publie' ? `<div class="actions" style="margin-top:0"><button class="btn secondaire" id="btn-telecharger">⤓ Télécharger${formats.every((f) => hors[f]) ? ' · ✓ hors ligne' : ''}</button></div>` : ''}
+      ${estAdmin() || (etat.artiste?.id && t.artiste_id === etat.artiste.id) ? '<div class="actions" style="margin-top:0"><button class="btn secondaire petit" id="btn-renommer">✏ Renommer</button></div>' : ''}
       ${estAdmin() && t.video_path ? `<div class="actions" style="margin-top:0"><button class="btn secondaire petit" id="btn-remplacer">⟳ Remplacer la vidéo</button><input type="file" id="fichier-remplacer" accept="video/mp4,video/webm,video/quicktime,video/3gpp,.mp4,.mov,.webm,.3gp" class="cache"></div>` : ''}
       <div class="stats"><span>${(t.nb_ecoutes || 0).toLocaleString('fr-FR')} lecture${(t.nb_ecoutes || 0) > 1 ? 's' : ''}</span><span>${(t.nb_auditeurs || 0).toLocaleString('fr-FR')} auditeur${(t.nb_auditeurs || 0) > 1 ? 's' : ''}</span>${t.duree_sec ? `<span>${duree(t.duree_sec)}</span>` : ''}${t.publie_le ? `<span>${dateCourte(t.publie_le)}</span>` : ''}</div>
     </div>
@@ -1269,6 +1270,7 @@ async function vueTitre(id) {
   $('#btn-partager')?.addEventListener('click', () => partagerTitre(t));
 
   // Administrateur : remplacer le fichier vidéo sans toucher au reste (lectures, auditeurs, pochette, paroles…)
+  $('#btn-renommer')?.addEventListener('click', () => renommerTitre(t, () => vueTitre(t.id)));
   $('#btn-remplacer')?.addEventListener('click', () => $('#fichier-remplacer').click());
   $('#fichier-remplacer')?.addEventListener('change', async (e) => {
     const f = e.target.files[0];
@@ -1583,6 +1585,7 @@ async function vueArtiste() {
     if (!b) return;
     const t = titres.find((x) => x.id === b.dataset.id);
     if (b.dataset.action === 'ecouter') { etat.file = titres; return jouer(t); }
+    if (b.dataset.action === 'renommer') return renommerTitre(t, () => { b.closest('.carte').outerHTML = carteMonTitre(t); });
     if (b.dataset.action === 'envoyer') {
       b.disabled = true;
       const { error } = await sb.from('titres').update({ statut: 'en_attente_paiement' }).eq('id', t.id);
@@ -1634,6 +1637,33 @@ async function vueArtiste() {
   });
 }
 
+// Renommer une chanson : seul le titre change (lectures, auditeurs, pochette, paroles… conservés)
+function renommerTitre(t, apres) {
+  ouvrirModale(`
+    <h2 style="margin-top:0">✏ Renommer la chanson</h2>
+    <label for="nouveau-titre">Nouveau titre</label>
+    <input id="nouveau-titre" maxlength="150" value="${esc(t.titre)}" autocomplete="off">
+    <p class="doux petit">Seul le titre change : lectures, auditeurs, pochette, paroles, commentaires et j'aime sont conservés.</p>
+    <button class="btn plein" id="ok-renommer">Enregistrer</button>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  const i = $('#nouveau-titre'); i.focus(); i.select();
+  i.onkeydown = (e) => { if (e.key === 'Enter') $('#ok-renommer').click(); };
+  $('#ok-renommer').onclick = async () => {
+    const nouveau = i.value.trim().replace(/\s+/g, ' ');
+    if (!nouveau) return toast('Le titre ne peut pas être vide.', true);
+    if (nouveau === t.titre) return fermerModale();
+    const b = $('#ok-renommer'); b.disabled = true;
+    const { error } = await sb.from('titres').update({ titre: nouveau }).eq('id', t.id);
+    b.disabled = false;
+    if (error) return erreur(error);
+    const ancien = t.titre; t.titre = nouveau;
+    (etat.catalogue || []).forEach((x) => { if (x.id === t.id) x.titre = nouveau; });
+    (etat.file || []).forEach((x) => { if (x.id === t.id) x.titre = nouveau; });
+    if (etat.enCours?.id === t.id) { etat.enCours.titre = nouveau; const z = $('#lecteur-titre'); if (z) z.textContent = nouveau; }
+    fermerModale(); toast(`✓ « ${ancien} » s'appelle maintenant « ${nouveau} ».`);
+    apres?.();
+  };
+}
 function carteMonTitre(t) {
   const frais = etat.tarifs.frais_depot_titre;
   return `
@@ -1647,6 +1677,7 @@ function carteMonTitre(t) {
         ${['brouillon', 'refuse'].includes(t.statut) ? `<p class="doux petit" style="margin:6px 0 0">Frais de dépôt : ${montant(frais?.montant, frais?.devise)}</p>` : ''}
         <div class="boutons">
           <button class="btn secondaire petit" data-action="ecouter" data-id="${t.id}">▶ Écouter</button>
+          <button class="btn secondaire petit" data-action="renommer" data-id="${t.id}">✏ Renommer</button>
           ${['brouillon', 'refuse'].includes(t.statut) ? `<button class="btn petit" data-action="envoyer" data-id="${t.id}">Envoyer pour validation</button>` : ''}
           ${t.statut === 'brouillon' ? `<button class="btn danger petit" data-action="supprimer" data-id="${t.id}">Supprimer</button>` : ''}
         </div>
