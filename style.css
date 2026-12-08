@@ -1175,3 +1175,20 @@ button, a, input, select, textarea, label { touch-action: manipulation; }   /* p
 .nav a { min-width: 0; }
 .modale-boite { max-width: min(560px, 100vw); }
 .commentaire.cible, .temoignage.cible { background: rgba(201,146,42,.14); border-radius: 12px; transition: background .4s; }
+
+/* Fréquentation (administrateur) */
+.freq-totaux { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 6px 0 8px; }
+.freq-totaux div { background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; padding: 10px; text-align: center; }
+.freq-totaux b { display: block; font-size: 1.5em; color: var(--or); }
+.freq-totaux span { font-size: .78em; opacity: .8; }
+.freq-graph { display: flex; align-items: flex-end; gap: 2px; height: 120px; padding: 6px 4px 0; border-bottom: 1px solid var(--ligne); }
+.freq-col { flex: 1; height: 100%; position: relative; display: flex; align-items: flex-end; justify-content: center; gap: 1px; min-width: 2px; }
+.freq-col span { display: block; width: 50%; border-radius: 3px 3px 0 0; min-height: 0; }
+.freq-b-pers { background: var(--or); }
+.freq-b-ins { background: #3fb950; }
+.freq-legende { margin: 6px 0 10px; }
+.freq-pt { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: middle; }
+.freq-pt.or { background: var(--or); } .freq-pt.vert { background: #3fb950; }
+.freq-ligne { display: grid; grid-template-columns: 1.6fr .8fr 1fr .9fr .9fr; gap: 6px; padding: 7px 4px; border-bottom: 1px solid var(--ligne); font-size: .88em; text-align: center; }
+.freq-ligne span:first-child { text-align: left; }
+.freq-entete { font-weight: 600; opacity: .75; font-size: .78em; }

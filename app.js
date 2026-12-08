@@ -256,7 +256,7 @@ function momentPrecis(d) {
 let minuteriePresence = null;
 function signalerPresence() {
   if (!etat.session || document.visibilityState !== 'visible') return;
-  sb.rpc('signaler_presence').then(() => {});
+  sb.rpc('signaler_presence', { p_source: MODE_PLAY ? 'play' : 'web' }).then(() => {});
 }
 function demarrerPresence() {
   clearInterval(minuteriePresence);
@@ -2711,6 +2711,47 @@ async function fenetreHistorique(profilId, nom, jours = profilId ? 30 : 7) {
   $('#hist-plus')?.addEventListener('click', () => fenetreHistorique(profilId, nom, 120));
   $('#hist-retour').onclick = () => fenetreEnLigne();
 }
+// ---------- Fréquentation : inscriptions et connexions jour par jour (administrateur) ----------
+async function fenetreFrequentation(jours = 30) {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const [{ data: parJour, error: e1 }, { data: tot, error: e2 }] = await Promise.all([
+    sb.rpc('statistiques_frequentation', { p_jours: jours }),
+    sb.rpc('totaux_frequentation', { p_jours: jours })
+  ]);
+  if (e1 || e2) { fermerModale(); return erreur(e1 || e2); }
+  const l = parJour || [], t = (tot || [])[0] || {};
+  const max = Math.max(1, ...l.map((x) => x.personnes), ...l.map((x) => x.inscriptions));
+  const nomJour = (d) => { const j = new Date(d + 'T12:00:00'), auj = new Date();
+    const k = j.toDateString(); if (k === auj.toDateString()) return 'Aujourd\'hui'; if (k === new Date(Date.now() - 864e5).toDateString()) return 'Hier';
+    return j.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }); };
+  const graph = [...l].reverse();
+  // Moyenne calculée depuis le premier jour où quelqu'un est venu (le suivi des connexions a commencé le 2 déc. 2026)
+  const iPremier = l.map((x) => x.personnes > 0).lastIndexOf(true);
+  const jActifs = l.slice(0, iPremier + 1);
+  const moyenne = jActifs.length ? (jActifs.reduce((a, x) => a + x.personnes, 0) / jActifs.length) : 0;
+  ouvrirModale(`
+    <h2 style="margin-top:0">📈 Fréquentation de MongongoWay</h2>
+    <div class="choix-periode">${[7, 30, 90].map((n) => `<button data-j="${n}" class="${n === jours ? 'actif' : ''}">${n} jours</button>`).join('')}</div>
+    <div class="freq-totaux">
+      <div><b>${t.inscriptions ?? 0}</b><span>nouvelles inscriptions</span></div>
+      <div><b>${t.personnes ?? 0}</b><span>personnes venues</span></div>
+      <div><b>${moyenne.toFixed(1).replace('.', ',')}</b><span>personnes par jour (moyenne)</span></div>
+      <div><b>${t.connexions ?? 0}</b><span>connexions</span></div>
+    </div>
+    <p class="doux petit" style="margin:4px 0 10px">📱 Application Google Play : <b>${t.personnes_play ?? 0}</b> personne${(t.personnes_play ?? 0) > 1 ? 's' : ''} · 🌐 Site web : <b>${t.personnes_web ?? 0}</b> · ${t.membres_total ?? 0} membres inscrits au total.</p>
+    <div class="freq-graph" title="Barres dorées : personnes venues · barres vertes : inscriptions">${graph.map((x) => `
+      <div class="freq-col" title="${esc(nomJour(x.jour))} : ${x.personnes} personne(s), ${x.inscriptions} inscription(s)">
+        <span class="freq-b-pers" style="height:${Math.round(100 * x.personnes / max)}%"></span>
+        <span class="freq-b-ins" style="height:${Math.round(100 * x.inscriptions / max)}%"></span></div>`).join('')}</div>
+    <p class="doux petit freq-legende"><span class="freq-pt or"></span> personnes venues &nbsp; <span class="freq-pt vert"></span> inscriptions</p>
+    <div class="liste-nominative">
+      <div class="freq-ligne freq-entete"><span>Jour</span><span>Inscr.</span><span>Personnes</span><span>📱 Play</span><span>Connex.</span></div>
+      ${l.map((x) => `<div class="freq-ligne"><span>${esc(nomJour(x.jour))}</span><span>${x.inscriptions || '·'}</span><span><b>${x.personnes || '·'}</b></span><span>${x.personnes_play || '·'}</span><span>${x.connexions || '·'}</span></div>`).join('')}
+    </div>
+    <p class="doux petit" style="margin-top:10px">Une personne venue plusieurs fois dans la journée compte une seule fois. « Play » = personnes ayant ouvert l'application installée depuis Google Play (comptée à partir d'aujourd'hui). Les visiteurs qui n'ont pas encore de compte ne sont pas comptés ici : voir la Play Console.</p>
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Fermer</button>`);
+  $$('.choix-periode [data-j]').forEach((b) => b.onclick = () => fenetreFrequentation(+b.dataset.j));
+}
 async function vueAdmin(onglet = 'artistes') {
   if (!estAdmin()) { location.hash = '#/profil'; return; }
   chargement();
@@ -2739,6 +2780,7 @@ async function vueAdmin(onglet = 'artistes') {
     <div class="chiffres">
       <button class="chiffre cliquable chiffre-en-ligne" id="btn-en-ligne"><b><span class="point-vert">●</span> ${enLigneMaint?.length ?? 0}</b><span>en ligne maintenant · noms et historique ›</span></button>
       <button class="chiffre cliquable" data-liste="membres"><b>${nbMembres ?? 0}</b><span>membres inscrits ›</span></button>
+      <button class="chiffre cliquable" id="btn-frequentation"><b>📈</b><span>fréquentation · inscriptions et connexions par jour ›</span></button>
       <button class="chiffre cliquable" data-liste="artistes"><b>${artistesValides?.length ?? 0}</b><span>artistes ›</span></button>
       <button class="chiffre cliquable" data-liste="titres"><b>${nbPublies ?? 0}</b><span>titres publiés ›</span></button>
       <button class="chiffre cliquable" data-liste="avalider"><b>${(artistes?.length || 0) + (titres?.length || 0) + (pubsAttente?.length || 0) + recAttente.length + (nbAnnonces || 0) + (nbFormules || 0) + (nbSignalements || 0) + (nbPaiements || 0)}</b><span>à valider ›</span></button>
@@ -2761,6 +2803,7 @@ async function vueAdmin(onglet = 'artistes') {
   $$('.onglets button').forEach((b) => b.onclick = () => vueAdmin(b.dataset.o));
   $$('[data-liste]').forEach((b) => b.onclick = () => listeNominativeAdmin(b.dataset.liste, artistesValides || []));
   $('#btn-en-ligne').onclick = () => fenetreEnLigne();
+  $('#btn-frequentation').onclick = () => fenetreFrequentation(30);
   carteNotifications($('#zone-notif'));
   majAlertesAdmin();
   const zone = $('#admin-contenu');
