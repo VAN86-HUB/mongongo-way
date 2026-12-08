@@ -1174,3 +1174,4 @@ button, a, input, select, textarea, label { touch-action: manipulation; }   /* p
 .entete-actions .rond { width: clamp(32px, 10vw, 40px); height: clamp(32px, 10vw, 40px); font-size: clamp(14px, 4.4vw, 18px); }
 .nav a { min-width: 0; }
 .modale-boite { max-width: min(560px, 100vw); }
+.commentaire.cible, .temoignage.cible { background: rgba(201,146,42,.14); border-radius: 12px; transition: background .4s; }

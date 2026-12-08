@@ -3378,7 +3378,7 @@ async function vueEnseignements(artisteId) {
     let cible = null; try { cible = sessionStorage.getItem('mw-ouvrir-partage'); sessionStorage.removeItem('mw-ouvrir-partage'); } catch (_) {}
     const k = cible ? liste.findIndex((x) => x.id === cible) : -1;
     const bt = k >= 0 ? $(`[data-temo="${k}"]`) : null;
-    if (bt) { bt.click(); bt.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    if (bt) { bt.click(); centrerEcran(bt.closest('.ens-temo-bloc') || bt, { surligner: false }); }
   }, 300);
   $('#ens-liste').onclick = async (e) => {
     const tb = e.target.closest('[data-temo]');
@@ -5249,7 +5249,7 @@ async function vueAffaires(param) {
   try { cibleAnnonce = sessionStorage.getItem('mw-annonce'); sessionStorage.removeItem('mw-annonce'); } catch (_) {}
   if (cibleAnnonce) {
     const carte = $(`[data-annonce="${cibleAnnonce}"]`);
-    if (carte) { carte.scrollIntoView({ behavior: 'smooth', block: 'center' }); carte.classList.add('cible'); setTimeout(() => carte.classList.remove('cible'), 2500); }
+    if (carte) centrerEcran(carte);
   }
   $('#nouvelle-annonce').onclick = () => formulaireAnnonce(null, cat !== 'tout' ? cat : null);
   $('#cherche-annonce').oninput = (e) => {
@@ -6783,7 +6783,7 @@ async function vueNotifications() {
     if (n.annonce_id) { location.hash = '#/annonce/' + n.annonce_id; return; }
     if (n.titre_id) { location.hash = '#/titre/' + n.titre_id; return; }
     if (n.publication_id) {
-      try { sessionStorage.setItem('mw-cible', n.publication_id); } catch (_) {}
+      try { sessionStorage.setItem('mw-cible', n.publication_id); if (n.commentaire_id) sessionStorage.setItem('mw-cible-com', n.commentaire_id); } catch (_) {}
       location.hash = n.publications?.type === 'evenement' ? '#/accueil/evenements' : '#/accueil/actualites';
     }
   };
@@ -6820,17 +6820,50 @@ async function vueLienAnnonce(id) {
   location.replace('#/affaires/' + a.categorie);
 }
 // Ouvre la publication visée par une notification (défilement + commentaires ouverts)
+// Place un élément au centre de l'écran, et l'y garde pendant que les images finissent de charger
+function centrerEcran(el0, { surligner = true, selecteur = null } = {}) {
+  // l'élément peut être redessiné entre-temps (commentaires rechargés) : on le retrouve par son sélecteur
+  const trouver = () => (selecteur && $(selecteur)) || el0;
+  let el = trouver();
+  if (!el) return;
+  let touche = false;
+  const stop = () => { touche = true; };
+  addEventListener('touchstart', stop, { once: true, passive: true }); addEventListener('wheel', stop, { once: true, passive: true });
+  const ecart = () => {
+    el = trouver();
+    const r = el.getBoundingClientRect(), haut = ($('.entete')?.offsetHeight || 0), bas = ($('.nav')?.offsetHeight || 0) + ($('#lecteur:not(.cache)')?.offsetHeight || 0);
+    const zone = innerHeight - haut - bas;
+    // centré dans la partie visible (entre l'en-tête et la barre du bas) ; s'il est plus grand que l'écran, on montre son début
+    return r.height < zone ? r.top - haut - (zone - r.height) / 2 : r.top - haut - 12;
+  };
+  scrollBy({ top: ecart(), behavior: 'smooth' });
+  // Les photos qui se chargent décalent la page : on recorrige jusqu'à ce que tout soit stable
+  let n = 0;
+  const t = setInterval(() => {
+    if (touche || ++n > 14) return clearInterval(t);
+    if (!trouver()?.isConnected) return;
+    const d = ecart();
+    if (Math.abs(d) > 20) scrollBy({ top: d, behavior: 'auto' });
+  }, 450);
+  if (surligner) { el.classList.add('cible'); setTimeout(() => trouver()?.classList.remove('cible'), 2600); }
+}
 function ouvrirCibleFil() {
-  let cible = null;
-  try { cible = sessionStorage.getItem('mw-cible'); sessionStorage.removeItem('mw-cible'); } catch (_) {}
+  let cible = null, cibleCom = null;
+  try { cible = sessionStorage.getItem('mw-cible'); cibleCom = sessionStorage.getItem('mw-cible-com'); sessionStorage.removeItem('mw-cible'); sessionStorage.removeItem('mw-cible-com'); } catch (_) {}
   if (!cible) return;
   const carte = $(`[data-pub="${cible}"]`);
   if (!carte) return toast('Cette publication n\'est plus disponible.', true);
-  carte.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  carte.classList.add('cible');
-  setTimeout(() => carte.classList.remove('cible'), 2500);
   const b = $('[data-com]', carte), zone = $('.zone-com', carte);
   if (b && zone?.classList.contains('cache')) b.click();
+  if (!cibleCom) return centrerEcran(carte, { selecteur: `[data-pub="${cible}"]` });
+  // Notification d'un commentaire : on attend que les commentaires soient chargés, puis on centre ce commentaire
+  let essais = 0;
+  const chercher = () => {
+    const sel = `[data-pub="${cible}"] [data-c="${cibleCom}"]`, c = $(sel);
+    if (c) return centrerEcran(c, { selecteur: sel });
+    if (++essais < 40) setTimeout(chercher, 150); else centrerEcran(carte, { selecteur: `[data-pub="${cible}"]` });
+  };
+  chercher();
 }
 
 // =========================================================
