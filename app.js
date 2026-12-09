@@ -2738,7 +2738,7 @@ async function fenetreFrequentation(jours = 30) {
       <div><b>${moyenne.toFixed(1).replace('.', ',')}</b><span>personnes par jour (moyenne)</span></div>
       <div><b>${t.connexions ?? 0}</b><span>connexions</span></div>
     </div>
-    <p class="doux petit" style="margin:4px 0 10px">📱 Application Google Play : <b>${t.personnes_play ?? 0}</b> personne${(t.personnes_play ?? 0) > 1 ? 's' : ''} · 🌐 Site web : <b>${t.personnes_web ?? 0}</b> · ${t.membres_total ?? 0} membres inscrits au total.</p>
+    <p class="doux petit" style="margin:4px 0 10px"><button class="lien-bouton" id="noms-play">📱 Application Google Play : <b>${t.personnes_play ?? 0}</b> personne${(t.personnes_play ?? 0) > 1 ? 's' : ''} ›</button> · <button class="lien-bouton" id="noms-web">🌐 Site web : <b>${t.personnes_web ?? 0}</b> ›</button> · ${t.membres_total ?? 0} membres inscrits au total.</p>
     <div class="freq-graph" title="Barres dorées : personnes venues · barres vertes : inscriptions">${graph.map((x) => `
       <div class="freq-col" title="${esc(nomJour(x.jour))} : ${x.personnes} personne(s), ${x.inscriptions} inscription(s)">
         <span class="freq-b-pers" style="height:${Math.round(100 * x.personnes / max)}%"></span>
@@ -2746,11 +2746,39 @@ async function fenetreFrequentation(jours = 30) {
     <p class="doux petit freq-legende"><span class="freq-pt or"></span> personnes venues &nbsp; <span class="freq-pt vert"></span> inscriptions</p>
     <div class="liste-nominative">
       <div class="freq-ligne freq-entete"><span>Jour</span><span>Inscr.</span><span>Personnes</span><span>📱 Play</span><span>Connex.</span></div>
-      ${l.map((x) => `<div class="freq-ligne"><span>${esc(nomJour(x.jour))}</span><span>${x.inscriptions || '·'}</span><span><b>${x.personnes || '·'}</b></span><span>${x.personnes_play || '·'}</span><span>${x.connexions || '·'}</span></div>`).join('')}
+      ${l.map((x) => `<${x.personnes ? `button data-jour="${x.jour}"` : 'div'} class="freq-ligne${x.personnes ? ' cliquable' : ''}"><span>${esc(nomJour(x.jour))}${x.personnes ? ' ›' : ''}</span><span>${x.inscriptions || '·'}</span><span><b>${x.personnes || '·'}</b></span><span>${x.personnes_play || '·'}</span><span>${x.connexions || '·'}</span></${x.personnes ? 'button' : 'div'}>`).join('')}
     </div>
+    <p class="doux petit">Touchez un jour pour lire les noms des personnes venues.</p>
     <p class="doux petit" style="margin-top:10px">Une personne venue plusieurs fois dans la journée compte une seule fois. « Play » = personnes ayant ouvert l'application installée depuis Google Play (comptée à partir d'aujourd'hui). Les visiteurs qui n'ont pas encore de compte ne sont pas comptés ici : voir la Play Console.</p>
     <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Fermer</button>`);
   $$('.choix-periode [data-j]').forEach((b) => b.onclick = () => fenetreFrequentation(+b.dataset.j));
+  const jourKin = (decalage) => new Date(Date.now() + 3600e3 - decalage * 864e5).toISOString().slice(0, 10);   // date à Kinshasa (UTC+1)
+  const retour = () => fenetreFrequentation(jours);
+  $$('[data-jour]').forEach((b) => b.onclick = () => fenetreNomsVenus(b.dataset.jour, b.dataset.jour, nomJour(b.dataset.jour), null, retour));
+  $('#noms-play').onclick = () => fenetreNomsVenus(jourKin(jours - 1), jourKin(0), `${jours} derniers jours`, 'play', retour);
+  $('#noms-web').onclick = () => fenetreNomsVenus(jourKin(jours - 1), jourKin(0), `${jours} derniers jours`, 'web', retour);
+}
+// Noms des personnes venues (un jour ou une période), avec 📱 Play Store ou 🌐 Web
+async function fenetreNomsVenus(debut, fin, libelle, filtre, retour) {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.rpc('personnes_venues', { p_debut: debut, p_fin: fin });
+  if (error) { fermerModale(); return erreur(error); }
+  let l = data || [];
+  if (filtre === 'play') l = l.filter((x) => x.play); else if (filtre === 'web') l = l.filter((x) => x.web);
+  const nPlay = l.filter((x) => x.play).length, nWeb = l.filter((x) => x.web).length;
+  const etiquettes = (x) => `${x.play ? '<span class="badge-source play">📱 Play Store</span>' : ''}${x.web ? '<span class="badge-source web">🌐 Web</span>' : ''}${!x.play && !x.web ? '<span class="badge-source">origine inconnue</span>' : ''}`;
+  const nouveau = (x) => x.inscrit_le && new Date(x.inscrit_le).toISOString().slice(0, 10) >= debut ? ' <span class="badge publie">nouvel inscrit</span>' : '';
+  ouvrirModale(`
+    <h2 style="margin-top:0">${filtre === 'play' ? '📱 Venus par l\'application Play Store' : filtre === 'web' ? '🌐 Venus par le site web' : '👥 Personnes venues'}</h2>
+    <p class="doux petit">${esc(libelle)} · <b>${l.length}</b> personne${l.length > 1 ? 's' : ''}${filtre ? '' : ` · 📱 ${nPlay} par Play Store · 🌐 ${nWeb} par le web`}</p>
+    <div class="liste-nominative" id="liste-venus">${l.map((x) => `
+      <button class="ligne-priorite" data-p="${x.profil_id}">${avatar(x.nom_complet, x.photo_path)}
+        <span style="flex:1;min-width:0"><b>${esc(x.nom_complet || 'Sans nom')}</b>${nouveau(x)}
+          <div class="doux petit">${etiquettes(x)} · ${x.connexions} connexion${x.connexions > 1 ? 's' : ''} · dernière ${momentPrecis(x.derniere)}</div></span>
+        <span class="doux">›</span></button>`).join('') || '<p class="doux petit">Personne sur cette période.</p>'}</div>
+    <button class="btn secondaire plein" style="margin-top:12px" id="venus-retour">‹ Retour</button>`);
+  $('#liste-venus').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) fenetreHistorique(b.dataset.p, l.find((x) => x.profil_id === b.dataset.p)?.nom_complet); };
+  $('#venus-retour').onclick = () => (retour ? retour() : fermerModale());
 }
 async function vueAdmin(onglet = 'artistes') {
   if (!estAdmin()) { location.hash = '#/profil'; return; }

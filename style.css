@@ -1192,3 +1192,10 @@ button, a, input, select, textarea, label { touch-action: manipulation; }   /* p
 .freq-ligne { display: grid; grid-template-columns: 1.6fr .8fr 1fr .9fr .9fr; gap: 6px; padding: 7px 4px; border-bottom: 1px solid var(--ligne); font-size: .88em; text-align: center; }
 .freq-ligne span:first-child { text-align: left; }
 .freq-entete { font-weight: 600; opacity: .75; font-size: .78em; }
+
+/* Fréquentation : jours cliquables, origine des connexions */
+button.freq-ligne { width: 100%; border: 0; border-bottom: 1px solid var(--ligne); background: none; font: inherit; font-size: .88em; color: inherit; cursor: pointer; }
+button.freq-ligne:active { background: rgba(201,146,42,.12); }
+.badge-source { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; background: rgba(127,127,127,.15); margin-right: 4px; }
+.badge-source.play { background: rgba(47,174,111,.18); color: #1f8a55; }
+.badge-source.web { background: rgba(60,120,220,.15); color: #3c6fd0; }
