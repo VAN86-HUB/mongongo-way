@@ -1199,3 +1199,17 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 .badge-source { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; background: rgba(127,127,127,.15); margin-right: 4px; }
 .badge-source.play { background: rgba(47,174,111,.18); color: #1f8a55; }
 .badge-source.web { background: rgba(60,120,220,.15); color: #3c6fd0; }
+
+/* Pièces jointes des annonces */
+.pj-annonce:empty { display: none; }
+.pj-annonce { margin: 6px 0 10px; }
+.pj-fichier { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid rgba(201,146,42,.45); border-radius: 12px; background: rgba(201,146,42,.07); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pj-fichier:active { background: rgba(201,146,42,.18); }
+.pj-ico { font-size: 22px; }
+.pj-nom { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px; }
+.pj-fichier small { opacity: .7; white-space: nowrap; }
+.pj-dl { color: var(--or); font-weight: 700; }
+.pj-liste .pj-ligne { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(127,127,127,.15); font-size: 14px; }
+.pj-liste .pj-ligne span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-liste .pj-ligne.nouveau span { color: var(--or); }
+#an-pj-zone.cache { display: none; }

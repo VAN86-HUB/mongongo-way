@@ -5271,6 +5271,33 @@ const EXEMPLES_AFFAIRES = {
 };
 const urlsAnnonce = (a) => (a.images || []).map((c) => sb.storage.from('publications').getPublicUrl(c).data.publicUrl);
 const CAT_CANDIDATURE = ['appel_offres', 'offre_emploi'];
+// ---------- Pièces jointes des annonces ----------
+const PJ_MAX = 3, PJ_MO = 15;
+const PJ_TYPES = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.rtf,.csv,.zip,image/*';
+const tailleLisible = (o) => (o >= 1048576 ? (o / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(o / 1024)) + ' Ko');
+const nomFichierSur = (n) => sansAccent(n).replace(/[^a-z0-9._-]+/gi, '-').replace(/-+/g, '-').slice(-80) || 'fichier';
+const iconePJ = (n) => (/\.pdf$/i.test(n) ? '📕' : /\.(docx?|odt|rtf|txt)$/i.test(n) ? '📘' : /\.(xlsx?|ods|csv)$/i.test(n) ? '📗' : /\.(pptx?)$/i.test(n) ? '📙' : /\.(jpe?g|png|gif|webp|heic)$/i.test(n) ? '🖼' : '📎');
+let minuteurPJ = null;
+async function remplirPiecesJointes() {
+  const zones = $$('[data-pj]:not([data-pj-ok])'); if (!zones.length || !etat.session) return;
+  zones.forEach((z) => { z.dataset.pjOk = '1'; });
+  const { data } = await sb.from('annonce_fichiers').select('*').in('annonce_id', [...new Set(zones.map((z) => z.dataset.pj))]).order('cree_le');
+  zones.forEach((z) => {
+    const l = (data || []).filter((f) => f.annonce_id === z.dataset.pj);
+    z.innerHTML = l.length ? `<div class="doux petit" style="margin-bottom:4px">📎 Document${l.length > 1 ? 's' : ''} joint${l.length > 1 ? 's' : ''}</div>${l.map((f) => `<button type="button" class="pj-fichier" data-pj-chemin="${esc(f.chemin)}" data-pj-nom="${esc(f.nom)}"><span class="pj-ico">${iconePJ(f.nom)}</span><span class="pj-nom">${esc(f.nom)}</span><small>${tailleLisible(f.taille)}</small><span class="pj-dl">⬇</span></button>`).join('')}` : '';
+  });
+}
+new MutationObserver(() => { clearTimeout(minuteurPJ); minuteurPJ = setTimeout(remplirPiecesJointes, 80); }).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest?.('[data-pj-chemin]'); if (!b) return;
+  e.stopPropagation(); b.disabled = true;
+  const { data, error } = await sb.storage.from('annonces-fichiers').createSignedUrl(b.dataset.pjChemin, 600, { download: b.dataset.pjNom });
+  b.disabled = false;
+  if (error || !data?.signedUrl) return toast('Téléchargement impossible pour le moment.', true);
+  const lien = document.createElement('a'); lien.href = data.signedUrl; lien.download = b.dataset.pjNom; lien.target = '_blank'; lien.rel = 'noopener';
+  document.body.appendChild(lien); lien.click(); lien.remove();
+  toast('⬇ Téléchargement de « ' + b.dataset.pjNom + ' »…');
+}, true);
 function carteAnnonce(a, mienne = false, extra = {}) {
   const [ico, cat] = CATEGORIES_AFFAIRES[a.categorie] || ['💼', 'Annonce'];
   const photos = urlsAnnonce(a);
@@ -5281,6 +5308,7 @@ function carteAnnonce(a, mienne = false, extra = {}) {
     <h3 style="margin:8px 0 4px">${esc(a.titre)}</h3>
     <div class="doux petit">${[a.prix != null ? `<b class="prix-annonce">${a.devise === 'CDF' ? fc(a.prix) : montant(a.prix, a.devise)}</b>` : '', a.lieu ? '📍 ' + esc(a.lieu) : '', momentPrecis(a.publie_le || a.cree_le)].filter(Boolean).join(' · ')}</div>
     <p class="annonce-texte">${texteRiche(a.description)}</p>
+    ${CAT_CANDIDATURE.includes(a.categorie) ? `<div class="pj-annonce" data-pj="${a.id}"></div>` : ''}
     ${mienne && a.masque ? '<div class="badge" style="margin-bottom:6px">🙈 Masquée · visible par vous seul</div>' : ''}
     ${mienne ? `${a.statut === 'en_attente' ? '<div class="badge en_attente">En attente de validation</div>' : a.statut === 'refuse' ? `<div class="badge refuse">Refusée${a.motif_refus ? ' : ' + esc(a.motif_refus) : ''}</div>` : '<div class="badge publie">Publiée</div>'}
       ${CAT_CANDIDATURE.includes(a.categorie) && a.statut === 'publie' ? `<a class="btn plein petit" style="margin-top:10px" href="#/candidatures/${a.id}">📨 ${extra.nbCand ? `${extra.nbCand} dossier${extra.nbCand > 1 ? 's' : ''} reçu${extra.nbCand > 1 ? 's' : ''}` : 'Aucun dossier reçu pour le moment'}</a>` : ''}
@@ -5532,6 +5560,12 @@ function formulaireAnnonce(a = null, categorie = null) {
       <div><label for="an-lieu">Lieu (facultatif)</label><input id="an-lieu" maxlength="150" value="${esc(a?.lieu || '')}" placeholder="Ex. : Ngaliema, Kinshasa"></div>
       <div><label for="an-limite" id="an-limite-lbl">Date limite (facultatif)</label><input id="an-limite" type="date" min="${new Date().toISOString().slice(0, 10)}" value="${esc(a?.date_limite || '')}"></div>
     </div>
+    <div id="an-pj-zone">
+      <label>📎 Documents joints (facultatif)</label>
+      <p class="doux petit" style="margin:0 0 6px">Cahier des charges, fiche de poste, formulaire… · ${PJ_MAX} fichiers max., ${PJ_MO} Mo chacun · PDF, Word, Excel, PowerPoint, images.</p>
+      <label class="lien-photo" style="display:inline-block;margin:0">📎 Joindre un fichier<input type="file" id="an-pj" accept="${PJ_TYPES}" multiple class="cache"></label>
+      <div id="an-pj-liste" class="pj-liste"></div>
+    </div>
     ${a ? '' : `<label>Photos (6 max., facultatif)</label>
     <label class="lien-photo" style="display:inline-block;margin:0">📷 Choisir des photos<input type="file" id="an-photos" accept="image/*" multiple class="cache"></label>
     <div id="an-apercu" class="apercu-photos"></div>`}
@@ -5544,7 +5578,28 @@ function formulaireAnnonce(a = null, categorie = null) {
     $('#an-titre').placeholder = ex.titre || ''; $('#an-desc').placeholder = ex.desc || '';
     $('#an-lieu').placeholder = ex.lieu || ''; $('#an-prix-lbl').textContent = ex.prix || 'Prix (facultatif)'; $('#an-limite-lbl').textContent = ex.limite || 'Date limite (facultatif)';
   };
-  $('#an-cat').onchange = aideCat; aideCat();
+  // Pièces jointes : seulement pour les appels d'offres et les offres d'emploi
+  let pjExistants = [], pjRetires = [], pjNouveaux = [];
+  const dessinerPJ = () => {
+    $('#an-pj-liste').innerHTML = [...pjExistants.filter((f) => !pjRetires.includes(f.id)).map((f) => `<div class="pj-ligne">📎 <span>${esc(f.nom)}</span><small>${tailleLisible(f.taille)}</small><button type="button" class="lien-bouton" data-retirer-pj="${f.id}">✕</button></div>`),
+      ...pjNouveaux.map((f, i) => `<div class="pj-ligne nouveau">📎 <span>${esc(f.name)}</span><small>${tailleLisible(f.size)}</small><button type="button" class="lien-bouton" data-retirer-nouveau="${i}">✕</button></div>`)].join('');
+  };
+  const aidePJ = () => $('#an-pj-zone').classList.toggle('cache', !CAT_CANDIDATURE.includes($('#an-cat').value));
+  if (a) sb.from('annonce_fichiers').select('*').eq('annonce_id', a.id).order('cree_le').then(({ data }) => { pjExistants = data || []; dessinerPJ(); });
+  $('#an-pj').onchange = (e) => {
+    for (const f of e.target.files) {
+      if (f.size > PJ_MO * 1048576) { toast(`« ${f.name} » dépasse ${PJ_MO} Mo.`, true); continue; }
+      if (pjExistants.length - pjRetires.length + pjNouveaux.length >= PJ_MAX) { toast(`${PJ_MAX} fichiers maximum.`, true); break; }
+      pjNouveaux.push(f);
+    }
+    e.target.value = ''; dessinerPJ();
+  };
+  $('#an-pj-liste').onclick = (e) => {
+    const r = e.target.closest('[data-retirer-pj]'), n = e.target.closest('[data-retirer-nouveau]');
+    if (r) pjRetires.push(r.dataset.retirerPj); if (n) pjNouveaux.splice(Number(n.dataset.retirerNouveau), 1);
+    if (r || n) dessinerPJ();
+  };
+  $('#an-cat').onchange = () => { aideCat(); aidePJ(); }; aideCat(); aidePJ();
   const photos = a ? null : selecteurPhotos($('#an-photos'), $('#an-apercu'));
   $('#ok-annonce').onclick = async () => {
     const titre = $('#an-titre').value.trim(), description = $('#an-desc').value.trim();
@@ -5560,9 +5615,23 @@ function formulaireAnnonce(a = null, categorie = null) {
         prix: $('#an-prix').value === '' ? null : Number($('#an-prix').value), devise: $('#an-devise').value,
         lieu: $('#an-lieu').value.trim() || null, date_limite: $('#an-limite').value || null
       };
-      const { error } = a ? await sb.from('annonces').update(donnees).eq('id', a.id)
-        : await sb.from('annonces').insert({ ...donnees, auteur_id: etat.session.user.id, images });
-      if (error) throw error;
+      let annonceId = a?.id;
+      if (a) { const { error } = await sb.from('annonces').update(donnees).eq('id', a.id); if (error) throw error; }
+      else { const { data: cree, error } = await sb.from('annonces').insert({ ...donnees, auteur_id: etat.session.user.id, images }).select('id').single(); if (error) throw error; annonceId = cree.id; }
+      // Pièces jointes
+      if (CAT_CANDIDATURE.includes(donnees.categorie)) {
+        const aRetirer = pjExistants.filter((f) => pjRetires.includes(f.id));
+        if (aRetirer.length) { await sb.from('annonce_fichiers').delete().in('id', aRetirer.map((f) => f.id)); sb.storage.from('annonces-fichiers').remove(aRetirer.map((f) => f.chemin)); }
+        for (let i = 0; i < pjNouveaux.length; i++) {
+          const f = pjNouveaux[i];
+          b.textContent = `Envoi du fichier ${i + 1}/${pjNouveaux.length}…`;
+          const chemin = `${etat.session.user.id}/${annonceId}/${Date.now()}-${nomFichierSur(f.name)}`;
+          const up = await sb.storage.from('annonces-fichiers').upload(chemin, f, { contentType: f.type || 'application/octet-stream' });
+          if (up.error) { toast(`« ${f.name} » n'a pas pu être envoyé.`, true); continue; }
+          const { error: e5 } = await sb.from('annonce_fichiers').insert({ annonce_id: annonceId, chemin, nom: f.name.slice(0, 200), taille: f.size, type_mime: f.type || null });
+          if (e5) { sb.storage.from('annonces-fichiers').remove([chemin]); toast(`« ${f.name} » n'a pas pu être joint.`, true); }
+        }
+      }
       fermerModale();
       toast(estAdmin() ? '✓ Annonce publiée.' : '✓ Annonce envoyée : elle sera publiée après validation.');
       location.hash === '#/affaires/mes' ? vueMesAnnonces() : (location.hash = '#/affaires/mes');
