@@ -1213,3 +1213,9 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 .pj-liste .pj-ligne span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-liste .pj-ligne.nouveau span { color: var(--or); }
 #an-pj-zone.cache { display: none; }
+
+/* Bible audio : pause et marque-page */
+.marque-bible { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--or); margin: 10px 0; }
+.marque-bible > span:nth-child(2) { flex: 1; }
+.barre-ecoute { flex-wrap: wrap; }
+#btn-pause-bible.cache, #btn-debut-bible.cache { display: none; }

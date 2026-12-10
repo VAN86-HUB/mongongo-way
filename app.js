@@ -7644,7 +7644,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => {
   if (!lectureVocale.active) { if (accomp.audio) arreterAccomp(); return; }
   try {
-    if (speechSynthesis.speaking || speechSynthesis.pending || lectureVocale.enchainement) { lectureVocale.silence = 0; return; }
+    if (speechSynthesis.speaking || speechSynthesis.pending || lectureVocale.enchainement || lectureVocale.pause) { lectureVocale.silence = 0; return; }
     lectureVocale.silence = (lectureVocale.silence || 0) + 1;
     if (lectureVocale.silence >= 3) arreterLectureVocale();   // plus de voix depuis ~6 s : on coupe la musique
   } catch (_) {}
@@ -7689,26 +7689,84 @@ async function lancerAccomp() {
   } catch (_) { /* musique facultative */ }
 }
 function arreterLectureVocale() {
-  lectureVocale.active = false;
+  lectureVocale.active = false; lectureVocale.pause = false;
   arreterAccomp(); libererEcran();
   try { speechSynthesis.cancel(); } catch (_) {}
   document.querySelectorAll('.verset.lu-voix').forEach((x) => x.classList.remove('lu-voix'));
-  const b = document.getElementById('btn-ecouter-bible'); if (b) b.textContent = '🔊 Écouter';
+  try { majBoutonsEcoute(); } catch (_) {}
   if (typeof fond !== 'undefined' && fond.actif && fond.enPause && !mediaMongongoEnCours()) { fond.enPause = false; fond.audio?.play().catch(() => {}); }
 }
 function voixPour(trad) {
   const voix = speechSynthesis.getVoices(); const langue = trad === 'kjv' ? 'en' : 'fr';
   return voix.find((v) => v.lang?.toLowerCase().startsWith(langue) && /google|natural|premium|enhanced/i.test(v.name)) || voix.find((v) => v.lang?.toLowerCase().startsWith(langue)) || null;
 }
-function ecouterVersets(enchaine = false) {
+// ---- Marque-page de l'écoute : pause, et reprise plus tard là où on s'était arrêté ----
+const MARQUE_BIBLE = 'mw-bible-marque';
+function lireMarque() { try { return JSON.parse(localStorage.getItem(MARQUE_BIBLE) || 'null'); } catch (_) { return null; } }
+function sauverMarque() {
+  const el = lectureVocale.versets?.[lectureVocale.i]; if (!el?.dataset.v) return;
+  const [livre, chap, verset] = el.dataset.v.split('-').map(Number);
+  try { localStorage.setItem(MARQUE_BIBLE, JSON.stringify({ hash: location.hash, i: lectureVocale.i, livre, chap, verset, trad: bible.trad, le: Date.now() })); } catch (_) {}
+}
+function effacerMarque() { try { localStorage.removeItem(MARQUE_BIBLE); } catch (_) {} }
+const texteMarque = (m) => `${nomLivre(m.livre)} ${m.chap}, verset ${m.verset}`;
+const marqueIci = () => { const m = lireMarque(); return m && m.hash === location.hash && m.trad === bible.trad ? m : null; };
+// Bandeau « Reprendre l'écoute » (Bible et chapitres) quand on s'est arrêté ailleurs
+function bandeauMarque() {
+  const m = lireMarque(); if (!m || m.hash === location.hash) return '';
+  return `<button class="carte marque-bible" id="reprendre-marque">🔖 <span><b>Reprendre l'écoute</b><br><span class="doux petit">${esc(texteMarque(m))}</span></span><span class="btn petit">▶</span></button>`;
+}
+function brancherMarque() {
+  $('#reprendre-marque')?.addEventListener('click', () => {
+    const m = lireMarque(); if (!m) return;
+    if (m.trad && m.trad !== bible.trad) { bible.trad = m.trad; try { localStorage.setItem('mw-bible-trad', m.trad); } catch (_) {} }
+    try { sessionStorage.setItem('mw-reprendre-ecoute', '1'); } catch (_) {}
+    if (location.hash === m.hash) demarrerEcoutePage(); else location.hash = m.hash;
+  });
+}
+// À l'affichage d'un chapitre ou de la lecture du jour : branche les boutons et reprend si demandé
+function demarrerEcoutePage() {
+  $('#btn-ecouter-bible').onclick = () => { if (lectureVocale.active) return arreterLectureVocale(); const m = marqueIci(); ecouterVersets(false, m ? m.i : 0); };
+  $('#btn-pause-bible').onclick = () => (lectureVocale.pause ? reprendreLecture() : pauseLecture());
+  $('#btn-debut-bible')?.addEventListener('click', () => { effacerMarque(); ecouterVersets(false, 0); });
+  majBoutonsEcoute();
+  let reprendre = false; try { reprendre = sessionStorage.getItem('mw-reprendre-ecoute') === '1'; sessionStorage.removeItem('mw-reprendre-ecoute'); } catch (_) {}
+  const m = marqueIci();
+  if (reprendre && m && !lectureVocale.active) ecouterVersets(false, m.i);
+}
+function majBoutonsEcoute() {
+  const b = $('#btn-ecouter-bible'), p = $('#btn-pause-bible'), d = $('#btn-debut-bible'); if (!b) return;
+  const m = marqueIci();
+  b.textContent = lectureVocale.active ? '⏹ Arrêter' : m ? `▶ Reprendre (v. ${m.verset})` : '🔊 Écouter';
+  if (p) { p.classList.toggle('cache', !lectureVocale.active); p.textContent = lectureVocale.pause ? '▶ Continuer' : '⏸ Pause'; }
+  if (d) d.classList.toggle('cache', lectureVocale.active || !m);
+}
+function pauseLecture() {
+  if (!lectureVocale.active || lectureVocale.pause) return;
+  lectureVocale.pause = true; sauverMarque();
+  try { speechSynthesis.cancel(); } catch (_) {}
+  accomp.audio?.pause();
+  majBoutonsEcoute();
+  toast('⏸ Lecture en pause. Vous pourrez reprendre ici, même plus tard.');
+}
+function reprendreLecture() {
+  if (!lectureVocale.pause) return;
+  lectureVocale.pause = false; lectureVocale.silence = 0;
+  if (accomp.audio) accomp.audio.play().catch(() => {}); else lancerAccomp();
+  garderEcranAllume(); majBoutonsEcoute();
+  lectureVocale.lire?.();
+}
+function ecouterVersets(enchaine = false, debut = 0) {
   if (!('speechSynthesis' in window)) return toast('La lecture à voix haute n\'est pas disponible sur ce téléphone.', true);
   if (lectureVocale.active && !enchaine) return arreterLectureVocale();
   const els = [...vue.querySelectorAll('.verset')];
   if (!els.length) return arreterLectureVocale();
-  lectureVocale.active = true; lectureVocale.i = 0; lectureVocale.versets = els; lectureVocale.silence = 0;
+  if (debut >= els.length) debut = 0;
+  if (debut > 0 && !enchaine) toast(`▶ Reprise au verset ${els[debut].dataset.v?.split('-')[2] || debut + 1}`);
+  lectureVocale.active = true; lectureVocale.pause = false; lectureVocale.i = debut; lectureVocale.versets = els; lectureVocale.silence = 0;
   // Chapitre suivant à enchaîner (seulement dans la lecture libre de la Bible)
   lectureVocale.suivant = vue.querySelector('.texte-bible[data-suivant]')?.dataset.suivant || null;
-  const b = document.getElementById('btn-ecouter-bible'); if (b) b.textContent = '⏹ Arrêter';
+  majBoutonsEcoute();
   if (!enchaine) {
     couperTousLesSons();   // chanson, clip et musique de fond s'arrêtent tout de suite
     lancerAccomp();         // au chapitre suivant, la musique continue sans couper
@@ -7717,7 +7775,7 @@ function ecouterVersets(enchaine = false) {
   const v = voixPour(bible.trad);
   if (!v) toast(bible.trad === 'kjv' ? 'Aucune voix anglaise installée : la voix par défaut lira le texte.' : 'Aucune voix française installée : la voix par défaut lira le texte.');
   const lireSuivant = () => {
-    if (!lectureVocale.active) return;
+    if (!lectureVocale.active || lectureVocale.pause) return;
     const el = lectureVocale.versets[lectureVocale.i];
     els.forEach((x) => x.classList.remove('lu-voix'));
     if (!el && lectureVocale.suivant) {      // fin du chapitre : on passe au suivant et on continue
@@ -7726,14 +7784,17 @@ function ecouterVersets(enchaine = false) {
       location.hash = lectureVocale.suivant;
       return;
     }
-    if (!el || !el.isConnected) return arreterLectureVocale();
+    if (!el) { effacerMarque(); return arreterLectureVocale(); }   // tout est lu : plus rien à reprendre
+    if (!el.isConnected) return arreterLectureVocale();
+    sauverMarque();
     el.classList.add('lu-voix'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const u = new SpeechSynthesisUtterance(el.textContent.replace(/^\s*\d+\s*/, ''));
     u.lang = bible.trad === 'kjv' ? 'en-US' : 'fr-FR'; if (v) u.voice = v; u.rate = 0.95;
-    u.onend = () => { lectureVocale.i++; lireSuivant(); };
-    u.onerror = (e) => { if (e.error === 'interrupted' || e.error === 'canceled') { if (lectureVocale.active) arreterLectureVocale(); } else { lectureVocale.i++; lireSuivant(); } };
+    u.onend = () => { if (lectureVocale.pause) return; lectureVocale.i++; lireSuivant(); };
+    u.onerror = (e) => { if (lectureVocale.pause) return; if (e.error === 'interrupted' || e.error === 'canceled') { if (lectureVocale.active) arreterLectureVocale(); } else { lectureVocale.i++; lireSuivant(); } };
     speechSynthesis.speak(u);
   };
+  lectureVocale.lire = lireSuivant;
   lireSuivant();
 }
 window.addEventListener('hashchange', () => {
@@ -7785,6 +7846,7 @@ async function vueBible(sous) {
   const serie = serieBible(lectures, auj);
   vue.innerHTML = `
     <div class="tete-bible"><h1>📖 Bible</h1>${choixTraduction()}</div>
+    ${bandeauMarque()}
     <section class="carte verset-jour">
       <div class="doux petit">VERSET DU JOUR · ${esc(dateLongue(auj))}</div>
       <blockquote>${vj.map((v) => esc(v.texte)).join(' ')}</blockquote>
@@ -7816,7 +7878,7 @@ async function vueBible(sous) {
       <a class="carte" href="#/bible/programme">🗓 Le programme<br><span class="doux petit">les 365 lectures et ce que j'ai lu</span></a>
       ${estAdmin() || estModerateur() ? '<a class="carte" href="#/bible/suivi">👥 Suivi des lecteurs<br><span class="doux petit">qui a lu, qui n\'a pas lu</span></a>' : ''}
     </div>`;
-  brancherTraduction(() => vueBible());
+  brancherTraduction(() => vueBible()); brancherMarque();
   (async () => {
     const [{ data: mr }, { data: rg }] = await Promise.all([sb.from('bible_rappels').select('actif, heure').eq('profil_id', etat.session.user.id).maybeSingle(), sb.from('bible_reglages').select('heure_rappel').eq('id', 1).maybeSingle()]);
     const sel = $('#rappel-bible'); if (!sel) return;
@@ -7855,7 +7917,7 @@ async function vueBibleJour(date) {
     <a href="#/bible" class="retour">‹ Bible</a>
     <div class="tete-bible"><div><div class="doux petit">${date === auj ? 'LECTURE D\'AUJOURD\'HUI' : 'LECTURE DU ' + esc(dateLongue(date).toUpperCase())} · JOUR ${p.jour}/365</div>
       <h1 style="margin:4px 0">${esc(refPassage(p))}</h1></div>${choixTraduction()}</div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
     <article class="texte-bible">${htmlVersets(vs, true)}</article>
     <div class="carte fin-lecture">
       ${lu ? `<div class="lu-ok">✓ Lu le ${esc(new Date(lu.lu_le).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}${lu.a_temps ? '' : ' <span class="doux petit">(rattrapage)</span>'}</div>
@@ -7864,7 +7926,7 @@ async function vueBibleJour(date) {
       : `<button class="btn plein" id="marquer-lu">✓ J'ai lu ${date === auj ? 'la lecture d\'aujourd\'hui' : 'cette lecture (rattrapage)'}</button>`}
     </div>`;
   brancherTraduction(() => vueBibleJour(date));
-  $('#btn-ecouter-bible').onclick = () => ecouterVersets(); brancherChoixMusique();
+  demarrerEcoutePage(); brancherMarque(); brancherChoixMusique();
   $('#marquer-lu')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     const { error } = await sb.rpc('marquer_lecture_bible', { p_date: date });
@@ -7897,12 +7959,13 @@ async function vueBibleChapitre(livre, chap) {
   const suiv = chap < l.nb_chapitres ? `#/bible/lire/${livre}/${chap + 1}` : livre < 66 ? `#/bible/lire/${livre + 1}/1` : null;
   vue.innerHTML = `<a href="#/bible/lire" class="retour">‹ Livres</a>
     <div class="tete-bible"><h1>${esc(nomLivre(livre))} ${chap}</h1>${choixTraduction()}</div>
+    ${bandeauMarque()}
     <div class="chapitres-bible">${Array.from({ length: l.nb_chapitres }, (_, i) => `<a href="#/bible/lire/${livre}/${i + 1}" class="${i + 1 === chap ? 'actif' : ''}">${i + 1}</a>`).join('')}</div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
     <article class="texte-bible" ${suiv ? `data-suivant="${suiv}"` : ''}>${htmlVersets(vs)}</article>
     <div class="nav-chapitres">${prec ? `<a class="btn secondaire" href="${prec}">‹ Précédent</a>` : '<span></span>'}${suiv ? `<a class="btn secondaire" href="${suiv}">Suivant ›</a>` : ''}</div>`;
   brancherTraduction(() => vueBibleChapitre(livre, chap));
-  $('#btn-ecouter-bible').onclick = () => ecouterVersets(); brancherChoixMusique();
+  demarrerEcoutePage(); brancherMarque(); brancherChoixMusique();
   vue.querySelector('.chapitres-bible .actif')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   // Lecture audio en cours : on enchaîne sur ce chapitre
   if (lectureVocale.enchainement) {
