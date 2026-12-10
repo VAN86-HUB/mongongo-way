@@ -8514,3 +8514,41 @@ document.addEventListener('click', (e) => {
     <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
   $('#retirer-reac')?.addEventListener('click', async () => { const mienne = l.find((r) => r.profil_id === uid); fermerModale(); if (mienne) await reagir(type, id, mienne.emoji); });
 }, true);
+
+// ---------- Toucher un verset : écouter à partir de lui, le partager ou le copier ----------
+const NOM_TRAD = { ls1910: 'Louis Segond', kjv: 'King James' };
+const URL_APPLI = 'https://van86-hub.github.io/mongongo-way/';
+document.addEventListener('click', (e) => {
+  const el = e.target.closest?.('.texte-bible .verset, #vue .passage-jour .verset');
+  if (!el || !el.dataset.v || e.target.closest('a, button')) return;
+  const [livre, chap, verset] = el.dataset.v.split('-').map(Number);
+  const texte = el.textContent.replace(/^\s*\d+\s*/, '').trim();
+  const ref = `${nomLivre(livre)} ${chap}:${verset}`;
+  const lien = `${URL_APPLI}#/bible/lire/${livre}/${chap}`;
+  const message = `« ${texte} »\n— ${ref} (${NOM_TRAD[bible.trad] || 'Bible'})\n\n📖 Lu sur MongongoWay : ${lien}`;
+  el.classList.add('verset-choisi');
+  ouvrirModale(`
+    <div class="verset-partage"><p>« ${esc(texte)} »</p><b>${esc(ref)}</b> <span class="doux petit">· ${esc(NOM_TRAD[bible.trad] || '')}</span></div>
+    <button class="btn plein" id="v-ecouter">🔊 Écouter à partir de ce verset</button>
+    <div class="titre-partage">Partager ce verset</div>
+    <div class="grille-partage">
+      <a class="partage-btn whatsapp" href="https://wa.me/?text=${encodeURIComponent(message)}" target="_blank" rel="noopener"><span>💬</span>WhatsApp</a>
+      <a class="partage-btn facebook" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(lien)}&quote=${encodeURIComponent(message)}" target="_blank" rel="noopener"><span>📘</span>Facebook</a>
+      <button class="partage-btn" id="v-autres"><span>📤</span>Autres…</button>
+      <button class="partage-btn" id="v-copier"><span>📋</span>Copier</button>
+    </div>
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
+  const fin = () => el.classList.remove('verset-choisi');
+  new MutationObserver((_, o) => { if ($('#modale').classList.contains('cache')) { fin(); o.disconnect(); } }).observe($('#modale'), { attributes: true, attributeFilter: ['class'] });
+  $('#v-ecouter').onclick = () => {
+    fermerModale();
+    const i = [...vue.querySelectorAll('.verset')].indexOf(el);
+    if (lectureVocale.active) arreterLectureVocale();
+    ecouterVersets(false, Math.max(0, i));
+  };
+  $('#v-copier').onclick = async () => { try { await navigator.clipboard.writeText(message); toast('✓ Verset copié avec sa référence.'); } catch (_) { toast('Copie impossible sur cet appareil.', true); } };
+  $('#v-autres').onclick = async () => {
+    if (navigator.share) { try { await navigator.share({ title: ref, text: message }); } catch (_) {} }
+    else { try { await navigator.clipboard.writeText(message); toast('Partage direct indisponible : verset copié, collez-le où vous voulez.'); } catch (_) {} }
+  };
+});
