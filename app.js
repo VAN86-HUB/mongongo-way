@@ -7644,7 +7644,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => {
   if (!lectureVocale.active) { if (accomp.audio) arreterAccomp(); return; }
   try {
-    if (speechSynthesis.speaking || speechSynthesis.pending) { lectureVocale.silence = 0; return; }
+    if (speechSynthesis.speaking || speechSynthesis.pending || lectureVocale.enchainement) { lectureVocale.silence = 0; return; }
     lectureVocale.silence = (lectureVocale.silence || 0) + 1;
     if (lectureVocale.silence >= 3) arreterLectureVocale();   // plus de voix depuis ~6 s : on coupe la musique
   } catch (_) {}
@@ -7700,21 +7700,32 @@ function voixPour(trad) {
   const voix = speechSynthesis.getVoices(); const langue = trad === 'kjv' ? 'en' : 'fr';
   return voix.find((v) => v.lang?.toLowerCase().startsWith(langue) && /google|natural|premium|enhanced/i.test(v.name)) || voix.find((v) => v.lang?.toLowerCase().startsWith(langue)) || null;
 }
-function ecouterVersets() {
+function ecouterVersets(enchaine = false) {
   if (!('speechSynthesis' in window)) return toast('La lecture à voix haute n\'est pas disponible sur ce téléphone.', true);
-  if (lectureVocale.active) return arreterLectureVocale();
+  if (lectureVocale.active && !enchaine) return arreterLectureVocale();
   const els = [...vue.querySelectorAll('.verset')];
-  if (!els.length) return;
-  lectureVocale.active = true; lectureVocale.i = 0; lectureVocale.versets = els;
-  couperTousLesSons();   // chanson, clip et musique de fond s'arrêtent tout de suite
+  if (!els.length) return arreterLectureVocale();
+  lectureVocale.active = true; lectureVocale.i = 0; lectureVocale.versets = els; lectureVocale.silence = 0;
+  // Chapitre suivant à enchaîner (seulement dans la lecture libre de la Bible)
+  lectureVocale.suivant = vue.querySelector('.texte-bible[data-suivant]')?.dataset.suivant || null;
   const b = document.getElementById('btn-ecouter-bible'); if (b) b.textContent = '⏹ Arrêter';
-  lancerAccomp(); garderEcranAllume();
+  if (!enchaine) {
+    couperTousLesSons();   // chanson, clip et musique de fond s'arrêtent tout de suite
+    lancerAccomp();         // au chapitre suivant, la musique continue sans couper
+  }
+  garderEcranAllume();
   const v = voixPour(bible.trad);
   if (!v) toast(bible.trad === 'kjv' ? 'Aucune voix anglaise installée : la voix par défaut lira le texte.' : 'Aucune voix française installée : la voix par défaut lira le texte.');
   const lireSuivant = () => {
     if (!lectureVocale.active) return;
     const el = lectureVocale.versets[lectureVocale.i];
     els.forEach((x) => x.classList.remove('lu-voix'));
+    if (!el && lectureVocale.suivant) {      // fin du chapitre : on passe au suivant et on continue
+      lectureVocale.enchainement = true; lectureVocale.silence = 0;
+      lectureVocale.cibleHash = lectureVocale.suivant;   // ce changement de page-là ne doit pas couper la lecture
+      location.hash = lectureVocale.suivant;
+      return;
+    }
     if (!el || !el.isConnected) return arreterLectureVocale();
     el.classList.add('lu-voix'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const u = new SpeechSynthesisUtterance(el.textContent.replace(/^\s*\d+\s*/, ''));
@@ -7725,7 +7736,9 @@ function ecouterVersets() {
   };
   lireSuivant();
 }
-window.addEventListener('hashchange', () => { if (lectureVocale.active) arreterLectureVocale(); });
+window.addEventListener('hashchange', () => {
+  if (lectureVocale.active && !lectureVocale.enchainement && location.hash !== lectureVocale.cibleHash) arreterLectureVocale();
+});
 try { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => {}; } catch (_) {}
 
 function brancherChoixMusique() {
@@ -7851,7 +7864,7 @@ async function vueBibleJour(date) {
       : `<button class="btn plein" id="marquer-lu">✓ J'ai lu ${date === auj ? 'la lecture d\'aujourd\'hui' : 'cette lecture (rattrapage)'}</button>`}
     </div>`;
   brancherTraduction(() => vueBibleJour(date));
-  $('#btn-ecouter-bible').onclick = ecouterVersets; brancherChoixMusique();
+  $('#btn-ecouter-bible').onclick = () => ecouterVersets(); brancherChoixMusique();
   $('#marquer-lu')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     const { error } = await sb.rpc('marquer_lecture_bible', { p_date: date });
@@ -7886,11 +7899,17 @@ async function vueBibleChapitre(livre, chap) {
     <div class="tete-bible"><h1>${esc(nomLivre(livre))} ${chap}</h1>${choixTraduction()}</div>
     <div class="chapitres-bible">${Array.from({ length: l.nb_chapitres }, (_, i) => `<a href="#/bible/lire/${livre}/${i + 1}" class="${i + 1 === chap ? 'actif' : ''}">${i + 1}</a>`).join('')}</div>
     <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas + music instrumentale</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
-    <article class="texte-bible">${htmlVersets(vs)}</article>
+    <article class="texte-bible" ${suiv ? `data-suivant="${suiv}"` : ''}>${htmlVersets(vs)}</article>
     <div class="nav-chapitres">${prec ? `<a class="btn secondaire" href="${prec}">‹ Précédent</a>` : '<span></span>'}${suiv ? `<a class="btn secondaire" href="${suiv}">Suivant ›</a>` : ''}</div>`;
   brancherTraduction(() => vueBibleChapitre(livre, chap));
-  $('#btn-ecouter-bible').onclick = ecouterVersets; brancherChoixMusique();
+  $('#btn-ecouter-bible').onclick = () => ecouterVersets(); brancherChoixMusique();
   vue.querySelector('.chapitres-bible .actif')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  // Lecture audio en cours : on enchaîne sur ce chapitre
+  if (lectureVocale.enchainement) {
+    lectureVocale.enchainement = false;
+    if (lectureVocale.active) { toast(`▶ ${nomLivre(livre)} ${chap}`); scrollTo(0, 0); ecouterVersets(true); }
+    setTimeout(() => { lectureVocale.cibleHash = null; }, 1500);
+  }
 }
 
 async function vueBibleProgramme() {
