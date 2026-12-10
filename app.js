@@ -6890,7 +6890,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', priorite_activite: '⭐', nouveaute: '✦', paiement: '💰', moderation: '🛡' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', priorite_activite: '⭐', nouveaute: '✦', paiement: '💰', moderation: '🛡', plan_lecture: '📖' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
@@ -6914,6 +6914,7 @@ async function vueNotifications() {
     if (n.genre === 'bible') { location.hash = '#/bible/jour'; return; }
     if (n.genre === 'inscription') { location.hash = '#/admin/membres'; return; }
     if (n.genre === 'moderation') { location.hash = '#/moderation'; return; }
+    if (n.genre === 'plan_lecture' && n.plan_lecture_id) { location.hash = '#/bible/plan/' + n.plan_lecture_id; return; }
     if (n.genre === 'priorite_activite' && n.enseignement_id) { location.hash = '#/enseignements/partage/' + n.enseignement_id; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
@@ -7835,6 +7836,7 @@ async function vueBible(sous) {
   if (sous === 'jour') return vueBibleJour(reste[1] || dateKin());
   if (sous === 'programme') return vueBibleProgramme();
   if (sous === 'suivi') return vueBibleSuivi(reste[1]);
+  if (sous === 'plan') return reste[1] ? (reste[2] ? vueBiblePlanJour(reste[1], +reste[2]) : vueBiblePlan(reste[1])) : vueBible();
   const auj = dateKin();
   const [p, lectures, medRes] = await Promise.all([programmeDuJour(auj), mesLecturesBible(), sb.from('bible_meditations').select('*').eq('date_jour', auj).maybeSingle()]);
   const med = medRes.data;
@@ -7871,6 +7873,7 @@ async function vueBible(sous) {
       </div>
       <div class="sept-jours">${[6, 5, 4, 3, 2, 1, 0].map((k) => { const d = dateKin(new Date(Date.now() - k * 864e5)); const l = lectures.find((x) => x.date_prevue === d); return `<a href="#/bible/jour/${d}" class="${l ? 'lu' : ''}" title="${esc(dateLongue(d))}">${new Date(d + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'narrow' })}</a>`; }).join('')}</div>
     </section>
+    <section class="mes-plans" id="mes-plans"></section>
     <div class="carte rappel-bible"><label>🔔 Rappel quotidien si je n'ai pas encore lu
       <select id="rappel-bible"><option value="off">Désactivé</option>${Array.from({ length: 18 }, (_, i) => i + 5).map((h) => `<option value="${h}">à ${h} h</option>`).join('')}</select></label></div>
     <div class="liens-bible">
@@ -7879,6 +7882,7 @@ async function vueBible(sous) {
       ${estAdmin() || estModerateur() ? '<a class="carte" href="#/bible/suivi">👥 Suivi des lecteurs<br><span class="doux petit">qui a lu, qui n\'a pas lu</span></a>' : ''}
     </div>`;
   brancherTraduction(() => vueBible()); brancherMarque();
+  dessinerMesPlans();
   (async () => {
     const [{ data: mr }, { data: rg }] = await Promise.all([sb.from('bible_rappels').select('actif, heure').eq('profil_id', etat.session.user.id).maybeSingle(), sb.from('bible_reglages').select('heure_rappel').eq('id', 1).maybeSingle()]);
     const sel = $('#rappel-bible'); if (!sel) return;
@@ -8552,3 +8556,135 @@ document.addEventListener('click', (e) => {
     else { try { await navigator.clipboard.writeText(message); toast('Partage direct indisponible : verset copié, collez-le où vous voulez.'); } catch (_) {} }
   };
 });
+
+
+// =========================================================
+// PROGRAMMES DE LECTURE PERSONNELS
+// =========================================================
+const refJourPlan = (j) => `${nomLivre(j.debut_livre)} ${j.debut_chap}${j.fin_livre !== j.debut_livre ? ` → ${nomLivre(j.fin_livre)} ${j.fin_chap}` : j.fin_chap !== j.debut_chap ? `-${j.fin_chap}` : ''}`;
+const jourDuPlan = (p, d = dateKin()) => Math.round((new Date(d + 'T12:00:00Z') - new Date(p.date_debut + 'T12:00:00Z')) / 864e5) + 1;
+const heuresTexte = (h) => (h?.length ? h.slice().sort((a, b) => a - b).map((x) => `${x} h`).join(', ') : 'aucun rappel');
+async function dessinerMesPlans() {
+  const zone = $('#mes-plans'); if (!zone || !etat.session) return;
+  const { data: plans } = await sb.from('plans_lecture').select('*, plans_lecture_jours(jour, lu_le, debut_livre, debut_chap, fin_livre, fin_chap, nb_versets)').eq('actif', true).order('cree_le');
+  zone.innerHTML = `<div class="titre-section"><h2>📅 Mes programmes personnels</h2><button class="btn petit" id="nouveau-plan">＋ Créer</button></div>
+    ${(plans || []).map((p) => {
+      const jours = p.plans_lecture_jours || [], lus = jours.filter((j) => j.lu_le).length, k = jourDuPlan(p);
+      const auj = jours.find((j) => j.jour === k), retard = jours.filter((j) => j.jour < k && !j.lu_le).length;
+      const etatTxt = k < 1 ? `commence le ${esc(dateLongue(p.date_debut))}` : k > p.nb_jours ? (lus >= p.nb_jours ? '🎉 Terminé !' : `terminé · ${p.nb_jours - lus} jour(s) à rattraper`) : auj ? `Aujourd'hui (jour ${k}/${p.nb_jours}) : <b>${esc(refJourPlan(auj))}</b> ${auj.lu_le ? '✓' : ''}` : '';
+      return `<a class="carte plan-perso" href="#/bible/plan/${p.id}">
+        <div class="plan-tete"><b>${esc(p.titre)}</b><span class="doux petit">${Math.round(100 * lus / p.nb_jours)} %</span></div>
+        <div class="jauge"><span style="width:${Math.round(100 * lus / p.nb_jours)}%"></span></div>
+        <div class="petit" style="margin-top:6px">${etatTxt}${retard && k <= p.nb_jours ? ` · <span style="color:var(--rouge)">${retard} en retard</span>` : ''}</div>
+        <div class="doux petit">🔔 ${heuresTexte(p.heures_rappel)}</div></a>`;
+    }).join('') || '<p class="doux petit">Choisissez un livre (ou plusieurs), une durée et vos heures de rappel : l\'application découpe la lecture jour par jour et vous rappelle à l\'heure choisie.</p>'}`;
+  $('#nouveau-plan').onclick = () => formulairePlan();
+}
+function formulairePlan(plan = null) {
+  const livres = bible.livres || [];
+  const optLivres = (sel) => livres.map((l) => `<option value="${l.num}" ${l.num === sel ? 'selected' : ''}>${esc(l.nom_fr)} (${l.nb_chapitres} ch.)</option>`).join('');
+  const heures = new Set(plan?.heures_rappel || [12]);
+  ouvrirModale(`
+    <h2 style="margin-top:0">${plan ? '✏ Modifier mon programme' : '📅 Mon programme de lecture'}</h2>
+    ${plan ? '' : `
+    <label>Je lis à partir du livre</label><select id="pl-debut">${optLivres(19)}</select>
+    <label>jusqu'à la fin du livre</label><select id="pl-fin">${optLivres(19)}</select>
+    <div class="deux-colonnes">
+      <div><label>À partir du</label><input type="date" id="pl-date" value="${dateKin()}"></div>
+      <div><label>Pendant</label><select id="pl-duree">${[[7, '1 semaine'], [14, '2 semaines'], [30, '1 mois'], [60, '2 mois'], [90, '3 mois'], [180, '6 mois'], [365, '1 an']].map(([n, t]) => `<option value="${n}" ${n === 30 ? 'selected' : ''}>${t}</option>`).join('')}<option value="autre">Autre…</option></select></div>
+    </div>
+    <div id="pl-autre-zone" class="cache"><label>Nombre de jours</label><input type="number" id="pl-jours" min="1" max="730" value="30"></div>
+    <p class="doux petit" id="pl-apercu"></p>`}
+    <label>Titre</label><input id="pl-titre" maxlength="120" value="${esc(plan?.titre || '')}" placeholder="Ex. : Psaumes en 1 mois">
+    <label>🔔 Me rappeler chaque jour à (jusqu'à 4 heures)</label>
+    <div class="heures-rappel">${Array.from({ length: 19 }, (_, i) => i + 5).map((h) => `<button type="button" data-h="${h}" class="${heures.has(h) ? 'actif' : ''}">${h} h</button>`).join('')}</div>
+    <button class="btn plein" id="pl-ok" style="margin-top:14px">${plan ? 'Enregistrer' : 'Créer mon programme'}</button>
+    ${plan ? '<button class="lien-bouton petit" style="color:var(--rouge);margin-top:10px" id="pl-suppr">🗑 Supprimer ce programme</button>' : ''}
+    <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+  $$('.heures-rappel [data-h]').forEach((b) => b.onclick = () => {
+    const h = +b.dataset.h;
+    if (heures.has(h)) heures.delete(h); else { if (heures.size >= 4) return toast('4 heures de rappel au maximum.', true); heures.add(h); }
+    b.classList.toggle('actif', heures.has(h));
+  });
+  const nbJours = () => ($('#pl-duree').value === 'autre' ? +$('#pl-jours').value || 1 : +$('#pl-duree').value);
+  const apercu = () => {
+    if (plan) return;
+    let d = +$('#pl-debut').value, f = +$('#pl-fin').value;
+    if (f < d) { $('#pl-fin').value = d; f = d; }
+    const ch = livres.filter((l) => l.num >= d && l.num <= f).reduce((t, l) => t + l.nb_chapitres, 0), n = Math.min(nbJours(), ch);
+    $('#pl-apercu').innerHTML = `📖 ${ch} chapitres en ${n} jours · environ <b>${(ch / n).toFixed(1).replace('.0', '').replace('.', ',')} chapitre${ch / n > 1 ? 's' : ''} par jour</b> (découpés pour que chaque jour ait à peu près la même longueur).`;
+    if (!$('#pl-titre').dataset.touche) $('#pl-titre').value = `${nomLivre(d)}${f !== d ? ' → ' + nomLivre(f) : ''} en ${$('#pl-duree').selectedOptions[0].text === 'Autre…' ? n + ' jours' : $('#pl-duree').selectedOptions[0].text}`;
+  };
+  if (!plan) {
+    ['#pl-debut', '#pl-fin', '#pl-jours'].forEach((x) => $(x).oninput = apercu);
+    $('#pl-duree').onchange = () => { $('#pl-autre-zone').classList.toggle('cache', $('#pl-duree').value !== 'autre'); apercu(); };
+    $('#pl-titre').oninput = () => { $('#pl-titre').dataset.touche = '1'; };
+    apercu();
+  }
+  $('#pl-ok').onclick = async () => {
+    const titre = $('#pl-titre').value.trim(); if (!titre) return toast('Donnez un titre à votre programme.', true);
+    const b = $('#pl-ok'); b.disabled = true;
+    const h = [...heures].sort((x, y) => x - y);
+    const { data, error } = plan
+      ? await sb.from('plans_lecture').update({ titre, heures_rappel: h }).eq('id', plan.id)
+      : await sb.rpc('creer_plan_lecture', { p_titre: titre, p_livre_debut: +$('#pl-debut').value, p_livre_fin: +$('#pl-fin').value, p_date_debut: $('#pl-date').value || dateKin(), p_nb_jours: nbJours(), p_heures: h });
+    b.disabled = false;
+    if (error) return erreur(error);
+    fermerModale();
+    toast(plan ? '✓ Programme modifié.' : `✓ Programme créé ! ${h.length ? 'Rappel chaque jour à ' + heuresTexte(h) + '.' : ''}`);
+    location.hash = '#/bible/plan/' + (plan ? plan.id : data);
+    if (plan) vueBiblePlan(plan.id);
+  };
+  $('#pl-suppr')?.addEventListener('click', async () => {
+    if (!confirm(`Supprimer définitivement le programme « ${plan.titre} » et sa progression ?`)) return;
+    const { error } = await sb.from('plans_lecture').delete().eq('id', plan.id);
+    if (error) return erreur(error);
+    fermerModale(); toast('Programme supprimé.'); location.hash = '#/bible';
+  });
+}
+async function vueBiblePlan(id) {
+  const { data: p, error } = await sb.from('plans_lecture').select('*, plans_lecture_jours(*)').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!p) { vue.innerHTML = '<a href="#/bible" class="retour">‹ Bible</a><div class="vide">Programme introuvable.</div>'; return; }
+  const jours = (p.plans_lecture_jours || []).sort((a, b) => a.jour - b.jour), k = jourDuPlan(p), lus = jours.filter((j) => j.lu_le).length;
+  const dateDuJour = (n) => dateKin(new Date(new Date(p.date_debut + 'T12:00:00Z').getTime() + (n - 1) * 864e5));
+  vue.innerHTML = `<a href="#/bible" class="retour">‹ Bible</a>
+    <h1>📅 ${esc(p.titre)}</h1>
+    <p class="doux petit">${esc(nomLivre(p.livre_debut))}${p.livre_fin !== p.livre_debut ? ' → ' + esc(nomLivre(p.livre_fin)) : ''} · ${p.nb_jours} jours à partir du ${esc(dateLongue(p.date_debut))} · 🔔 ${heuresTexte(p.heures_rappel)}</p>
+    <div class="carte"><div class="plan-tete"><b>${lus}/${p.nb_jours} jours lus</b><span>${Math.round(100 * lus / p.nb_jours)} %</span></div><div class="jauge"><span style="width:${Math.round(100 * lus / p.nb_jours)}%"></span></div>
+      <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" id="pl-modif">✏ Titre et rappels</button></div></div>
+    <div class="liste-programme">${jours.map((j) => {
+      const d = dateDuJour(j.jour), cls = j.lu_le ? 'lu' : j.jour === k ? 'auj' : j.jour < k ? 'manque' : '';
+      return `<a class="ligne-prog ${cls}" href="#/bible/plan/${p.id}/${j.jour}"><span class="lp-j">${j.jour}</span><span class="lp-r">${esc(refJourPlan(j))}<br><span class="doux petit">${esc(dateLongue(d))} · ${j.nb_versets} versets</span></span><span class="lp-e">${j.lu_le ? '✓' : cls === 'auj' ? '●' : ''}</span></a>`;
+    }).join('')}</div>`;
+  $('#pl-modif').onclick = () => formulairePlan(p);
+  vue.querySelector('.ligne-prog.auj')?.scrollIntoView({ block: 'center' });
+}
+async function vueBiblePlanJour(id, n) {
+  const [{ data: p }, { data: j }] = await Promise.all([
+    sb.from('plans_lecture').select('*').eq('id', id).maybeSingle(),
+    sb.from('plans_lecture_jours').select('*').eq('plan_id', id).eq('jour', n).maybeSingle()]);
+  if (!p || !j) { vue.innerHTML = '<a href="#/bible" class="retour">‹ Bible</a><div class="vide">Lecture introuvable.</div>'; return; }
+  const vs = await versetsPassage({ debut_livre: j.debut_livre, debut_chap: j.debut_chap, debut_vers: 1, fin_livre: j.fin_livre, fin_chap: j.fin_chap, fin_vers: 999 });
+  vue.innerHTML = `<a href="#/bible/plan/${p.id}" class="retour">‹ ${esc(p.titre)}</a>
+    <div class="tete-bible"><h1>${esc(refJourPlan(j))}</h1>${choixTraduction()}</div>
+    <p class="doux petit">Jour ${n}/${p.nb_jours} · ${j.nb_versets} versets · environ ${Math.max(3, Math.round(j.nb_versets / 7))} min</p>
+    ${bandeauMarque()}
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
+    <article class="texte-bible">${htmlVersets(vs, true)}</article>
+    <div class="carte" style="text-align:center;margin-top:16px">${j.lu_le ? `<p>✓ Lu le ${esc(new Date(j.lu_le).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }))}</p><button class="lien-bouton petit" id="pl-pas-lu">Marquer comme non lu</button>` : '<button class="btn plein" id="pl-lu">✓ J\'ai lu cette portion</button>'}</div>
+    <div class="nav-chapitres">${n > 1 ? `<a class="btn secondaire" href="#/bible/plan/${p.id}/${n - 1}">‹ Jour ${n - 1}</a>` : '<span></span>'}${n < p.nb_jours ? `<a class="btn secondaire" href="#/bible/plan/${p.id}/${n + 1}">Jour ${n + 1} ›</a>` : ''}</div>`;
+  brancherTraduction(() => vueBiblePlanJour(id, n));
+  demarrerEcoutePage(); brancherMarque(); brancherChoixMusique();
+  const marquer = async (oui) => {
+    const { error } = await sb.from('plans_lecture_jours').update({ lu_le: oui ? new Date().toISOString() : null }).eq('plan_id', id).eq('jour', n);
+    if (error) return erreur(error);
+    if (oui) {
+      const { count } = await sb.from('plans_lecture_jours').select('jour', { count: 'exact', head: true }).eq('plan_id', id).is('lu_le', null);
+      toast(count === 0 ? '🎉 Bravo ! Programme terminé, gloire à Dieu !' : '✓ Bravo ! Lecture du jour faite.');
+    }
+    vueBiblePlanJour(id, n);
+  };
+  $('#pl-lu')?.addEventListener('click', () => marquer(true));
+  $('#pl-pas-lu')?.addEventListener('click', () => marquer(false));
+}

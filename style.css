@@ -1231,3 +1231,13 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 .partage-btn span { font-size: 24px; }
 .partage-btn.whatsapp { border-color: #25d366; }
 .partage-btn.facebook { border-color: #1877f2; }
+
+/* Programmes de lecture personnels */
+.mes-plans .titre-section { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 18px 0 8px; }
+.mes-plans h2 { margin: 0; font-size: 1.15em; }
+.plan-perso { display: block; color: inherit; text-decoration: none; margin-bottom: 10px; }
+.plan-tete { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.heures-rappel { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.heures-rappel button { border: 1px solid rgba(127,127,127,.3); background: none; color: inherit; border-radius: 99px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.heures-rappel button.actif { background: var(--or); border-color: var(--or); color: #1a1426; font-weight: 700; }
+#pl-autre-zone.cache { display: none; }
