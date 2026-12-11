@@ -1252,3 +1252,8 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 /* Retour : la ligne qu'on avait choisie est brièvement mise en valeur */
 .retour-ici { animation: retour-ici 1.6s ease-out; border-radius: 14px; }
 @keyframes retour-ici { 0%, 40% { box-shadow: 0 0 0 3px var(--or); background-color: rgba(212,160,40,.14); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+/* ✕ du lecteur du bas : arrêter et enlever le bandeau */
+.lecteur { gap: 10px; }
+.lecteur-fermer { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--ligne); background: transparent; color: var(--doux); font-size: 16px; line-height: 1; cursor: pointer; flex-shrink: 0; display: grid; place-items: center; }
+.lecteur-fermer:active { background: rgba(127,127,127,.18); }

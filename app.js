@@ -1144,14 +1144,8 @@ $('#lecteur-mode')?.addEventListener('click', (e) => {
 
 async function jouer(t, depuisHistorique = false) {
   if (!t?.audio_path && !t?.video_path) return toast('Fichier introuvable.', true);
-  // Une chanson qui a un clip se lit en vidéo (avec les autres clips de la même liste pour enchaîner)
-  if (t.video_path && !t.ensId) {
-    const clips = (etat.file || []).filter((x) => x.video_path);
-    const liste = clips.some((x) => x.id === t.id) ? clips : [t];
-    if (etat.enCours && etat.enCours.id !== t.id && !depuisHistorique) { etat.historique.push(etat.enCours); if (etat.historique.length > 50) etat.historique.shift(); }
-    etat.enCours = t;
-    return regarderClips(liste, liste.findIndex((x) => x.id === t.id));
-  }
+  // Toujours dans le lecteur du bas, même pour une chanson qui a un clip (le son du clip) :
+  // la chanson choisie remplace celle qui jouait. Le clip se regarde depuis la page du titre.
   try {
     if (!depuisHistorique && etat.enCours && etat.enCours.id !== t.id) {
       etat.historique.push(etat.enCours);
@@ -1223,6 +1217,18 @@ function rafraichirLignes() {
   if (bd) bd.textContent = ((cp && cp.src && !cp.paused) || (bd.dataset.id === etat.enCours?.id && !audio.paused)) ? '❚❚ Pause' : '▶ Écouter';
 }
 $('#lecteur-bouton').onclick = basculerLecture;
+// ✕ : arrêter la chanson et enlever le bandeau du bas
+function fermerLecteur() {
+  audio.pause();
+  audio.removeAttribute('src'); try { audio.load(); } catch (_) {}
+  etat.enCours = null;
+  document.body.classList.remove('avec-lecteur', 'en-lecture');
+  $('#lecteur').classList.add('cache');
+  $('#lecteur-barre').value = 0;
+  if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch (_) {} }
+  rafraichirLignes();
+}
+$('#lecteur-fermer')?.addEventListener('click', fermerLecteur);
 $('#lecteur-titre').onclick = () => etat.enCours && (location.hash = `#/titre/${etat.enCours.id}`);
 audio.addEventListener('play', () => { $$('video').forEach((v) => { if (!v.paused) v.pause(); }); $('#lecteur-bouton').textContent = '❚❚'; rafraichirLignes(); document.body.classList.add('en-lecture'); });
 
