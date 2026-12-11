@@ -1241,3 +1241,4 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 .heures-rappel button { border: 1px solid rgba(127,127,127,.3); background: none; color: inherit; border-radius: 99px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 .heures-rappel button.actif { background: var(--or); border-color: var(--or); color: #1a1426; font-weight: 700; }
 #pl-autre-zone.cache { display: none; }
+.bulle-heure .modifie { font-style: italic; opacity: .85; }

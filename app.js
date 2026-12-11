@@ -4509,7 +4509,7 @@ async function vueConversation(autre) {
       ${m.reponse_a ? `<div class="citation dans-bulle" data-aller="${m.reponse_a}">${resume(messages.find((x) => x.id === m.reponse_a))}</div>` : ''}
       ${m.audio_path ? `<div class="bulle-audio" data-vocal data-duree="${m.audio_duree || 0}"><button type="button" class="va-jouer" aria-label="Écouter">▶</button><div class="va-milieu"><div class="va-barre"><div class="va-plein"></div><span class="va-point"></span></div><div class="va-infos"><span>🎤 Message vocal</span><span class="va-temps">${m.audio_duree ? duree(m.audio_duree) : '0:00'}</span></div></div><audio preload="none" src="${esc(liensAudio[m.audio_path] || '')}"></audio></div>` : ''}
       ${m.contenu?.trim() ? `<div class="bulle-texte">${texteRiche(m.contenu)}</div>` : ''}
-      <div class="bulle-heure">${momentPrecis(m.cree_le)}${m.expediteur_id === uid ? (m.lu_le ? ' · Lu' : ' · Envoyé') : ''}</div>
+      <div class="bulle-heure">${m.modifie_le ? '<span class="modifie">modifié</span> · ' : ''}${momentPrecis(m.cree_le)}${m.expediteur_id === uid ? (m.lu_le ? ' · Lu' : ' · Envoyé') : ''}</div>
       ${zoneReac('message', m.id)}
     </div>`;
   let signatureReac = '';
@@ -4532,7 +4532,7 @@ async function vueConversation(autre) {
     }
     await lireReactions('message', nouveaux.filter((m) => !m.estAppel).map((m) => m.id));
     const sigReac = nouveaux.map((m) => (reactionsCache['message:' + m.id] || []).map((r) => r.profil_id + r.emoji).join()).join('|');
-    const change = nouveaux.length !== messages.length || nouveaux.some((m, i) => m.id !== messages[i]?.id || m.lu_le !== messages[i]?.lu_le) || sigReac !== signatureReac;
+    const change = nouveaux.length !== messages.length || nouveaux.some((m, i) => m.id !== messages[i]?.id || m.lu_le !== messages[i]?.lu_le || m.modifie_le !== messages[i]?.modifie_le) || sigReac !== signatureReac;
     signatureReac = sigReac;
     messages = nouveaux;
     const zone = $('#fil-messages');
@@ -4714,11 +4714,34 @@ async function vueConversation(autre) {
     };
     fil.addEventListener('touchend', fin); fil.addEventListener('touchcancel', fin);
   })();
+  // Modifier un message texte pendant 15 minutes après l'envoi
+  const DELAI_MODIF = 15 * 60000;
+  const peutModifier = (m) => m.expediteur_id === uid && !m.estAppel && !!m.contenu?.trim() && Date.now() - new Date(m.cree_le).getTime() < DELAI_MODIF;
+  const minutesRestantes = (m) => Math.max(1, Math.ceil((DELAI_MODIF - (Date.now() - new Date(m.cree_le).getTime())) / 60000));
+  const modifierMessage = (m) => {
+    if (!peutModifier(m)) return toast('Le délai de 15 minutes pour modifier ce message est dépassé.', true);
+    ouvrirModale(`<h2 style="margin-top:0">✏ Modifier le message</h2>
+      <textarea id="texte-modif" class="zone-ecrire" maxlength="4000" rows="3">${esc(m.contenu)}</textarea>
+      <p class="doux petit">Encore ${minutesRestantes(m)} min pour modifier. ${esc((p.nom_complet || '').split(' ')[0] || 'Votre correspondant')} verra la mention « modifié ».</p>
+      <button class="btn plein" id="ok-modif">Enregistrer</button>
+      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+    const t = $('#texte-modif'); ajusterZone(t); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+    $('#ok-modif').onclick = async () => {
+      const nouveau = t.value.trim(); if (!nouveau) return toast('Le message ne peut pas être vide.', true);
+      if (nouveau === m.contenu) return fermerModale();
+      const b = $('#ok-modif'); b.disabled = true;
+      const { data, error } = await sb.rpc('modifier_message', { p_id: m.id, p_contenu: nouveau });
+      b.disabled = false;
+      if (error) return erreur(error);
+      fermerModale(); toast('✓ Message modifié.'); charger(false);
+    };
+  };
   // Appui long sur une bulle : réagir (emoji), répondre, copier, supprimer
   activerAppuiLong($('#fil-messages'), '.bulle[data-msg]', (bl) => {
     const m = messages.find((x) => x.id === bl.dataset.msg); if (!m) return;
     const actions = [{ libelle: '↩ Répondre', faire: () => choisirReponse(m) }];
     if (m.contenu?.trim()) actions.push(actionCopier(m.contenu.trim()));
+    if (peutModifier(m)) actions.push({ libelle: '✏ Modifier', faire: () => modifierMessage(m) });
     if (m.expediteur_id === uid) actions.push({ libelle: '🗑 Supprimer', faire: () => { bl.click(); setTimeout(() => $('#suppr-msg')?.click(), 50); } });
     ouvrirBarreReac(bl, 'message', m.id, actions);
   });
@@ -4741,9 +4764,11 @@ async function vueConversation(autre) {
     const amoi = m.expediteur_id === uid;
     ouvrirModale(`<div class="citation" style="margin-bottom:12px">${resume(m)}</div>
       <button class="btn plein" id="repondre-msg">↩ Répondre${m.audio_path ? ' à ce message vocal' : ''}</button>
+      ${peutModifier(m) ? `<button class="btn secondaire plein" style="margin-top:10px" id="modif-msg">✏ Modifier <span class="doux petit">(encore ${minutesRestantes(m)} min)</span></button>` : ''}
       ${amoi ? '<button class="btn danger plein" style="margin-top:10px" id="suppr-msg">🗑 Supprimer ce message</button>' : ''}
       <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
     $('#repondre-msg').onclick = () => { fermerModale(); choisirReponse(m); };
+    $('#modif-msg')?.addEventListener('click', () => modifierMessage(m));
     $('#suppr-msg')?.addEventListener('click', () => {
     ouvrirModale(`<h2 style="margin-top:0">Supprimer ce message ?</h2><p class="doux">Il disparaîtra aussi chez ${esc(p.nom_complet || 'le destinataire')}.</p>
       <button class="btn danger plein" id="ok-suppr-msg">Supprimer</button><button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
