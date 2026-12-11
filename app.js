@@ -7837,6 +7837,34 @@ function voixPour(trad) {
   const voix = speechSynthesis.getVoices(); const langue = trad === 'kjv' ? 'en' : 'fr';
   return voix.find((v) => v.lang?.toLowerCase().startsWith(langue) && /google|natural|premium|enhanced/i.test(v.name)) || voix.find((v) => v.lang?.toLowerCase().startsWith(langue)) || null;
 }
+// ---- Voix de femme / voix d'homme (au choix, on peut alterner même pendant la lecture) ----
+const VOIX_HOMME = /\b(paul|henri|claude|thomas|daniel|nicolas|jean|antoine|g[ée]rard|mathieu|r[ée]my|yves|alain|guillaume|fabrice|j[ée]r[ôo]me|david|mark|guy|james|george|alex|fred|ryan|male|homme|man)\b|x-fr[bd]|x-ca[bd]/i;
+const VOIX_FEMME = /\b(am[ée]lie|audrey|denise|julie|hortense|marie|virginie|aur[ée]lie|sylvie|c[ée]line|chantal|[ée]lo[iï]se|zira|samantha|aria|jenny|susan|hazel|female|femme|woman)\b|x-fr[ac]|x-ca[ac]/i;
+function genreVoix() { try { return localStorage.getItem('mw-bible-voix') === 'homme' ? 'homme' : 'femme'; } catch (_) { return 'femme'; } }
+function choisirVoix(trad) {
+  const genre = genreVoix();
+  const langue = trad === 'kjv' ? 'en' : 'fr';
+  const toutes = speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith(langue));
+  const motif = genre === 'homme' ? VOIX_HOMME : VOIX_FEMME;
+  const bonnes = toutes.filter((v) => motif.test(v.name) || motif.test(v.voiceURI || ''));
+  const trouvee = bonnes.find((v) => /google|natural|premium|enhanced|neural/i.test(v.name)) || bonnes[0];
+  if (trouvee) return { voix: trouvee, pitch: 1 };
+  // Pas de voix d'homme installée dans ce téléphone : la voix disponible est rendue plus grave
+  return { voix: voixPour(trad), pitch: genre === 'homme' ? 0.62 : 1, grave: genre === 'homme' };
+}
+let avertiVoixGrave = false;
+function changerVoix() {
+  const g = genreVoix() === 'homme' ? 'femme' : 'homme';
+  try { localStorage.setItem('mw-bible-voix', g); } catch (_) {}
+  majBoutonsEcoute();
+  toast(g === 'homme' ? '👨 Voix d\'homme' : '👩 Voix de femme');
+  // Pendant la lecture : on relit le verset en cours avec la nouvelle voix
+  if (lectureVocale.active && !lectureVocale.pause && lectureVocale.lire) {
+    lectureVocale.jeton = (lectureVocale.jeton || 0) + 1;   // l'ancienne voix est ignorée, même si son arrêt arrive en retard
+    try { speechSynthesis.cancel(); } catch (_) {}
+    setTimeout(() => lectureVocale.lire?.(), 150);
+  }
+}
 // ---- Marque-page de l'écoute : pause, et reprise plus tard là où on s'était arrêté ----
 const MARQUE_BIBLE = 'mw-bible-marque';
 function lireMarque() { try { return JSON.parse(localStorage.getItem(MARQUE_BIBLE) || 'null'); } catch (_) { return null; } }
@@ -7863,6 +7891,7 @@ function brancherMarque() {
 }
 // À l'affichage d'un chapitre ou de la lecture du jour : branche les boutons et reprend si demandé
 function demarrerEcoutePage() {
+  if ($('#btn-voix-bible')) $('#btn-voix-bible').onclick = changerVoix;
   $('#btn-ecouter-bible').onclick = () => { if (lectureVocale.active) return arreterLectureVocale(); const m = marqueIci(); ecouterVersets(false, m ? m.i : 0); };
   $('#btn-pause-bible').onclick = () => (lectureVocale.pause ? reprendreLecture() : pauseLecture());
   $('#btn-debut-bible')?.addEventListener('click', () => { effacerMarque(); ecouterVersets(false, 0); });
@@ -7877,6 +7906,8 @@ function majBoutonsEcoute() {
   b.textContent = lectureVocale.active ? '⏹ Arrêter' : m ? `▶ Reprendre (v. ${m.verset})` : '🔊 Écouter';
   if (p) { p.classList.toggle('cache', !lectureVocale.active); p.textContent = lectureVocale.pause ? '▶ Continuer' : '⏸ Pause'; }
   if (d) d.classList.toggle('cache', lectureVocale.active || !m);
+  const vx = $('#btn-voix-bible');
+  if (vx) { const h = genreVoix() === 'homme'; vx.textContent = h ? '👨 Voix d\'homme' : '👩 Voix de femme'; vx.title = 'Toucher pour passer à la voix ' + (h ? 'de femme' : 'd\'homme'); }
 }
 function pauseLecture() {
   if (!lectureVocale.active || lectureVocale.pause) return;
@@ -7910,7 +7941,7 @@ function ecouterVersets(enchaine = false, debut = 0) {
   }
   garderEcranAllume();
   const v = voixPour(bible.trad);
-  if (!v) toast(bible.trad === 'kjv' ? 'Aucune voix anglaise installée : la voix par défaut lira le texte.' : 'Aucune voix française installée : la voix par défaut lira le texte.');
+  if (!v && !enchaine) toast(bible.trad === 'kjv' ? 'Aucune voix anglaise installée : la voix par défaut lira le texte.' : 'Aucune voix française installée : la voix par défaut lira le texte.');
   const lireSuivant = () => {
     if (!lectureVocale.active || lectureVocale.pause) return;
     const el = lectureVocale.versets[lectureVocale.i];
@@ -7926,9 +7957,12 @@ function ecouterVersets(enchaine = false, debut = 0) {
     sauverMarque();
     el.classList.add('lu-voix'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const u = new SpeechSynthesisUtterance(el.textContent.replace(/^\s*\d+\s*/, ''));
-    u.lang = bible.trad === 'kjv' ? 'en-US' : 'fr-FR'; if (v) u.voice = v; u.rate = 0.95;
-    u.onend = () => { if (lectureVocale.pause) return; lectureVocale.i++; lireSuivant(); };
-    u.onerror = (e) => { if (lectureVocale.pause) return; if (e.error === 'interrupted' || e.error === 'canceled') { if (lectureVocale.active) arreterLectureVocale(); } else { lectureVocale.i++; lireSuivant(); } };
+    const cv = choisirVoix(bible.trad);   // relu à chaque verset : le changement de voix s'applique tout de suite
+    if (cv.grave && !avertiVoixGrave) { avertiVoixGrave = true; toast('👨 Ce téléphone n\'a pas de voix d\'homme installée : la voix est rendue plus grave.'); }
+    u.lang = bible.trad === 'kjv' ? 'en-US' : 'fr-FR'; if (cv.voix) u.voice = cv.voix; else if (v) u.voice = v; u.rate = 0.95; u.pitch = cv.pitch;
+    const jeton = lectureVocale.jeton || 0;
+    u.onend = () => { if (lectureVocale.pause || jeton !== (lectureVocale.jeton || 0)) return; lectureVocale.i++; lireSuivant(); };
+    u.onerror = (e) => { if (lectureVocale.pause || jeton !== (lectureVocale.jeton || 0)) return; if (e.error === 'interrupted' || e.error === 'canceled') { if (lectureVocale.active) arreterLectureVocale(); } else { lectureVocale.i++; lireSuivant(); } };
     speechSynthesis.speak(u);
   };
   lectureVocale.lire = lireSuivant;
@@ -8057,7 +8091,7 @@ async function vueBibleJour(date) {
     <a href="#/bible" class="retour">‹ Bible</a>
     <div class="tete-bible"><div><div class="doux petit">${date === auj ? 'LECTURE D\'AUJOURD\'HUI' : 'LECTURE DU ' + esc(dateLongue(date).toUpperCase())} · JOUR ${p.jour}/365</div>
       <h1 style="margin:4px 0">${esc(refPassage(p))}</h1></div>${choixTraduction()}</div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="btn secondaire petit" id="btn-voix-bible">👩 Voix de femme</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
     <article class="texte-bible">${htmlVersets(vs, true)}</article>
     <div class="carte fin-lecture">
       ${lu ? `<div class="lu-ok">✓ Lu le ${esc(new Date(lu.lu_le).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}${lu.a_temps ? '' : ' <span class="doux petit">(rattrapage)</span>'}</div>
@@ -8101,7 +8135,7 @@ async function vueBibleChapitre(livre, chap) {
     <div class="tete-bible"><h1>${esc(nomLivre(livre))} ${chap}</h1>${choixTraduction()}</div>
     ${bandeauMarque()}
     <div class="chapitres-bible">${Array.from({ length: l.nb_chapitres }, (_, i) => `<a href="#/bible/lire/${livre}/${i + 1}" class="${i + 1 === chap ? 'actif' : ''}">${i + 1}</a>`).join('')}</div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="btn secondaire petit" id="btn-voix-bible">👩 Voix de femme</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
     <article class="texte-bible" ${suiv ? `data-suivant="${suiv}"` : ''}>${htmlVersets(vs)}</article>
     <div class="nav-chapitres">${prec ? `<a class="btn secondaire" href="${prec}">‹ Précédent</a>` : '<span></span>'}${suiv ? `<a class="btn secondaire" href="${suiv}">Suivant ›</a>` : ''}</div>`;
   brancherTraduction(() => vueBibleChapitre(livre, chap));
@@ -8809,7 +8843,7 @@ async function vueBiblePlanJour(id, n) {
     <div class="tete-bible"><h1>${esc(refJourPlan(j))}</h1>${choixTraduction()}</div>
     <p class="doux petit">Jour ${n}/${p.nb_jours} · ${j.nb_versets} versets · environ ${Math.max(3, Math.round(j.nb_versets / 7))} min</p>
     ${bandeauMarque()}
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
+    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="btn secondaire petit" id="btn-voix-bible">👩 Voix de femme</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
     <article class="texte-bible">${htmlVersets(vs, true)}</article>
     <div class="carte" style="text-align:center;margin-top:16px">${j.lu_le ? `<p>✓ Lu le ${esc(new Date(j.lu_le).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }))}</p><button class="lien-bouton petit" id="pl-pas-lu">Marquer comme non lu</button>` : '<button class="btn plein" id="pl-lu">✓ J\'ai lu cette portion</button>'}</div>
     <div class="nav-chapitres">${n > 1 ? `<a class="btn secondaire" href="#/bible/plan/${p.id}/${n - 1}">‹ Jour ${n - 1}</a>` : '<span></span>'}${n < p.nb_jours ? `<a class="btn secondaire" href="#/bible/plan/${p.id}/${n + 1}">Jour ${n + 1} ›</a>` : ''}</div>`;
