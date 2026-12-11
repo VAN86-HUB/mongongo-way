@@ -1242,3 +1242,9 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 .heures-rappel button.actif { background: var(--or); border-color: var(--or); color: #1a1426; font-weight: 700; }
 #pl-autre-zone.cache { display: none; }
 .bulle-heure .modifie { font-style: italic; opacity: .85; }
+
+/* Loupe de recherche de membres dans la barre de l'Accueil */
+.onglets-fil .loupe-fil { flex: 0 0 44px; width: 44px; padding: 0; color: var(--texte); }
+.onglets-fil .loupe-fil:active { background: rgba(0,0,0,.08); }
+.resultats-profil { max-height: 55vh; overflow-y: auto; }
+@media (max-width: 380px) { .onglets-fil .loupe-fil { flex-basis: 38px; width: 38px; } .onglets-fil button { padding-left: 4px; padding-right: 4px; } }

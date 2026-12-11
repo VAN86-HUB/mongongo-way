@@ -1,5 +1,5 @@
 // Service worker MongongoWay : l'app s'ouvre même avec une connexion faible.
-const VERSION = 'mongongo-v128';
+const VERSION = 'mongongo-v129';
 const COQUILLE = [
   './', './index.html', './style.css', './app.js', './manifest.json',
   './icon-192.png', './icon-512.png', './fond.jpg'

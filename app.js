@@ -7222,8 +7222,40 @@ function ongletsFil(actif, nbAutre, enDirect, nouveautes = null) {
       <button data-fil="actualites" class="${actif === 'actualites' ? 'actif' : ''}">Actualités${p('actualites')}</button>
       <button data-fil="evenements" class="${actif === 'evenements' ? 'actif' : ''}">Événements${p('evenements')}</button>
       <button data-fil="directs" class="${actif === 'directs' ? 'actif' : ''}">${enDirect ? '<span class="point-direct"></span> ' : ''}Directs</button>
+      <button class="loupe-fil" data-loupe title="Rechercher un membre" aria-label="Rechercher un membre"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
     </div>`;
 }
+
+// Loupe de l'Accueil : rechercher un profil par son nom
+function rechercheMembres() {
+  ouvrirModale(`
+    <h3 style="margin-top:0">🔎 Rechercher un membre</h3>
+    <div class="recherche" style="margin:0 0 10px"><input id="cherche-profil" type="search" placeholder="Tapez un nom (2 lettres au moins)…" autocomplete="off"></div>
+    <div id="resultats-profil" class="liste liste-simple resultats-profil"><div class="doux petit" style="padding:8px 2px">Tapez au moins 2 lettres du nom.</div></div>
+    <div class="actions-modale"><button class="btn secondaire" data-fermer>Fermer</button></div>`);
+  const champ = $('#cherche-profil'), zone = $('#resultats-profil');
+  setTimeout(() => champ.focus(), 50);
+  let t = null, n = 0;
+  champ.oninput = () => {
+    clearTimeout(t);
+    const q = champ.value.trim();
+    if (q.length < 2) { zone.innerHTML = '<div class="doux petit" style="padding:8px 2px">Tapez au moins 2 lettres du nom.</div>'; return; }
+    const ici = ++n;
+    t = setTimeout(async () => {
+      zone.innerHTML = '<div class="doux petit" style="padding:8px 2px">Recherche…</div>';
+      const motif = q.replace(/[%_,()\\]/g, ' ').trim().split(/\s+/).join('%');
+      const { data, error } = await sb.from('profils').select('id, nom_complet, photo_path')
+        .ilike('nom_complet', `%${motif}%`).order('nom_complet').limit(30);
+      if (ici !== n) return;
+      if (error) { zone.innerHTML = '<div class="doux petit" style="padding:8px 2px">La recherche n\'a pas abouti. Réessayez.</div>'; return; }
+      zone.innerHTML = (data || []).map((m) => `
+        <a class="ligne-titre" href="#/membre/${m.id}" data-fermer>${avatar(m.nom_complet, m.photo_path)}
+          <div class="lt-infos"><div class="lt-titre">${esc(m.nom_complet || 'Membre')}${m.id === etat.session?.user.id ? ' <span class="doux petit">(vous)</span>' : ''}</div></div><span class="doux">›</span></a>`).join('')
+        || `<div class="vide" style="padding:14px">Aucun membre ne s'appelle « ${esc(q)} ».</div>`;
+    }, 300);
+  };
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-loupe]')) { e.preventDefault(); rechercheMembres(); } });
 
 // =========================================================
 // SOUTIEN AUX ARTISTES
