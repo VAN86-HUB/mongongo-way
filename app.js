@@ -7767,7 +7767,7 @@ const lectureVocale = { active: false, i: 0, versets: [] };
 // Musique douce sous la lecture, au choix : aucune, une radio chrétienne (style de la musique de fond) ou des titres MongongoWay
 const accomp = { audio: null, jeton: 0 };
 const choixAccomp = () => { try { return localStorage.getItem('mw-bible-musique2') || 'quietseas'; } catch (_) { return 'quietseas'; } };
-const VOLUME_ACCOMP = 0.15;
+const VOLUME_ACCOMP = 0.28;   // musique sous la voix (relevée : 0.15 était trop bas)
 const ALBUMS_BIBLE = ['Quiet Seas'];   // musique sous la lecture vocale de la Bible : uniquement l'album Quiet Seas
 // Écran allumé pendant la lecture vocale de la Bible
 const veille = { verrou: null };
