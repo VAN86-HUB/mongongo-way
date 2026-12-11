@@ -327,8 +327,47 @@ const routes = {
   abonnement: vueAbonnement
 };
 
+// ---------- Retour : on retrouve la ligne qu'on avait touchée (et non le haut de la page) ----------
+const memoireRetour = new Map();   // adresse → { y, sel }
+let hashAffiche = location.hash, nPageAffichee = null;
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('#vue [data-id]') || e.target.closest('#vue a[href^="#/"]');
+  if (!el) return;
+  const sel = el.dataset.id ? `[data-id="${el.dataset.id.replace(/"/g, '')}"]` : `a[href="${el.getAttribute('href').replace(/"/g, '')}"]`;
+  memoireRetour.set(location.hash, { y: window.scrollY, sel });
+}, true);
+let gesteUtilisateur = 0;
+['touchstart', 'wheel'].forEach((ev) => window.addEventListener(ev, () => { gesteUtilisateur = Date.now(); }, { passive: true }));
+function restaurerPosition(m) {
+  if (!m) return;
+  const debut = Date.now();
+  let essais = 0;
+  const essayer = () => {
+    if (gesteUtilisateur > debut) return;   // la personne fait défiler elle-même : on n'insiste pas
+    const el = m.sel && [...$$(m.sel, vue)].find((x) => x.offsetParent);
+    if (el) {
+      el.scrollIntoView({ block: 'center' });
+      el.classList.add('retour-ici'); setTimeout(() => el.classList.remove('retour-ici'), 1600);
+      return;
+    }
+    if (document.documentElement.scrollHeight >= (m.y || 0) + innerHeight * 0.5) window.scrollTo(0, m.y || 0);
+    if (++essais < 10) setTimeout(essayer, 200);
+  };
+  essayer();
+}
+
 async function router() {
   if (garde.ignorer) return;
+  confierClipAuLecteur();
+  // numéro de la page dans l'historique (une nouvelle page recevra le numéro suivant) : plus petit = vrai « retour »
+  const nIci = history.state?.n ?? (garde.compteur + 1);
+  const retour = nPageAffichee != null && nIci < nPageAffichee;
+  nPageAffichee = nIci;
+  if (hashAffiche !== location.hash) {
+    const m = memoireRetour.get(hashAffiche) || {};
+    memoireRetour.set(hashAffiche, { ...m, y: window.scrollY });
+    hashAffiche = location.hash;
+  }
   const [nom, ...reste] = (location.hash.replace(/^#\//, '') || 'accueil').split('/');
   const param = nom === 'album' ? reste.join('/') : reste[0];
   const connecte = !!etat.session;
@@ -358,6 +397,7 @@ async function router() {
   window.scrollTo(0, 0);
   try {
     await (routes[nom] || (() => vueFil('actualites')))(param);
+    if (retour) restaurerPosition(memoireRetour.get(location.hash));
   } catch (e) {
     erreur(e);
     vue.innerHTML = `<div class="vide"><span class="grand">⚠</span>Impossible de charger cette page.<br><button class="btn secondaire petit" onclick="location.reload()" style="margin-top:14px">Réessayer</button></div>`;
@@ -1179,12 +1219,30 @@ function rafraichirLignes() {
     const b = $('[data-jouer]', l);
     if (b) b.textContent = actif && !audio.paused ? '❚❚' : '▶';
   });
-  const bd = $('#btn-ecouter');
-  if (bd) bd.textContent = (bd.dataset.id === etat.enCours?.id && !audio.paused) ? '❚❚ Pause' : '▶ Écouter';
+  const bd = $('#btn-ecouter'), cp = $('#clip');
+  if (bd) bd.textContent = ((cp && cp.src && !cp.paused) || (bd.dataset.id === etat.enCours?.id && !audio.paused)) ? '❚❚ Pause' : '▶ Écouter';
 }
 $('#lecteur-bouton').onclick = basculerLecture;
 $('#lecteur-titre').onclick = () => etat.enCours && (location.hash = `#/titre/${etat.enCours.id}`);
-audio.addEventListener('play', () => { $('#lecteur-bouton').textContent = '❚❚'; rafraichirLignes(); document.body.classList.add('en-lecture'); });
+audio.addEventListener('play', () => { $$('video').forEach((v) => { if (!v.paused) v.pause(); }); $('#lecteur-bouton').textContent = '❚❚'; rafraichirLignes(); document.body.classList.add('en-lecture'); });
+
+// En quittant la page d'un titre pendant le clip : la chanson continue dans le lecteur du bas (avec ❚❚ Pause), au même endroit
+function confierClipAuLecteur() {
+  const c = etat.clipPage; etat.clipPage = null;
+  if (!c?.v || c.v.paused || !c.v.src || c.v.ended) return;
+  const pos = c.v.currentTime, src = c.v.currentSrc || c.v.src, t = c.t;
+  c.v.pause();
+  if (etat.enCours && etat.enCours.id !== t.id) { etat.historique.push(etat.enCours); if (etat.historique.length > 50) etat.historique.shift(); }
+  etat.enCours = t;
+  afficherLecteur(t);
+  audio.src = src;
+  audio.addEventListener('loadedmetadata', () => { try { audio.currentTime = pos; } catch (_) {} }, { once: true });
+  audio.play().catch(() => { $('#lecteur-bouton').textContent = '▶'; });
+  if ('mediaSession' in navigator) {
+    const pochette = urlPochette(t.pochette_path);
+    try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.titre, artist: t.artistes?.nom_scene || 'MongongoWay', album: 'MongongoWay', artwork: pochette ? [{ src: pochette, sizes: '512x512' }] : [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (_) {}
+  }
+}
 audio.addEventListener('pause', () => { $('#lecteur-bouton').textContent = '▶'; rafraichirLignes(); document.body.classList.remove('en-lecture'); });
 audio.addEventListener('ended', () => suivant(1));
 audio.addEventListener('timeupdate', () => {
@@ -1266,7 +1324,19 @@ async function vueTitre(id) {
     </form>
     <div id="coms">${(coms || []).map(commentaireHtml).join('') || '<p class="doux petit">Soyez le premier à commenter.</p>'}</div>` : ''}`;
 
-  $('#btn-ecouter').onclick = () => (etat.enCours?.id === t.id ? basculerLecture() : jouer(t));
+  // Écouter : un seul lecteur. Si la chanson a un clip, le bouton commande le clip de la page (pas de 2e lecture).
+  const clipV = $('#clip');
+  $('#btn-ecouter').onclick = () => {
+    if (!clipV) return etat.enCours?.id === t.id ? basculerLecture() : jouer(t);
+    if (etat.enCours?.id === t.id && !audio.paused) return audio.pause();   // la chanson joue dans le lecteur du bas
+    if (clipV.src) { if (clipV.paused) clipV.play().catch(() => {}); else clipV.pause(); return; }
+    $('#clip-lancer')?.click();
+  };
+  if (clipV) {
+    etat.clipPage = { t, v: clipV };
+    clipV.addEventListener('play', () => { if (!audio.paused) audio.pause(); rafraichirLignes(); });
+    clipV.addEventListener('pause', rafraichirLignes);
+  }
   $('#btn-partager')?.addEventListener('click', () => partagerTitre(t));
 
   // Administrateur : remplacer le fichier vidéo sans toucher au reste (lectures, auditeurs, pochette, paroles…)
@@ -1337,9 +1407,12 @@ async function vueTitre(id) {
         if (error) throw error;
         src = data.signedUrl;
       }
+      // Si la même chanson jouait dans le lecteur du bas, le clip reprend au même endroit
+      const reprise = etat.enCours?.id === t.id && audio.src && audio.currentTime > 1 ? audio.currentTime : 0;
       audio.pause();
       adapterVideo(v);
       v.src = src; b.remove();
+      if (reprise) v.addEventListener('loadedmetadata', () => { try { v.currentTime = reprise; } catch (_) {} }, { once: true });
       v.onended = () => {
         if (!titreLibre(t)) return toast('Abonnez-vous pour enchaîner les clips automatiquement.');
         const clips = etat.file.filter((x) => x.video_path);
