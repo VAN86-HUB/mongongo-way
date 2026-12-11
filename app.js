@@ -8180,12 +8180,15 @@ async function vueBibleSuivi(date) {
 // Ligne fine sur l'Accueil : la lecture du jour (✓ quand elle est faite)
 async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-accueil')) {
   if (!zone || !etat.session) return;
+  // Raccourci 📖 Bible toujours présent (il ouvre la Bible directement), suivi de la lecture du jour
+  const raccourci = '<a class="raccourci-bible" href="#/bible" aria-label="Ouvrir la Bible">📖 Bible</a>';
+  if (!zone.querySelector('.raccourci-bible')) zone.innerHTML = `<div class="rangee-bible-accueil">${raccourci}</div>`;
   try {
     await livresBible();
     const auj = dateKin();
     const [p, { data: lu }] = await Promise.all([programmeDuJour(auj), sb.from('bible_lectures').select('date_prevue').eq('profil_id', etat.session.user.id).eq('date_prevue', auj).maybeSingle()]);
     if (!p || p.avant || !zone.isConnected) return;
-    zone.innerHTML = `<a class="ligne-ens-accueil ligne-bible ${lu ? 'fait' : ''}" href="#/bible${lu ? '' : '/jour/' + auj}"><span>📖</span><span class="lea-texte"><b>${lu ? '✓ Lecture du jour faite' : 'Lecture du jour'} :</b> ${esc(refPassage(p))}</span><span class="lea-fleche">›</span></a>`;
+    zone.innerHTML = `<div class="rangee-bible-accueil">${raccourci}<a class="ligne-ens-accueil ligne-bible ${lu ? 'fait' : ''}" href="#/bible${lu ? '' : '/jour/' + auj}"><span class="lea-texte"><b>${lu ? '✓ Lecture du jour faite' : 'Lecture du jour'} :</b> ${esc(refPassage(p))}</span><span class="lea-fleche">›</span></a></div>`;
   } catch (_) {}
 }
 
