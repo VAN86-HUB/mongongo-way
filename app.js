@@ -270,12 +270,15 @@ document.addEventListener('visibilitychange', signalerPresence);
 async function chargerProfil() {
   if (!etat.session) { etat.profil = null; etat.artiste = null; return; }
   const uid = etat.session.user.id;
-  const [{ data: profil }, { data: artiste }, { data: tarifs }, { data: finAbo }] = await Promise.all([
-    sb.from('profils').select('*').eq('id', uid).maybeSingle(),
+  // Le numéro de téléphone n'est plus lisible directement (protégé) : on le demande à part, pour soi seul
+  const [{ data: profil }, { data: artiste }, { data: tarifs }, { data: finAbo }, { data: monTel }] = await Promise.all([
+    sb.from('profils').select('id, nom_complet, role, avatar_url, cree_le, photo_path').eq('id', uid).maybeSingle(),
     sb.from('artistes').select('*').eq('profil_id', uid).maybeSingle(),
     sb.from('tarifs').select('*'),
-    sb.rpc('fin_abonnement')
+    sb.rpc('fin_abonnement'),
+    sb.rpc('mon_telephone').then((r) => r, () => ({ data: null }))
   ]);
+  if (profil) profil.telephone = monTel || etat.session.user.user_metadata?.telephone || '';
   // Artistes « gratuits » (exception décidée par l'administrateur) : tout est libre pour tous
   const { data: grat } = await sb.from('artistes').select('id').eq('gratuit', true);
   etat.gratuits = new Set((grat || []).map((x) => x.id));
@@ -400,7 +403,8 @@ async function router() {
     if (retour) restaurerPosition(memoireRetour.get(location.hash));
   } catch (e) {
     erreur(e);
-    vue.innerHTML = `<div class="vide"><span class="grand">⚠</span>Impossible de charger cette page.<br><button class="btn secondaire petit" onclick="location.reload()" style="margin-top:14px">Réessayer</button></div>`;
+    vue.innerHTML = `<div class="vide"><span class="grand">⚠</span>Impossible de charger cette page.<br><button class="btn secondaire petit" id="btn-recharger" style="margin-top:14px">Réessayer</button></div>`;
+    $('#btn-recharger').onclick = () => location.reload();
   }
 }
 window.addEventListener('hashchange', router);
@@ -1085,7 +1089,7 @@ async function partagerTitre(t) {
     if (navigator.share) { await navigator.share({ title: t.titre, text: texte, url: lien }); return; }
   } catch (e) { if (e?.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(`${texte} : ${lien}`); toast('Lien copié : collez-le dans WhatsApp, SMS…'); }
-  catch (_) { ouvrirModale(`<h2 style="margin-top:0">Partager</h2><p class="doux petit">Copiez ce lien :</p><input value="${esc(lien)}" readonly onclick="this.select()">`); }
+  catch (_) { ouvrirModale(`<h2 style="margin-top:0">Partager</h2><p class="doux petit">Copiez ce lien :</p><input id="lien-copie" value="${esc(lien)}" readonly>`); $('#lien-copie').onclick = (e) => e.target.select(); }
 }
 
 // Empêche « Enregistrer la vidéo sous… » et le menu du lecteur
@@ -2859,18 +2863,27 @@ async function fenetreNomsVenus(debut, fin, libelle, filtre, retour) {
   $('#liste-venus').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) fenetreHistorique(b.dataset.p, l.find((x) => x.profil_id === b.dataset.p)?.nom_complet); };
   $('#venus-retour').onclick = () => (retour ? retour() : fermerModale());
 }
+// Numéros de téléphone (protégés) : seuls l'administrateur et l'administrateur B peuvent les obtenir
+async function ajouterTelephones(lignes, champ) {
+  const ids = [...new Set((lignes || []).map((x) => x[champ]).filter(Boolean))];
+  if (!ids.length) return;
+  const { data } = await sb.rpc('telephones_membres', { p_ids: ids });
+  const tel = new Map((data || []).map((x) => [x.id, x.telephone]));
+  for (const x of lignes) { x.profils = x.profils || {}; x.profils.telephone = tel.get(x[champ]) || ''; }
+}
 async function vueAdmin(onglet = 'artistes') {
   if (!estAdmin()) { location.hash = '#/profil'; return; }
   chargement();
   const [{ data: artistes }, { data: titres }, { data: tarifs }, { count: nbMembres }, { count: nbPublies }, { data: pubsAttente }, { data: recruteursTous }] = await Promise.all([
-    sb.from('artistes').select('*, profils(nom_complet, telephone)').eq('statut', 'en_attente').order('cree_le'),
+    sb.from('artistes').select('*, profils(nom_complet)').eq('statut', 'en_attente').order('cree_le'),
     sb.from('titres').select('*, artistes(nom_scene)').in('statut', ['en_attente_paiement', 'en_validation']).order('cree_le'),
     sb.from('tarifs').select('*').order('cle'),
-    sb.from('profils').select('*', { count: 'exact', head: true }),
+    sb.from('profils').select('id', { count: 'exact', head: true }),
     sb.from('titres').select('*', { count: 'exact', head: true }).eq('statut', 'publie'),
-    sb.from('publications').select('*, profils!auteur_id(nom_complet, telephone)').eq('statut', 'en_attente').order('cree_le'),
-    sb.from('recruteurs').select('*, profils(nom_complet, telephone)').order('cree_le', { ascending: false })
+    sb.from('publications').select('*, profils!auteur_id(nom_complet)').eq('statut', 'en_attente').order('cree_le'),
+    sb.from('recruteurs').select('*, profils(nom_complet)').order('cree_le', { ascending: false })
   ]);
+  await Promise.all([ajouterTelephones(artistes, 'profil_id'), ajouterTelephones(pubsAttente, 'auteur_id'), ajouterTelephones(recruteursTous, 'profil_id')]);
   const [{ data: artistesValides }, { count: nbAnnonces }, { count: nbFormules }, { count: nbSignalements }, { count: nbPaiements }] = await Promise.all([
     sb.from('artistes').select('id, nom_scene, type, cree_le, profil_id, profils(nom_complet), titres(statut)').eq('statut', 'valide').order('nom_scene'),
     sb.from('annonces').select('*', { count: 'exact', head: true }).eq('statut', 'en_attente'),
@@ -2916,7 +2929,8 @@ async function vueAdmin(onglet = 'artistes') {
   const zone = $('#admin-contenu');
 
   if (onglet === 'annonces') {
-    const { data: ann } = await sb.from('annonces').select('*, profils!auteur_id(nom_complet, telephone, photo_path)').eq('statut', 'en_attente').order('cree_le');
+    const { data: ann } = await sb.from('annonces').select('*, profils!auteur_id(nom_complet, photo_path)').eq('statut', 'en_attente').order('cree_le');
+    await ajouterTelephones(ann, 'auteur_id');
     zone.innerHTML = ann?.length ? ann.map((a) => `<div class="carte">${carteAnnonce(a).replace('<article class="carte annonce"', '<article class="annonce"')}
         <div class="doux petit">${esc(a.profils?.telephone || '')} · envoyée le ${dateCourte(a.cree_le)}</div>
         <div class="boutons" style="margin-top:10px"><button class="btn petit" data-annonce-ok="${a.id}">✓ Publier</button><button class="btn danger petit" data-annonce-refus="${a.id}">Refuser</button></div></div>`).join('')
@@ -2972,10 +2986,11 @@ async function vueAdmin(onglet = 'artistes') {
   }
   if (onglet === 'paiements') {
     const [{ data: att, error: eA }, { data: rec }] = await Promise.all([
-      sb.from('paiements').select(SELECT_PAIEMENT + ', profils!profil_id(nom_complet, telephone)').eq('statut', 'en_attente').order('cree_le'),
+      sb.from('paiements').select(SELECT_PAIEMENT + ', profils!profil_id(nom_complet)').eq('statut', 'en_attente').order('cree_le'),
       sb.from('paiements').select(SELECT_PAIEMENT + ', profils!profil_id(nom_complet)').neq('statut', 'en_attente').order('cree_le', { ascending: false }).limit(30)
     ]);
     if (eA) erreur(eA);
+    await ajouterTelephones(att, 'profil_id');
     zone.innerHTML = `<p class="doux petit">Appelez le membre, encaissez par Mobile Money, puis confirmez : le billet, le titre, l'abonnement ou le soutien s'active et le membre est prévenu.</p>
       <h3>À encaisser (${att?.length || 0})</h3>
       ${(att || []).map((x) => `<div class="carte" data-paie="${x.id}">
@@ -3006,8 +3021,9 @@ async function vueAdmin(onglet = 'artistes') {
   }
   if (onglet === 'formules') {
     // Deux liens vers « profils » (le membre et l'administrateur qui active) : on précise lequel
-    const { data: ab, error: errAb } = await sb.from('abonnements_pro').select('*, profils!profil_id(nom_complet, telephone)').in('statut', ['demande', 'actif']).order('cree_le', { ascending: false });
+    const { data: ab, error: errAb } = await sb.from('abonnements_pro').select('*, profils!profil_id(nom_complet)').in('statut', ['demande', 'actif']).order('cree_le', { ascending: false });
     if (errAb) erreur(errAb);
+    await ajouterTelephones(ab, 'profil_id');
     const dem = (ab || []).filter((a) => a.statut === 'demande'), act = (ab || []).filter((a) => a.statut === 'actif');
     zone.innerHTML = `<h3>Demandes à encaisser (${dem.length})</h3>
       ${dem.map((a) => `<div class="carte"><b>${esc(a.profils?.nom_complet || 'Membre')}</b> · ${esc(FORMULES_PRO[a.formule]?.libelle || a.formule)} · ${FORMULES_PRO[a.formule]?.duree || ''}
@@ -5378,6 +5394,15 @@ const CAT_CANDIDATURE = ['appel_offres', 'offre_emploi'];
 // ---------- Pièces jointes des annonces ----------
 const PJ_MAX = 3, PJ_MO = 15;
 const PJ_TYPES = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.rtf,.csv,.zip,image/*';
+// Type du fichier (si le téléphone ne le donne pas, on le déduit de l'extension) : le serveur n'accepte que ces types
+const TYPES_PJ = { pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  txt: 'text/plain', rtf: 'application/rtf', csv: 'text/csv', zip: 'application/zip',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', heif: 'image/heif' };
+const TYPES_PJ_OK = new Set([...Object.values(TYPES_PJ), 'application/x-zip-compressed', 'text/rtf']);
+const typePJ = (f) => (f.type && f.type !== 'application/octet-stream' ? f.type : TYPES_PJ[(f.name.split('.').pop() || '').toLowerCase()] || '');
 const tailleLisible = (o) => (o >= 1048576 ? (o / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(o / 1024)) + ' Ko');
 const nomFichierSur = (n) => sansAccent(n).replace(/[^a-z0-9._-]+/gi, '-').replace(/-+/g, '-').slice(-80) || 'fichier';
 const iconePJ = (n) => (/\.pdf$/i.test(n) ? '📕' : /\.(docx?|odt|rtf|txt)$/i.test(n) ? '📘' : /\.(xlsx?|ods|csv)$/i.test(n) ? '📗' : /\.(pptx?)$/i.test(n) ? '📙' : /\.(jpe?g|png|gif|webp|heic)$/i.test(n) ? '🖼' : '📎');
@@ -5693,6 +5718,7 @@ function formulaireAnnonce(a = null, categorie = null) {
   $('#an-pj').onchange = (e) => {
     for (const f of e.target.files) {
       if (f.size > PJ_MO * 1048576) { toast(`« ${f.name} » dépasse ${PJ_MO} Mo.`, true); continue; }
+      if (!TYPES_PJ_OK.has(typePJ(f))) { toast(`« ${f.name} » : type de fichier non accepté (PDF, Word, Excel, PowerPoint, texte, image ou ZIP).`, true); continue; }
       if (pjExistants.length - pjRetires.length + pjNouveaux.length >= PJ_MAX) { toast(`${PJ_MAX} fichiers maximum.`, true); break; }
       pjNouveaux.push(f);
     }
@@ -5730,7 +5756,7 @@ function formulaireAnnonce(a = null, categorie = null) {
           const f = pjNouveaux[i];
           b.textContent = `Envoi du fichier ${i + 1}/${pjNouveaux.length}…`;
           const chemin = `${etat.session.user.id}/${annonceId}/${Date.now()}-${nomFichierSur(f.name)}`;
-          const up = await sb.storage.from('annonces-fichiers').upload(chemin, f, { contentType: f.type || 'application/octet-stream' });
+          const up = await sb.storage.from('annonces-fichiers').upload(chemin, f, { contentType: typePJ(f) || 'application/octet-stream' });
           if (up.error) { toast(`« ${f.name} » n'a pas pu être envoyé.`, true); continue; }
           const { error: e5 } = await sb.from('annonce_fichiers').insert({ annonce_id: annonceId, chemin, nom: f.name.slice(0, 200), taille: f.size, type_mime: f.type || null });
           if (e5) { sb.storage.from('annonces-fichiers').remove([chemin]); toast(`« ${f.name} » n'a pas pu être joint.`, true); }
