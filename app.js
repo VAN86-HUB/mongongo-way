@@ -4886,7 +4886,7 @@ async function vueConversation(autre) {
 // - Supabase sert à faire sonner (table « appels » + temps réel) et à échanger
 //   les informations de connexion (canal « appel-<id> »).
 // =========================================================
-const DELAI_SONNERIE = 45000;
+const DELAI_SONNERIE = 60000;   // 1 minute : le temps de voir la notification et d'ouvrir l'appel
 let appelEnCours = null;
 window.__appelEnCours = () => appelEnCours;   // diagnostic
 let serveursIceCache = null;
@@ -6150,6 +6150,55 @@ async function activerNotifications() {
   const { error } = await sb.from('push_abonnements').upsert({ endpoint: j.endpoint, profil_id: etat.session.user.id, p256dh: j.keys.p256dh, auth: j.keys.auth, appareil });
   if (error) throw error;
 }
+// ---- À l'ouverture : notifications toujours prêtes (sinon, pas d'appels ni de messages application fermée) ----
+const AIDE_NOTIF_BLOQUEES = 'Ouvrez les Paramètres du téléphone → Applications → MongongoWay → Notifications → Autoriser. (Dans le navigateur : 🔒 à côté de l\'adresse → Notifications → Autoriser.)';
+function bandeauNotifications(montrer, permis) {
+  let b = $('#bandeau-notif');
+  if (!montrer) { b?.remove(); document.body.classList.remove('avec-bandeau-notif'); return; }
+  let cache = false; try { cache = localStorage.getItem('mw-notif-bandeau') === new Date().toDateString(); } catch (_) {}
+  if (cache) return;
+  if (!b) {
+    b = document.createElement('div'); b.id = 'bandeau-notif'; b.className = 'bandeau-notif';
+    $('header.entete').insertAdjacentElement('afterend', b);
+  }
+  b.innerHTML = `<span class="bn-ico">🔕</span><span class="bn-texte"><b>Notifications désactivées :</b> vous ne recevez ni appels ni messages quand l'application est fermée.</span>
+    <button class="btn petit" id="bn-activer">${permis === 'denied' ? 'Comment faire' : 'Activer'}</button><button class="bn-fermer" id="bn-fermer" aria-label="Masquer pour aujourd'hui">✕</button>`;
+  document.body.classList.add('avec-bandeau-notif');
+  $('#bn-fermer').onclick = () => { try { localStorage.setItem('mw-notif-bandeau', new Date().toDateString()); } catch (_) {} bandeauNotifications(false); };
+  $('#bn-activer').onclick = async (e) => {
+    if (permis === 'denied') { ouvrirModale(`<h3 style="margin-top:0">🔔 Autoriser les notifications</h3><p>Les notifications ont été bloquées sur ce téléphone.</p><p class="doux">${AIDE_NOTIF_BLOQUEES}</p><p class="doux petit">Puis fermez et rouvrez MongongoWay.</p><div class="actions-modale"><button class="btn" data-fermer>J'ai compris</button></div>`); return; }
+    e.target.disabled = true;
+    try { await activerNotifications(); toast('🔔 Notifications activées : vous recevrez vos appels et messages.'); bandeauNotifications(false); }
+    catch (err) { erreur(err); e.target.disabled = false; verifierNotifications(0, true); }
+  };
+}
+async function verifierNotifications(essai = 0, sansFenetre = false) {
+  try {
+    if (!etat.session || !notifPossibles()) return;
+    const permis = Notification.permission;
+    if (permis === 'granted') {
+      // Déjà autorisé : on (ré)enregistre cet appareil sans rien demander (utile après une réinstallation)
+      try { await activerNotifications(); } catch (_) {}
+      bandeauNotifications(false);
+      return;
+    }
+    bandeauNotifications(true, permis);
+    if (permis !== 'default' || sansFenetre) return;
+    let vu = null; try { vu = localStorage.getItem('mw-notif-invite'); } catch (_) {}
+    if (vu === new Date().toDateString()) return;
+    if (!$('#modale').classList.contains('cache')) { if (essai < 24) setTimeout(() => verifierNotifications(essai + 1), 5000); return; }
+    try { localStorage.setItem('mw-notif-invite', new Date().toDateString()); } catch (_) {}
+    ouvrirModale(`<div style="text-align:center"><div style="font-size:46px">🔔</div>
+      <h3 style="margin:6px 0">Ne manquez plus vos appels ni vos messages</h3>
+      <p class="doux">Activez les notifications : quand un frère ou une sœur vous appelle ou vous écrit, votre téléphone vous prévient, <b>même si MongongoWay est fermée</b>.</p></div>
+      <div class="actions-modale"><button class="btn secondaire" data-fermer>Plus tard</button><button class="btn" id="notif-invite-ok">🔔 Activer</button></div>`);
+    $('#notif-invite-ok').onclick = async (e) => {
+      e.target.disabled = true;
+      try { await activerNotifications(); fermerModale(); toast('🔔 Notifications activées : vous recevrez vos appels et messages.'); bandeauNotifications(false); }
+      catch (err) { fermerModale(); erreur(err); verifierNotifications(0, true); }
+    };
+  } catch (_) {}
+}
 async function testerNotification() {
   const { data, error } = await sb.functions.invoke('notifier-admin', { body: { test: true } });
   if (error) throw error;
@@ -6164,10 +6213,10 @@ async function carteNotifications(zone) {
     <div style="display:flex;gap:12px;align-items:center">
       <span style="font-size:26px">${actives ? '🔔' : '🔕'}</span>
       <div style="flex:1;min-width:0"><b>Notifications sur cet appareil : ${actives ? 'activées' : 'désactivées'}</b>
-        <div class="doux petit">${actives ? (estAdmin() ? 'Vous êtes prévenu des demandes à valider, des réponses, des commentaires et des directs, même application fermée.' : 'Vous êtes prévenu des réponses à vos commentaires, des commentaires sur vos publications et des directs, même application fermée.')
+        <div class="doux petit">${actives ? (estAdmin() ? 'Vous êtes prévenu des demandes à valider, des réponses, des commentaires et des directs, même application fermée.' : 'Vous êtes prévenu des appels, des messages, des réponses à vos commentaires et des directs, même application fermée.')
           : permis === 'impossible' ? 'Ce navigateur ne gère pas les notifications. Sur iPhone : installez l\'application sur l\'écran d\'accueil, puis ouvrez-la depuis l\'icône.'
           : permis === 'denied' ? 'Les notifications sont bloquées. Autorisez-les dans les réglages du navigateur (🔒 à côté de l\'adresse).'
-          : (estAdmin() ? 'Activez-les pour être prévenu de chaque nouvelle demande, même quand l\'application est fermée.' : 'Activez-les pour être prévenu des réponses, des commentaires et des directs, même application fermée.')}</div></div>
+          : (estAdmin() ? 'Activez-les pour être prévenu de chaque nouvelle demande, même quand l\'application est fermée.' : 'Activez-les pour recevoir vos appels et vos messages, même application fermée.')}</div></div>
     </div>
     <div class="boutons">${actives ? (estAdmin() ? '<button class="btn secondaire petit" id="notif-test">Envoyer une notification de test</button>' : '')
       : permis !== 'impossible' ? '<button class="btn petit" id="notif-activer">🔔 Activer les notifications</button>' : ''}</div>
@@ -7017,7 +7066,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 async function vueNotifications() {
   chargement();
-  const { data, error } = await sb.from('notifications').select('*, publications(type)').order('cree_le', { ascending: false }).limit(100);
+  const { data, error } = await sb.from('notifications').select('*, publications(type)').neq('genre', 'message').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
   const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', priorite_activite: '⭐', nouveaute: '✦', paiement: '💰', moderation: '🛡', plan_lecture: '📖' };
@@ -7524,7 +7573,7 @@ sb.auth.onAuthStateChange((evenement, session) => {
       }
       await router();
       if (session) { try { ecouterAppelsEntrants(); } catch (e) { console.warn(e); } }
-      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(rappelEvenements, 1500); setTimeout(proposerDateNaissance, 6000); setTimeout(proposerLocalisation, 2500); }
+      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(rappelEvenements, 1500); setTimeout(proposerDateNaissance, 6000); setTimeout(proposerLocalisation, 2500); setTimeout(verifierNotifications, 4000); }
     }, 0);
   }
 });

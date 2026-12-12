@@ -1263,3 +1263,12 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 .rangee-bible-accueil .ligne-ens-accueil { flex: 1; min-width: 0; margin: 0; }
 .raccourci-bible { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 6px 13px; border-radius: 999px; background: var(--or); color: #1b1405; font-weight: 700; font-size: .85em; text-decoration: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 .raccourci-bible:active { transform: scale(.96); }
+
+/* Bandeau « notifications désactivées » sous l'en-tête */
+.bandeau-notif { position: relative; z-index: 5; display: flex; align-items: center; gap: 8px; margin: 0 auto; max-width: 760px;
+  padding: 8px 10px 8px 12px; background: #3a2508; color: #ffe7b3; border-bottom: 1px solid rgba(236,186,78,.45); font-size: .86em; line-height: 1.3; }
+:root[data-theme="jour"] .bandeau-notif { background: #fff3d6; color: #5a3a06; }
+.bandeau-notif .bn-ico { font-size: 1.3em; }
+.bandeau-notif .bn-texte { flex: 1; min-width: 0; }
+.bandeau-notif .btn { flex: none; padding: 6px 12px; }
+.bn-fermer { flex: none; background: none; border: 0; color: inherit; opacity: .7; font-size: 16px; padding: 4px 6px; cursor: pointer; }

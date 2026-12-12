@@ -1,5 +1,5 @@
 // Service worker MongongoWay : l'app s'ouvre même avec une connexion faible.
-const VERSION = 'mongongo-v135';
+const VERSION = 'mongongo-v136';
 const COQUILLE = [
   './', './index.html', './style.css', './app.js', './manifest.json',
   './icon-192.png', './icon-512.png', './fond.jpg'
@@ -54,11 +54,15 @@ function avecIsolation(rep) {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { corps: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.titre || 'MongongoWay', {
+  // Appel manqué : on retire d'abord la notification de sonnerie restée affichée
+  const avant = d.tag === 'appel-manque'
+    ? self.registration.getNotifications({ tag: 'appel' }).then((l) => l.forEach((n) => n.close())).catch(() => {})
+    : Promise.resolve();
+  e.waitUntil(avant.then(() => self.registration.showNotification(d.titre || 'MongongoWay', {
     body: d.corps || 'Une demande attend votre validation.',
     icon: 'icon-192.png', badge: 'icon-192.png', tag: d.tag || 'mongongo', renotify: true,
     vibrate: d.tag === 'appel' ? [600, 300, 600, 300, 600, 300, 600] : [200, 100, 200], requireInteraction: d.tag === 'demandes-admin' || d.tag === 'direct' || d.tag === 'appel', data: { lien: d.lien || '#/admin' }
-  }));
+  })));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
