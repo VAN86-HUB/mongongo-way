@@ -1320,6 +1320,7 @@ async function vueTitre(id) {
       </div>
       ${t.statut === 'publie' ? `<div class="actions" style="margin-top:0"><button class="btn secondaire" id="btn-telecharger">⤓ Télécharger${formats.every((f) => hors[f]) ? ' · ✓ hors ligne' : ''}</button></div>` : ''}
       ${estAdmin() || (etat.artiste?.id && t.artiste_id === etat.artiste.id) ? '<div class="actions" style="margin-top:0"><button class="btn secondaire petit" id="btn-renommer">✏ Renommer</button></div>' : ''}
+      ${estAdmin() ? '<div class="actions" style="margin-top:0"><button class="btn danger petit" id="btn-supprimer-titre">🗑 Supprimer la chanson</button></div>' : ''}
       ${estAdmin() && t.video_path ? `<div class="actions" style="margin-top:0"><button class="btn secondaire petit" id="btn-remplacer">⟳ Remplacer la vidéo</button><input type="file" id="fichier-remplacer" accept="video/mp4,video/webm,video/quicktime,video/3gpp,.mp4,.mov,.webm,.3gp" class="cache"></div>` : ''}
       <div class="stats"><span>${(t.nb_ecoutes || 0).toLocaleString('fr-FR')} lecture${(t.nb_ecoutes || 0) > 1 ? 's' : ''}</span><span>${(t.nb_auditeurs || 0).toLocaleString('fr-FR')} auditeur${(t.nb_auditeurs || 0) > 1 ? 's' : ''}</span>${t.duree_sec ? `<span>${duree(t.duree_sec)}</span>` : ''}${t.publie_le ? `<span>${dateCourte(t.publie_le)}</span>` : ''}</div>
     </div>
@@ -1351,6 +1352,9 @@ async function vueTitre(id) {
 
   // Administrateur : remplacer le fichier vidéo sans toucher au reste (lectures, auditeurs, pochette, paroles…)
   $('#btn-renommer')?.addEventListener('click', () => renommerTitre(t, () => vueTitre(t.id)));
+  $('#btn-supprimer-titre')?.addEventListener('click', () => supprimerChanson(t, () => {
+    if (history.length > 1) history.back(); else location.hash = '#/musique';
+  }));
   $('#btn-remplacer')?.addEventListener('click', () => $('#fichier-remplacer').click());
   $('#fichier-remplacer')?.addEventListener('change', async (e) => {
     const f = e.target.files[0];
@@ -1681,21 +1685,11 @@ async function vueArtiste() {
       return;
     }
     if (b.dataset.action === 'supprimer') {
-      b.disabled = true;
-      const { error } = await sb.from('titres').delete().eq('id', t.id);
-      if (error) { b.disabled = false; return erreur(error); }
-      if (t.audio_path) await sb.storage.from('audio').remove([t.audio_path]);
-      if (t.pochette_path) {
-        const [{ count: autres }, { count: dansAlbum }] = await Promise.all([
-          sb.from('titres').select('id', { count: 'exact', head: true }).eq('pochette_path', t.pochette_path),
-          sb.from('albums').select('nom', { count: 'exact', head: true }).eq('pochette_path', t.pochette_path)]);
-        if (!autres && !dansAlbum) await sb.storage.from('pochettes').remove([t.pochette_path]);
-      }
-      if (t.video_path) await sb.storage.from('videos').remove([t.video_path]);
-      toast('Brouillon supprimé.');
-      titres.splice(titres.indexOf(t), 1);
-      b.closest('.carte').remove();
-      majEnvoiGroupe();
+      return supprimerChanson(t, () => {
+        titres.splice(titres.indexOf(t), 1);
+        b.closest('.carte')?.remove();
+        majEnvoiGroupe();
+      });
     }
   });
   // Envoyer tous les brouillons d'un coup
@@ -1747,6 +1741,26 @@ function renommerTitre(t, apres) {
     apres?.();
   };
 }
+// Supprimer une chanson : réservé à l'administrateur (le serveur le vérifie aussi) ; ses fichiers sont effacés du stockage
+function supprimerChanson(t, apres) {
+  if (!estAdmin()) return;
+  ouvrirModale(`<h3 style="margin-top:0">🗑 Supprimer « ${esc(t.titre)} » ?</h3>
+    <p>La chanson disparaîtra de MongongoWay pour tout le monde, avec son audio${t.video_path ? ', son clip' : ''}, ses écoutes, ses « j'aime » et ses commentaires.</p>
+    <p style="color:var(--rouge)"><b>C'est définitif : elle ne pourra pas être récupérée.</b></p>
+    <div class="actions-modale"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn danger" id="ok-suppr-titre">Supprimer définitivement</button></div>`);
+  $('#ok-suppr-titre').onclick = async (e) => {
+    e.target.disabled = true;
+    const { data, error } = await sb.from('titres').delete().eq('id', t.id).select('id');
+    if (error || !data?.length) { e.target.disabled = false; return erreur(error || new Error('Suppression refusée.')); }
+    fermerModale();
+    // La chanson supprimée ne doit plus jouer nulle part (clip de la page ou lecteur du bas)
+    if (etat.clipPage?.t?.id === t.id) { try { etat.clipPage.v.pause(); } catch (_) {} etat.clipPage = null; }
+    if (etat.enCours?.id === t.id) fermerLecteur();
+    etat.file = (etat.file || []).filter((x) => x.id !== t.id);
+    toast(`« ${t.titre} » a été supprimée.`);
+    apres?.();
+  };
+}
 function carteMonTitre(t) {
   const frais = etat.tarifs.frais_depot_titre;
   return `
@@ -1762,7 +1776,7 @@ function carteMonTitre(t) {
           <button class="btn secondaire petit" data-action="ecouter" data-id="${t.id}">▶ Écouter</button>
           <button class="btn secondaire petit" data-action="renommer" data-id="${t.id}">✏ Renommer</button>
           ${['brouillon', 'refuse'].includes(t.statut) ? `<button class="btn petit" data-action="envoyer" data-id="${t.id}">Envoyer pour validation</button>` : ''}
-          ${t.statut === 'brouillon' ? `<button class="btn danger petit" data-action="supprimer" data-id="${t.id}">Supprimer</button>` : ''}
+          ${estAdmin() ? `<button class="btn danger petit" data-action="supprimer" data-id="${t.id}">🗑 Supprimer</button>` : ''}
         </div>
       </div>
     </div>`;
