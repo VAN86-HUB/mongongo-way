@@ -328,7 +328,8 @@ const routes = {
   cv: vueCv,
   recruteur: vueRecruteur,
   abonnement: vueAbonnement,
-  partenaires: vuePartenaires
+  partenaires: vuePartenaires,
+  chants: vueChants
 };
 
 // ---------- Retour : on retrouve la ligne qu'on avait touchée (et non le haut de la page) ----------
@@ -379,7 +380,7 @@ async function router() {
   $('#btn-messages')?.classList.toggle('cache', !connecte);
   if (!connecte && nom !== 'connexion') { location.hash = '#/connexion'; return; }
   if (connecte && nom === 'connexion') { location.hash = '#/accueil'; return; }
-  const SECTION_MUSIQUE = ['musique', 'artiste', 'deposer', 'titre', 'a', 'album', 'soutien'];
+  const SECTION_MUSIQUE = ['musique', 'artiste', 'deposer', 'titre', 'a', 'album', 'soutien', 'chants'];
   $$('#nav a').forEach((a) => a.classList.toggle('actif', a.dataset.route === nom
     || (['fil', 'direct', 'directs'].includes(nom) && a.dataset.route === 'accueil')
     || (SECTION_MUSIQUE.includes(nom) && a.dataset.route === 'musique')
@@ -670,6 +671,10 @@ async function vueAccueil() {
       <p>${estAbonne() ? 'Vous êtes abonné : écoute dans l\'ordre, clips à la suite et téléchargements gratuits.' : (MODE_PLAY ? 'Écoute gratuite de tous les titres, en lecture aléatoire.' : 'Écoute gratuite en lecture aléatoire. <a href="#/abonnement" style="color:#fff;text-decoration:underline">Abonnez-vous</a> pour écouter dans l\'ordre et télécharger gratuitement.')}</p>
     </div>
     <div id="zone-ens-musique"></div>
+    <a class="carte lien-enseignements lien-chants" href="#/chants">
+      <span class="ens-ico">🎼</span>
+      <span><b>Recueil de chants</b><br><span class="doux petit">« Chantons dans la Voie » · recherche par numéro ou par titre</span></span>
+      <span class="doux">›</span></a>
     <div class="recherche"><input id="cherche" type="search" placeholder="Rechercher un titre, un artiste, un genre…"></div>
     <div class="actions-hasard">
       <button class="btn secondaire petit" id="tout-hasard">🔀 Écouter au hasard</button>
@@ -3477,6 +3482,174 @@ async function vueAdmin(onglet = 'artistes') {
 // =========================================================
 // PAGE D'UN ARTISTE (albums dans l'ordre)
 // =========================================================
+// =========================================================
+// RECUEIL DE CHANTS « Chantons dans la Voie » (Theway) — liste + mode présentation
+// =========================================================
+let recueilChants = null;
+async function chargerChants() {
+  if (!recueilChants) recueilChants = await (await fetch('chants.json?v=139')).json();
+  return recueilChants;
+}
+const sansAccents = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ').toLowerCase();
+const lsLire = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+const lsEcrire = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
+const numChant = (c) => (c.n === 0 ? 'H' : c.n);
+async function vueChants(param) {
+  chargement();
+  const chants = await chargerChants();
+  if (param !== undefined && param !== '') {
+    const c = chants.find((x) => String(x.n) === String(param));
+    if (c) return presenterChant(chants, c);
+  }
+  vue.innerHTML = `
+    <div class="tete-chants"><a class="retour-chants" href="#/musique">‹</a><h1>🎼 Recueil de chants</h1></div>
+    <p class="doux petit" style="margin:-6px 0 12px">« Chantons dans la Voie » · ${chants.length - 1} chants et l'hymne. Touchez un chant pour l'afficher en mode présentation.</p>
+    <div class="recherche"><input id="cherche-chant" type="search" inputmode="search" placeholder="N° du chant ou titre (ex. 53 ou « quel ami »)…" autocomplete="off"></div>
+    <div id="liste-chants" class="liste-chants"></div>`;
+  const champ = $('#cherche-chant');
+  const dessiner = () => {
+    const q = champ.value.trim();
+    let res = chants;
+    if (/^\d+$/.test(q)) {
+      res = chants.filter((c) => String(c.n).startsWith(q)).sort((a, b) => (a.n === +q ? -1 : b.n === +q ? 1 : a.n - b.n));
+    } else if (q) {
+      const m = sansAccents(q);
+      const parTitre = chants.filter((c) => sansAccents(c.titre).includes(m));
+      const parTexte = chants.filter((c) => !parTitre.includes(c) && sansAccents(c.strophes.join(' ')).includes(m));
+      res = [...parTitre, ...parTexte];
+    }
+    $('#liste-chants').innerHTML = res.length ? res.map((c) => `
+      <a class="ligne-chant" href="#/chants/${c.n}" data-id="chant-${c.n}">
+        <span class="num-chant">${numChant(c)}</span>
+        <span class="titre-chant">${esc(c.titre)}</span>
+        <span class="doux">›</span></a>`).join('') : '<div class="vide">Aucun chant trouvé.</div>';
+  };
+  champ.addEventListener('input', dessiner);
+  champ.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { const a = $('#liste-chants a'); if (a) location.hash = a.getAttribute('href'); }
+  });
+  dessiner();
+}
+// Diapositives : chaque strophe, et le refrain repris après chaque couplet (comme au culte)
+function diapositivesChant(c, repeter) {
+  const st = c.strophes;
+  const iRef = st.findIndex((x) => /^refrain/i.test(x));
+  if (!repeter || iRef < 0) return st.slice();
+  const ref = st[iRef];
+  const out = [];
+  st.forEach((x, i) => {
+    if (i === iRef) { if (!out.length || out[out.length - 1] !== ref) out.push(ref); return; }
+    out.push(x);
+    const fin = i + 1 >= st.length || /^\d/.test(st[i + 1]);   // fin d'un couplet (le suivant commence par un numéro)
+    if (fin && i !== iRef - 1) out.push(ref);
+  });
+  if (out[out.length - 1] !== ref) out.push(ref);
+  return out;
+}
+function presenterChant(chants, c) {
+  let repeter = lsLire('mw-chant-refrain') !== 'non';
+  let entier = lsLire('mw-chant-entier') === 'oui';
+  let diapos = [], i = 0, taille = Number(lsLire('mw-chant-taille')) || 0;
+  const idx = chants.indexOf(c);
+  const prec = chants[idx - 1], suiv = chants[idx + 1];
+  vue.innerHTML = `
+    <div class="presentation-chant" id="pres">
+      <div class="pc-haut">
+        <a class="pc-bouton" href="#/chants" title="Liste des chants">✕</a>
+        <div class="pc-titre"><span class="pc-num">${numChant(c)}</span> ${esc(c.titre)}</div>
+        <button class="pc-bouton" id="pc-ecran" title="Plein écran">⛶</button>
+      </div>
+      <div class="pc-scene" id="pc-scene"><div class="pc-texte" id="pc-texte"></div></div>
+      <div class="pc-points" id="pc-points"></div>
+      <div class="pc-bas">
+        <button class="pc-bouton" id="pc-prec">‹</button>
+        <div class="pc-outils">
+          <button class="pc-puce" id="pc-entier"></button>
+          <button class="pc-puce" id="pc-refrain"></button>
+          <button class="pc-puce" id="pc-moins">A−</button><button class="pc-puce" id="pc-plus">A+</button>
+        </div>
+        <button class="pc-bouton" id="pc-suiv">›</button>
+      </div>
+      <div class="pc-chants">
+        ${prec ? `<a href="#/chants/${prec.n}">‹ ${numChant(prec)}</a>` : '<span></span>'}
+        <form id="pc-aller"><input id="pc-n" type="number" inputmode="numeric" min="0" max="${chants.length - 1}" placeholder="Aller au n°"></form>
+        ${suiv ? `<a href="#/chants/${suiv.n}">${numChant(suiv)} ›</a>` : '<span></span>'}
+      </div>
+    </div>`;
+  const scene = $('#pc-scene'), texte = $('#pc-texte');
+  const formater = (t) => esc(t).replace(/^(Refrain\s*:?)/i, '<span class="pc-refrain">Refrain</span>').replace(/^(\d+)\.\s*/, '<span class="pc-couplet">$1</span>').replace(/\n/g, '<br>');
+  // Taille du texte : la plus grande qui tient dans l'écran (ajustable avec A− / A+)
+  const ajuster = () => {
+    if (entier) { texte.style.fontSize = (18 + taille * 2) + 'px'; return; }
+    let lo = 14, hi = 64;
+    while (hi - lo > 1) {
+      const m = (lo + hi) >> 1; texte.style.fontSize = m + 'px';
+      if (texte.scrollHeight <= scene.clientHeight - 8 && texte.scrollWidth <= scene.clientWidth) lo = m; else hi = m;
+    }
+    texte.style.fontSize = Math.max(14, lo + taille * 2) + 'px';
+  };
+  const afficher = () => {
+    diapos = diapositivesChant(c, repeter);
+    i = Math.min(i, diapos.length - 1);
+    $('#pres').classList.toggle('pc-mode-entier', entier);
+    if (entier) {
+      texte.innerHTML = c.strophes.map((x) => `<p>${formater(x)}</p>`).join('');
+      $('#pc-points').innerHTML = '';
+    } else {
+      texte.innerHTML = `<p>${formater(diapos[i])}</p>`;
+      $('#pc-points').innerHTML = diapos.map((_, k) => `<span class="${k === i ? 'actif' : ''}"></span>`).join('');
+      texte.classList.remove('pc-anim'); void texte.offsetWidth; texte.classList.add('pc-anim');
+    }
+    $('#pc-prec').disabled = entier || i === 0;
+    $('#pc-suiv').disabled = entier || i === diapos.length - 1;
+    $('#pc-entier').textContent = entier ? '▤ Diapositives' : '📄 Texte entier';
+    $('#pc-refrain').textContent = repeter ? '🔁 Refrain : répété' : '🔁 Refrain : une fois';
+    $('#pc-refrain').classList.toggle('cache', entier || !c.strophes.some((x) => /^refrain/i.test(x)));
+    scene.scrollTop = 0;
+    ajuster();
+  };
+  const aller = (d) => { if (entier) return; const j = i + d; if (j >= 0 && j < diapos.length) { i = j; afficher(); } };
+  $('#pc-prec').onclick = () => aller(-1);
+  $('#pc-suiv').onclick = () => aller(1);
+  scene.onclick = (e) => { if (entier) return; const r = scene.getBoundingClientRect(); aller(e.clientX - r.left < r.width / 3 ? -1 : 1); };
+  $('#pc-entier').onclick = () => { entier = !entier; lsEcrire('mw-chant-entier', entier ? 'oui' : 'non'); afficher(); };
+  $('#pc-refrain').onclick = () => { repeter = !repeter; lsEcrire('mw-chant-refrain', repeter ? 'oui' : 'non'); i = 0; afficher(); };
+  const changerTaille = (d) => { taille = Math.max(-4, Math.min(8, taille + d)); lsEcrire('mw-chant-taille', taille); ajuster(); };
+  $('#pc-moins').onclick = () => changerTaille(-1);
+  $('#pc-plus').onclick = () => changerTaille(1);
+  $('#pc-ecran').onclick = () => {
+    const el = $('#pres');
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
+  };
+  $('#pc-aller').onsubmit = (e) => {
+    e.preventDefault();
+    const n = $('#pc-n').value.trim();
+    if (chants.some((x) => String(x.n) === n)) location.hash = '#/chants/' + n; else toast('Chant introuvable.');
+  };
+  // Glisser à gauche / à droite pour changer de diapositive
+  let x0 = null, y0 = null;
+  scene.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  scene.addEventListener('touchend', (e) => {
+    if (x0 == null || entier) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { aller(dx < 0 ? 1 : -1); scene.dataset.glisse = '1'; setTimeout(() => delete scene.dataset.glisse, 300); }
+    x0 = null;
+  });
+  scene.addEventListener('click', (e) => { if (scene.dataset.glisse) e.stopImmediatePropagation(); }, true);
+  // Clavier (PC relié à un projecteur) : flèches, espace, Page suivante/précédente
+  const clavier = (e) => {
+    if (!$('#pres')) return document.removeEventListener('keydown', clavier);
+    if (e.target.tagName === 'INPUT') return;
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); aller(1); }
+    if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); aller(-1); }
+  };
+  document.addEventListener('keydown', clavier);
+  const surTaille = () => { if (!$('#pres')) return window.removeEventListener('resize', surTaille); ajuster(); };
+  window.addEventListener('resize', surTaille);
+  document.addEventListener('fullscreenchange', () => setTimeout(ajuster, 120));
+  afficher();
+}
 // =========================================================
 // ENSEIGNEMENT AUDIO (espace réservé, ex. Theway-musique)
 // =========================================================
@@ -7112,7 +7285,7 @@ async function rechercheCandidats(demande) {
     <div id="liste-cand" class="liste"></div>`;
   const photos = {};
   await Promise.all(tous.filter((c) => c.photo_path).map(async (c) => { photos[c.profil_id] = await urlFichierPro(c.photo_path); }));
-  const sansAccent = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const sansAccent = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const afficher = () => {
     const q = sansAccent($('#f-q').value.trim()), v = $('#f-ville').value, l = $('#f-langue').value, d = $('#f-dispo').value;
     const res = tous.filter((c) => {
@@ -7643,7 +7816,7 @@ document.addEventListener('click', (e) => { if (e.target.closest('[data-loupe]')
 // =========================================================
 // SOUTIEN AUX ARTISTES
 // =========================================================
-const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 async function vueSoutien() {
   if (MODE_PLAY) { location.replace('#/musique'); return; }
@@ -7766,7 +7939,8 @@ function occupe() {
   const clip = $$('video').some((v) => !v.paused);
   const saisie = $$('textarea, input:not([type=file]):not([type=search]):not([type=radio]):not([type=checkbox])').some((x) => x.value && x.offsetParent && !x.readOnly && x.id !== 'tel-paie' && x.id !== 'tel-don');
   const envoi = $$('button[disabled]').length > 0 || !!$('.progression:not(.cache)');
-  return !audio.paused || etat.chargementAudio || clip || saisie || envoi || !$('#modale').classList.contains('cache');
+  const presentation = !!$('#pres');   // recueil de chants affiché en mode présentation
+  return !audio.paused || etat.chargementAudio || clip || saisie || envoi || presentation || !$('#modale').classList.contains('cache');
 }
 function appliquerMiseAJour() {
   if (!majEnAttente) return;
@@ -8042,7 +8216,7 @@ async function versetsPassage(p, trad = bible.trad) {
 function lireReference(txt) {
   const m = String(txt || '').trim().match(/^(.+?)\s+(\d+)(?::(\d+)(?:\s*[-–]\s*(\d+))?)?$/);
   if (!m) return null;
-  const sansAccent = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const sansAccent = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const l = bible.livres?.find((x) => [x.nom_fr, x.nom_en].some((n) => sansAccent(n) === sansAccent(m[1])))
     || bible.livres?.find((x) => [x.nom_fr, x.nom_en].some((n) => sansAccent(n).startsWith(sansAccent(m[1]))));
   if (!l) return null;

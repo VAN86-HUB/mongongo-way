@@ -1290,3 +1290,41 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 .mention-partenaire img { width: 28px; height: 28px; border-radius: 8px; object-fit: contain; background: #fff; }
 .part-stats { display: flex; gap: 14px; align-items: baseline; margin: 10px 0 4px; }
 .part-stats b { font-size: 1.2em; color: var(--or); }
+
+/* ===== Recueil de chants « Chantons dans la Voie » ===== */
+.tete-chants { display: flex; align-items: center; gap: 10px; }
+.tete-chants h1 { margin: 8px 0; font-size: 1.4em; }
+.retour-chants { font-size: 1.8em; color: var(--or); text-decoration: none; padding: 0 6px; }
+.liste-chants { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.ligne-chant { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--carte); border: 1px solid var(--ligne); border-radius: var(--rayon); color: var(--texte); text-decoration: none; }
+.ligne-chant .num-chant { flex: none; min-width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--or); color: #1c1630; font-weight: 700; }
+.ligne-chant .titre-chant { flex: 1; min-width: 0; font-weight: 600; }
+
+.presentation-chant { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; color: #fff;
+  background: radial-gradient(ellipse at 50% 0%, #3a2a66 0%, #17112a 60%, #0d0a18 100%);
+  padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom)); }
+.pc-haut, .pc-bas, .pc-chants { display: flex; align-items: center; gap: 10px; flex: none; }
+.pc-titre { flex: 1; min-width: 0; text-align: center; font-weight: 700; color: var(--or); font-size: 1.05em; line-height: 1.25; }
+.pc-num { display: inline-block; background: var(--or); color: #1c1630; border-radius: 8px; padding: 0 8px; margin-right: 4px; }
+.pc-bouton { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(232,176,75,.45); background: rgba(255,255,255,.06); color: #fff; font-size: 1.5em; line-height: 1; display: grid; place-items: center; text-decoration: none; cursor: pointer; }
+.pc-bouton:disabled { opacity: .25; }
+.pc-scene { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 10px 4px; user-select: none; }
+.pc-texte { width: 100%; max-width: 1100px; text-align: center; line-height: 1.35; font-weight: 600; text-shadow: 0 2px 10px rgba(0,0,0,.5); }
+.pc-texte p { margin: 0; }
+.pc-anim { animation: pcEntree .35s ease; }
+@keyframes pcEntree { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.pc-refrain { display: inline-block; font-size: .62em; letter-spacing: .12em; text-transform: uppercase; color: var(--or); border: 1px solid var(--or); border-radius: 20px; padding: 0 12px; margin-bottom: .3em; }
+.pc-couplet { display: inline-block; font-size: .62em; color: #1c1630; background: var(--or); border-radius: 50%; width: 1.7em; height: 1.7em; line-height: 1.7em; margin-right: .4em; vertical-align: middle; }
+.pc-mode-entier .pc-scene { align-items: flex-start; overflow-y: auto; user-select: text; }
+.pc-mode-entier .pc-texte { font-weight: 500; }
+.pc-mode-entier .pc-texte p { margin: 0 0 1.1em; }
+.pc-points { display: flex; justify-content: center; gap: 6px; min-height: 14px; margin: 4px 0 8px; flex-wrap: wrap; }
+.pc-points span { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.25); }
+.pc-points span.actif { background: var(--or); width: 18px; border-radius: 4px; }
+.pc-outils { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.pc-puce { border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.08); color: #fff; border-radius: 20px; padding: 6px 10px; font: inherit; font-size: .8em; cursor: pointer; }
+.pc-chants { justify-content: space-between; margin-top: 8px; font-size: .9em; }
+.pc-chants a { color: var(--or); text-decoration: none; min-width: 52px; }
+.pc-chants a:last-child { text-align: right; }
+.pc-chants input { width: 120px; text-align: center; padding: 6px 10px; border-radius: 20px; border: 1px solid rgba(232,176,75,.45); background: rgba(255,255,255,.06); color: #fff; font: inherit; }
+.presentation-chant:fullscreen .pc-texte { max-width: 1400px; }
