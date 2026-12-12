@@ -3578,6 +3578,18 @@ function presenterChant(chants, c) {
       </div>
     </div>`;
   const scene = $('#pc-scene'), texte = $('#pc-texte');
+  // Mise en page « comme dans le PDF » : titre en capitales numéroté, couplets avec numéro en retrait, refrain en retrait
+  const formaterLivret = (ch) => {
+    const lignes = (t) => esc(t).replace(/\n/g, '<br>');
+    const blocs = ch.strophes.map((x) => {
+      const r = x.match(/^Refrain\s*:?\s*\n?([\s\S]*)$/i);
+      if (r) return `<div class="lv-refrain"><b>Refrain :</b><div>${lignes(r[1])}</div></div>`;
+      const m = x.match(/^(\d+)\.\s*([\s\S]*)$/);
+      if (m) return `<div class="lv-couplet"><span class="lv-n">${m[1]}.</span><div>${lignes(m[2])}</div></div>`;
+      return `<div class="lv-bloc">${lignes(x)}</div>`;
+    }).join('');
+    return `<div class="lv-entete">Chantons dans la voie</div><div class="lv-titre">${ch.n === 0 ? '' : ch.n + '. '}${esc(ch.titre.toLocaleUpperCase('fr-FR'))}</div>${blocs}`;
+  };
   const formater = (t) => esc(t).replace(/^(Refrain\s*:?)/i, '<span class="pc-refrain">Refrain</span>').replace(/^(\d+)\.\s*/, '<span class="pc-couplet">$1</span>').replace(/\n/g, '<br>');
   // Taille du texte : la plus grande qui tient dans l'écran (ajustable avec A− / A+)
   // Taille automatique : la plus grande qui fait tenir tout le chant (ou la diapositive) dans l'écran,
@@ -3603,7 +3615,7 @@ function presenterChant(chants, c) {
     i = Math.min(i, diapos.length - 1);
     $('#pres').classList.toggle('pc-mode-entier', entier);
     if (entier) {
-      texte.innerHTML = c.strophes.map((x) => `<p>${formater(x)}</p>`).join('');
+      texte.innerHTML = formaterLivret(c);
       $('#pc-points').innerHTML = '';
     } else {
       texte.innerHTML = `<p>${formater(diapos[i])}</p>`;
