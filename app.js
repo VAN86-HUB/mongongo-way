@@ -327,7 +327,8 @@ const routes = {
   pro: vuePro,
   cv: vueCv,
   recruteur: vueRecruteur,
-  abonnement: vueAbonnement
+  abonnement: vueAbonnement,
+  partenaires: vuePartenaires
 };
 
 // ---------- Retour : on retrouve la ligne qu'on avait touchée (et non le haut de la page) ----------
@@ -2531,6 +2532,7 @@ async function vueProfil() {
       <a href="#/bible">📖 Bible <span class="doux petit">· lecture du jour, verset, méditation</span></a>
       <a href="#/messages">Mes messages</a>
       <a href="#/achats">Mes téléchargements</a>
+      <a href="#/partenaires">🤝 Nos partenaires <span class="doux petit">· ils soutiennent MongongoWay</span></a>
       <a href="#/artiste">${etat.artiste ? 'Mon espace artiste' : 'Devenir artiste'}</a>
       <a href="#/recruteur">Espace recruteur <span class="doux petit">· trouver des candidats</span></a>
       ${estAdmin() ? '<a href="#/admin"><span>Administration <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
@@ -2877,6 +2879,116 @@ async function fenetreNomsVenus(debut, fin, libelle, filtre, retour) {
   $('#liste-venus').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) fenetreHistorique(b.dataset.p, l.find((x) => x.profil_id === b.dataset.p)?.nom_complet); };
   $('#venus-retour').onclick = () => (retour ? retour() : fermerModale());
 }
+// ---------- Administration : partenaires ----------
+function statutPartenaire(p) {
+  const auj = dateKin();
+  if (!p.actif) return { txt: 'Désactivé', cls: 'refuse' };
+  if (p.debut > auj) return { txt: 'À venir', cls: 'en_attente_paiement' };
+  if (p.fin < auj) return { txt: 'Terminé', cls: 'brouillon' };
+  return { txt: 'En ligne', cls: 'publie' };
+}
+async function ongletPartenairesAdmin(zone) {
+  const debut30 = dateKin(new Date(Date.now() - 29 * 864e5));
+  const debutMois = dateKin().slice(0, 8) + '01';
+  const [{ data: liste, error }, { data: stats }] = await Promise.all([
+    sb.from('partenaires').select('*').order('actif', { ascending: false }).order('fin', { ascending: false }),
+    sb.from('partenaires_stats').select('*').gte('jour', debut30 < debutMois ? debut30 : debutMois)
+  ]);
+  if (error) { zone.innerHTML = '<div class="vide">Impossible de charger les partenaires.</div>'; return erreur(error); }
+  const somme = (id, depuis) => (stats || []).filter((x) => x.partenaire_id === id && x.jour >= depuis)
+    .reduce((t, x) => ({ vues: t.vues + x.vues, clics: t.clics + x.clics }), { vues: 0, clics: 0 });
+  zone.innerHTML = `
+    <div class="boutons" style="margin:0 0 12px"><button class="btn petit" id="part-ajouter">+ Ajouter un partenaire</button><a class="btn secondaire petit" href="#/partenaires">Voir la page « Nos partenaires »</a></div>
+    ${(liste || []).map((p) => {
+      const st = statutPartenaire(p), s30 = somme(p.id, debut30), l = logoPartenaire(p);
+      return `<div class="carte part-admin" data-part="${p.id}">
+        <div style="display:flex;gap:12px;align-items:center">
+          <div class="ep-logo">${l ? `<img src="${esc(l)}" alt="">` : esc(p.nom.charAt(0).toUpperCase())}</div>
+          <div style="flex:1;min-width:0"><b>${esc(p.nom)}</b> <span class="ep-formule ep-${p.formule}">${FORMULES_PART[p.formule].nom}</span>
+            <div class="doux petit">${esc(dateCourte(p.debut))} → ${esc(dateCourte(p.fin))} · <span class="badge ${st.cls}">${st.txt}</span></div></div>
+        </div>
+        <div class="part-stats"><span><b>${s30.vues}</b> vues</span><span><b>${s30.clics}</b> clics</span><span class="doux petit">sur 30 jours</span></div>
+        <div class="boutons">
+          <button class="btn secondaire petit" data-part-modif="${p.id}">✏ Modifier</button>
+          <button class="btn secondaire petit" data-part-actif="${p.id}">${p.actif ? '⏸ Désactiver' : '▶ Activer'}</button>
+          <button class="btn secondaire petit" data-part-rapport="${p.id}">📊 Rapport du mois</button>
+          <button class="btn danger petit" data-part-suppr="${p.id}">🗑</button>
+        </div></div>`;
+    }).join('') || '<div class="vide"><span class="grand">🤝</span>Aucun partenaire. Ajoutez le premier !</div>'}`;
+  const trouver = (id) => (liste || []).find((x) => x.id === id);
+  $('#part-ajouter').onclick = () => formulairePartenaire(null, () => ongletPartenairesAdmin(zone));
+  zone.onclick = async (e) => {
+    const m = e.target.closest('[data-part-modif]'), a = e.target.closest('[data-part-actif]'), r = e.target.closest('[data-part-rapport]'), d = e.target.closest('[data-part-suppr]');
+    if (m) return formulairePartenaire(trouver(m.dataset.partModif), () => ongletPartenairesAdmin(zone));
+    if (a) {
+      const p = trouver(a.dataset.partActif);
+      const { error: e2 } = await sb.from('partenaires').update({ actif: !p.actif }).eq('id', p.id);
+      if (e2) return erreur(e2);
+      partenairesCache.liste = null; toast(p.actif ? 'Partenaire désactivé.' : 'Partenaire activé.'); return ongletPartenairesAdmin(zone);
+    }
+    if (r) {
+      const p = trouver(r.dataset.partRapport), sm = somme(p.id, debutMois);
+      const parLieu = (lieu) => (stats || []).filter((x) => x.partenaire_id === p.id && x.jour >= debutMois && x.emplacement === lieu).reduce((t, x) => t + x.vues, 0);
+      const mois = new Date().toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'Africa/Kinshasa' });
+      const texte = `MongongoWay — Rapport partenaire\n${p.nom} (formule ${FORMULES_PART[p.formule].nom})\nMois : ${mois}\n\nAffichages : ${sm.vues}${p.formule === 'or' ? ` (fil : ${parLieu('fil')}, page Bible : ${parLieu('bible')}, page partenaires : ${parLieu('page')})` : ''}\nClics vers votre contact : ${sm.clics}\nPartenariat jusqu'au : ${dateCourte(p.fin)}\n\nMerci de soutenir MongongoWay !`;
+      ouvrirModale(`<h3 style="margin-top:0">📊 Rapport du mois</h3><textarea id="rapport-texte" rows="11" style="width:100%">${esc(texte)}</textarea>
+        <div class="actions-modale"><button class="btn secondaire" data-fermer>Fermer</button><button class="btn secondaire" id="rapport-copier">📋 Copier</button><a class="btn" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(texte)}">💬 Envoyer par WhatsApp</a></div>`);
+      $('#rapport-copier').onclick = () => { navigator.clipboard?.writeText($('#rapport-texte').value).then(() => toast('Rapport copié.'), () => {}); };
+      return;
+    }
+    if (d) {
+      const p = trouver(d.dataset.partSuppr);
+      ouvrirModale(`<h3 style="margin-top:0">🗑 Supprimer « ${esc(p.nom)} » ?</h3><p>Le partenaire et toutes ses statistiques seront effacés définitivement.</p>
+        <div class="actions-modale"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn danger" id="ok-suppr-part">Supprimer définitivement</button></div>`);
+      $('#ok-suppr-part').onclick = async (ev) => {
+        ev.target.disabled = true;
+        const { error: e3 } = await sb.from('partenaires').delete().eq('id', p.id);
+        if (e3) { ev.target.disabled = false; return erreur(e3); }
+        if (p.logo_path) sb.storage.from('partenaires').remove([p.logo_path]).then(() => {}, () => {});
+        fermerModale(); partenairesCache.liste = null; toast('Partenaire supprimé.'); ongletPartenairesAdmin(zone);
+      };
+    }
+  };
+}
+function formulairePartenaire(p, apres) {
+  const auj = dateKin(), dans30 = dateKin(new Date(Date.now() + 30 * 864e5));
+  ouvrirModale(`<h3 style="margin-top:0">${p ? '✏ Modifier le partenaire' : '🤝 Nouveau partenaire'}</h3>
+    <label>Nom<input id="pa-nom" maxlength="80" value="${esc(p?.nom || '')}" placeholder="Ex. Pharmacie Bethel"></label>
+    <label>Texte de l'encart <span class="doux petit">(160 caractères max.)</span><textarea id="pa-desc" maxlength="160" rows="2" placeholder="Ex. Vos médicaments à Ngaliema, livraison rapide">${esc(p?.description || '')}</textarea></label>
+    <label>Formule<select id="pa-formule">${Object.entries(FORMULES_PART).map(([k, f]) => `<option value="${k}" ${p?.formule === k ? 'selected' : ''}>${f.nom}</option>`).join('')}</select></label>
+    <div class="doux petit" style="margin:-4px 0 8px">Bronze : page « Nos partenaires ». Argent : + encart dans le fil. Or : + lecture du jour (2 places).</div>
+    <label>Logo <span class="doux petit">(JPG, PNG ou WebP, 2 Mo max.)</span><input type="file" id="pa-logo" accept="image/jpeg,image/png,image/webp"></label>
+    <div style="display:flex;gap:8px"><label style="flex:1">Bouton<select id="pa-ctype">
+      <option value="whatsapp" ${!p || p.contact_type === 'whatsapp' ? 'selected' : ''}>💬 WhatsApp</option><option value="tel" ${p?.contact_type === 'tel' ? 'selected' : ''}>📞 Appeler</option>
+      <option value="web" ${p?.contact_type === 'web' ? 'selected' : ''}>🌐 Site web</option><option value="aucun" ${p?.contact_type === 'aucun' ? 'selected' : ''}>Aucun</option></select></label>
+      <label style="flex:2">Numéro ou adresse<input id="pa-cval" maxlength="300" value="${esc(p?.contact_valeur || '')}" placeholder="243 8xx xxx xxx ou https://…"></label></div>
+    <div style="display:flex;gap:8px"><label style="flex:1">Début<input type="date" id="pa-debut" value="${esc(p?.debut || auj)}"></label><label style="flex:1">Fin<input type="date" id="pa-fin" value="${esc(p?.fin || dans30)}"></label></div>
+    <div class="actions-modale"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn" id="pa-ok">Enregistrer</button></div>`);
+  $('#pa-ok').onclick = async (e) => {
+    const ligne = { nom: $('#pa-nom').value.trim(), description: $('#pa-desc').value.trim() || null, formule: $('#pa-formule').value,
+      contact_type: $('#pa-ctype').value, contact_valeur: $('#pa-cval').value.trim() || null, debut: $('#pa-debut').value, fin: $('#pa-fin').value };
+    if (ligne.nom.length < 2) return toast('Indiquez le nom du partenaire.', true);
+    if (!ligne.debut || !ligne.fin || ligne.fin < ligne.debut) return toast('La date de fin doit être après la date de début.', true);
+    if (ligne.contact_type !== 'aucun' && !lienContactPartenaire(ligne)) return toast(ligne.contact_type === 'web' ? 'L\'adresse du site doit commencer par https://' : 'Numéro incomplet (9 chiffres au moins).', true);
+    e.target.disabled = true;
+    try {
+      const f = $('#pa-logo').files[0];
+      if (f) {
+        if (f.size > 2097152) throw new Error('Le logo dépasse 2 Mo.');
+        const ext = (f.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+        const chemin = `logo-${Date.now()}.${ext}`;
+        const { error: eu } = await sb.storage.from('partenaires').upload(chemin, f, { contentType: f.type });
+        if (eu) throw eu;
+        if (p?.logo_path) sb.storage.from('partenaires').remove([p.logo_path]).then(() => {}, () => {});
+        ligne.logo_path = chemin;
+      }
+      const { error: es } = p ? await sb.from('partenaires').update(ligne).eq('id', p.id) : await sb.from('partenaires').insert(ligne);
+      if (es) throw es;
+      fermerModale(); partenairesCache.liste = null; toast(p ? 'Partenaire modifié.' : 'Partenaire ajouté.'); apres?.();
+    } catch (err) { e.target.disabled = false; erreur(err); }
+  };
+}
+
 // Numéros de téléphone (protégés) : seuls l'administrateur et l'administrateur B peuvent les obtenir
 async function ajouterTelephones(lignes, champ) {
   const ids = [...new Set((lignes || []).map((x) => x[champ]).filter(Boolean))];
@@ -2932,6 +3044,7 @@ async function vueAdmin(onglet = 'artistes') {
       <button data-o="ecoutes" class="${onglet === 'ecoutes' ? 'actif' : ''}">🏆 Top 50</button>
       <button data-o="soutiens" class="${onglet === 'soutiens' ? 'actif' : ''}">Soutiens</button>
       <button data-o="tarifs" class="${onglet === 'tarifs' ? 'actif' : ''}">Tarifs</button>
+      <button data-o="partenaires" class="${onglet === 'partenaires' ? 'actif' : ''}">🤝 Partenaires</button>
     </div>
     <div id="admin-contenu" style="margin-top:14px"></div>`;
   $$('.onglets button').forEach((b) => b.onclick = () => vueAdmin(b.dataset.o));
@@ -2959,6 +3072,7 @@ async function vueAdmin(onglet = 'artistes') {
       toast(ok ? 'Annonce publiée.' : 'Annonce refusée.'); vueAdmin('annonces');
     };
   }
+  if (onglet === 'partenaires') return ongletPartenairesAdmin(zone);
   if (onglet === 'signalements') {
     const { data: sig, error: errSig } = await sb.from('signalements')
       .select('*, auteur:profils!auteur_id(nom_complet), cible:profils!cible_profil_id(nom_complet), publications(id, texte, evt_titre, statut), annonces(id, titre, statut)')
@@ -3863,6 +3977,107 @@ function compteARebours(d) {
   if (n < 31) return `Dans ${Math.floor(n / 7)} semaines`;
   return `Dans ${Math.round(n / 30)} mois`;
 }
+// =========================================================
+// PARTENAIRES (sponsors) : encart dans le fil, mention sur la Bible, page « Nos partenaires »
+// =========================================================
+const FORMULES_PART = { or: { nom: 'Or', rang: 0 }, argent: { nom: 'Argent', rang: 1 }, bronze: { nom: 'Bronze', rang: 2 }, evenement: { nom: 'Événement', rang: 3 } };
+const partenairesCache = { liste: null, quand: 0 };
+async function chargerPartenaires(force = false) {
+  if (!force && partenairesCache.liste && Date.now() - partenairesCache.quand < 5 * 60000) return partenairesCache.liste;
+  const auj = dateKin();
+  const { data } = await sb.from('partenaires').select('*').eq('actif', true).lte('debut', auj).gte('fin', auj);
+  partenairesCache.liste = data || []; partenairesCache.quand = Date.now();
+  return partenairesCache.liste;
+}
+const logoPartenaire = (p) => (p.logo_path ? sb.storage.from('partenaires').getPublicUrl(p.logo_path).data.publicUrl : '');
+function lienContactPartenaire(p) {
+  const v = String(p.contact_valeur || '').trim();
+  if (!v || p.contact_type === 'aucun') return null;
+  if (p.contact_type === 'whatsapp') { const d = v.replace(/\D/g, ''); return d.length >= 9 ? { href: `https://wa.me/${d}`, libelle: '💬 WhatsApp' } : null; }
+  if (p.contact_type === 'tel') { const d = v.replace(/[^\d+]/g, ''); return d.replace(/\D/g, '').length >= 9 ? { href: `tel:${d}`, libelle: '📞 Appeler' } : null; }
+  if (p.contact_type === 'web') return /^https?:\/\/[^\s<>"]+$/i.test(v) ? { href: v, libelle: '🌐 Visiter' } : null;
+  return null;
+}
+function encartPartenaire(p, emplacement) {
+  const l = logoPartenaire(p), c = lienContactPartenaire(p);
+  return `<aside class="carte encart-partenaire" data-partenaire="${p.id}" data-emplacement="${emplacement}">
+    <div class="ep-tete"><span class="ep-etiquette">Partenaire</span><a class="ep-tous" href="#/partenaires">Tous nos partenaires ›</a></div>
+    <div class="ep-corps">
+      <div class="ep-logo">${l ? `<img src="${esc(l)}" alt="" loading="lazy">` : esc(p.nom.trim().charAt(0).toUpperCase())}</div>
+      <div class="ep-texte"><b>${esc(p.nom)}</b>${p.description ? `<span>${esc(p.description)}</span>` : ''}</div>
+    </div>
+    ${c ? `<a class="btn petit ep-action" href="${esc(c.href)}" target="_blank" rel="noopener noreferrer" data-clic-partenaire="${p.id}">${c.libelle}</a>` : ''}
+  </aside>`;
+}
+// Vues (une fois par session et par emplacement) et clics
+const vuesPartenaires = new Set();
+const observateurPartenaires = 'IntersectionObserver' in window ? new IntersectionObserver((entrees) => {
+  for (const e of entrees) {
+    if (!e.isIntersecting || e.intersectionRatio < 0.5) continue;
+    const el = e.target, cle = el.dataset.partenaire + ':' + el.dataset.emplacement;
+    observateurPartenaires.unobserve(el);
+    if (vuesPartenaires.has(cle)) continue;
+    vuesPartenaires.add(cle);
+    sb.rpc('compter_partenaire', { p_id: el.dataset.partenaire, p_emplacement: el.dataset.emplacement, p_clic: false }).then(() => {}, () => {});
+  }
+}, { threshold: [0.5] }) : null;
+function suivrePartenaires(zone) {
+  if (!zone) return;
+  $$('[data-partenaire]', zone).forEach((el) => observateurPartenaires?.observe(el));
+}
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-clic-partenaire]');
+  if (!a) return;
+  const el = a.closest('[data-partenaire]');
+  sb.rpc('compter_partenaire', { p_id: a.dataset.clicPartenaire, p_emplacement: el?.dataset.emplacement || 'page', p_clic: true }).then(() => {}, () => {});
+});
+let rotationPartenaires = Math.floor(Math.random() * 1000);
+async function placerEncartsPartenaires(fil) {
+  try {
+    if (!fil) return;
+    const liste = (await chargerPartenaires()).filter((p) => p.formule === 'or' || p.formule === 'argent');
+    if (!liste.length || !fil.isConnected) return;
+    const cartes = [...fil.children].filter((x) => x.matches('.carte, article'));
+    // Un encart après la 3e publication, puis toutes les 8 publications, en rotation
+    const places = [];
+    for (let i = 2; i < cartes.length; i += 8) places.push(i);
+    if (!places.length) places.push(cartes.length - 1);
+    places.forEach((i, k) => {
+      const p = liste[(rotationPartenaires + k) % liste.length];
+      cartes[Math.max(0, i)]?.insertAdjacentHTML('afterend', encartPartenaire(p, 'fil'));
+    });
+    rotationPartenaires++;
+    suivrePartenaires(fil);
+  } catch (_) {}
+}
+async function mentionBiblePartenaire(zone) {
+  try {
+    if (!zone) return;
+    const ors = (await chargerPartenaires()).filter((p) => p.formule === 'or');
+    if (!ors.length || !zone.isConnected) return;
+    const p = ors[(rotationPartenaires++) % ors.length], l = logoPartenaire(p), c = lienContactPartenaire(p);
+    zone.innerHTML = `<div class="mention-partenaire" data-partenaire="${p.id}" data-emplacement="bible">
+      <span class="doux petit">La lecture du jour vous est offerte par</span>
+      ${l ? `<img src="${esc(l)}" alt="" loading="lazy">` : ''}<b>${esc(p.nom)}</b>
+      ${c ? `<a class="lien-bouton petit" href="${esc(c.href)}" target="_blank" rel="noopener noreferrer" data-clic-partenaire="${p.id}">${c.libelle}</a>` : ''}
+    </div>`;
+    suivrePartenaires(zone);
+  } catch (_) {}
+}
+async function vuePartenaires() {
+  chargement();
+  const liste = (await chargerPartenaires(true)).filter((p) => p.formule !== 'evenement')
+    .sort((a, b) => FORMULES_PART[a.formule].rang - FORMULES_PART[b.formule].rang || a.nom.localeCompare(b.nom));
+  vue.innerHTML = `
+    <h1>🤝 Nos partenaires</h1>
+    <p class="doux">Ils soutiennent MongongoWay et la diffusion de la louange et de la Parole. Merci à eux !</p>
+    <div id="liste-partenaires">${liste.map((p) => encartPartenaire(p, 'page').replace('<a class="ep-tous" href="#/partenaires">Tous nos partenaires ›</a>', `<span class="ep-formule ep-${p.formule}">${FORMULES_PART[p.formule].nom}</span>`)).join('')
+      || '<div class="vide"><span class="grand">🤝</span>Aucun partenaire pour le moment.</div>'}</div>
+    <div class="carte" style="margin-top:16px"><b>Votre entreprise peut soutenir l'œuvre</b><p class="doux petit" style="margin:6px 0 10px">Devenez partenaire de MongongoWay et faites connaître votre activité auprès des croyants.</p>
+      <a class="btn secondaire petit" href="https://wa.me/243825000164?text=${encodeURIComponent('Bonjour, je souhaite devenir partenaire de MongongoWay.')}" target="_blank" rel="noopener noreferrer">💬 Devenir partenaire</a></div>`;
+  suivrePartenaires($('#liste-partenaires'));
+}
+
 async function vueFil(onglet = 'actualites') {
   if (onglet === 'directs') return vueDirects();
   chargement();
@@ -3956,7 +4171,7 @@ async function vueFil(onglet = 'actualites') {
     <div id="fil">${html}</div>`;
 
   $$('[data-fil]').forEach((b) => b.onclick = () => { location.hash = `#/accueil/${b.dataset.fil}`; });
-  if (type === 'message') { bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil'), true); majLigneBibleAccueil(); }
+  if (type === 'message') { bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil'), true); majLigneBibleAccueil(); placerEncartsPartenaires($('#fil')); }
   else compterArchives().then((n) => { const x = $('#nb-archives'); if (x && n) { x.textContent = n; x.classList.remove('cache'); } });
   if (estAdmin()) {
     majAlertesAdmin();
@@ -8180,6 +8395,7 @@ async function vueBibleJour(date) {
     <a href="#/bible" class="retour">‹ Bible</a>
     <div class="tete-bible"><div><div class="doux petit">${date === auj ? 'LECTURE D\'AUJOURD\'HUI' : 'LECTURE DU ' + esc(dateLongue(date).toUpperCase())} · JOUR ${p.jour}/365</div>
       <h1 style="margin:4px 0">${esc(refPassage(p))}</h1></div>${choixTraduction()}</div>
+    <div id="zone-partenaire-bible"></div>
     <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="btn secondaire petit" id="btn-voix-bible">👩 Voix de femme</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit">${p.nb_versets} versets</span></div>
     <article class="texte-bible">${htmlVersets(vs, true)}</article>
     <div class="carte fin-lecture">
@@ -8189,6 +8405,7 @@ async function vueBibleJour(date) {
       : `<button class="btn plein" id="marquer-lu">✓ J'ai lu ${date === auj ? 'la lecture d\'aujourd\'hui' : 'cette lecture (rattrapage)'}</button>`}
     </div>`;
   brancherTraduction(() => vueBibleJour(date));
+  mentionBiblePartenaire($('#zone-partenaire-bible'));
   demarrerEcoutePage(); brancherMarque(); brancherChoixMusique();
   $('#marquer-lu')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
