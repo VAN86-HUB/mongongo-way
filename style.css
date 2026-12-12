@@ -1329,3 +1329,15 @@ button.freq-ligne:active { background: rgba(201,146,42,.12); }
 .pc-chants a:last-child { text-align: right; }
 .pc-chants input { width: 120px; text-align: center; padding: 6px 10px; border-radius: 20px; border: 1px solid rgba(232,176,75,.45); background: rgba(255,255,255,.06); color: #fff; font: inherit; }
 .presentation-chant:fullscreen .pc-texte { max-width: 1400px; }
+
+/* Recueil de chants en mode jour : page blanche, texte noir */
+html[data-theme=jour] .presentation-chant { background: #ffffff; color: #111; }
+html[data-theme=jour] .pc-texte { color: #111; text-shadow: none; }
+html[data-theme=jour] .pc-titre, html[data-theme=jour] .pc-chants a { color: #9a6410; }
+html[data-theme=jour] .pc-refrain { color: #9a6410; border-color: #c8902d; }
+html[data-theme=jour] .pc-bouton { color: #222; background: #f4efe6; border-color: rgba(200,144,45,.55); }
+html[data-theme=jour] .pc-puce { color: #222; background: #f4efe6; border-color: rgba(0,0,0,.12); }
+html[data-theme=jour] .pc-chants input { color: #111; background: #f7f3ec; border-color: rgba(200,144,45,.55); }
+html[data-theme=jour] .pc-chants input::placeholder { color: #8a8296; }
+html[data-theme=jour] .pc-points span { background: rgba(0,0,0,.18); }
+html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
