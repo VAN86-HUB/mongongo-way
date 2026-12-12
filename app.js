@@ -3487,7 +3487,7 @@ async function vueAdmin(onglet = 'artistes') {
 // =========================================================
 let recueilChants = null;
 async function chargerChants() {
-  if (!recueilChants) recueilChants = await (await fetch('chants.json?v=139')).json();
+  if (!recueilChants) recueilChants = await (await fetch('chants.json?v=140')).json();
   return recueilChants;
 }
 const sansAccents = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ').toLowerCase();
@@ -3548,8 +3548,8 @@ function diapositivesChant(c, repeter) {
 }
 function presenterChant(chants, c) {
   let repeter = lsLire('mw-chant-refrain') !== 'non';
-  let entier = lsLire('mw-chant-entier') === 'oui';
-  let diapos = [], i = 0, taille = Number(lsLire('mw-chant-taille')) || 0;
+  let entier = lsLire('mw-chant-vue') !== 'diapos';   // par défaut : la chanson entière sur l'écran
+  let diapos = [], i = 0, zoom = 1, taillePx = 16;   // zoom propre à chaque chant (1 = ajusté automatiquement)
   const idx = chants.indexOf(c);
   const prec = chants[idx - 1], suiv = chants[idx + 1];
   vue.innerHTML = `
@@ -3567,6 +3567,7 @@ function presenterChant(chants, c) {
           <button class="pc-puce" id="pc-entier"></button>
           <button class="pc-puce" id="pc-refrain"></button>
           <button class="pc-puce" id="pc-moins">A−</button><button class="pc-puce" id="pc-plus">A+</button>
+          <button class="pc-puce cache" id="pc-ajuster">⤢ Ajuster</button>
         </div>
         <button class="pc-bouton" id="pc-suiv">›</button>
       </div>
@@ -3579,14 +3580,23 @@ function presenterChant(chants, c) {
   const scene = $('#pc-scene'), texte = $('#pc-texte');
   const formater = (t) => esc(t).replace(/^(Refrain\s*:?)/i, '<span class="pc-refrain">Refrain</span>').replace(/^(\d+)\.\s*/, '<span class="pc-couplet">$1</span>').replace(/\n/g, '<br>');
   // Taille du texte : la plus grande qui tient dans l'écran (ajustable avec A− / A+)
+  // Taille automatique : la plus grande qui fait tenir tout le chant (ou la diapositive) dans l'écran,
+  // puis le zoom (pincer à deux doigts, A− / A+) s'applique par-dessus. Double-toucher : retour à l'ajustement.
+  let tailleAuto = 16, x0 = null, y0 = null;
+  const appliquerZoom = () => {
+    taillePx = Math.max(9, Math.min(90, tailleAuto * zoom));
+    texte.style.fontSize = taillePx.toFixed(1) + 'px';
+    $('#pc-ajuster').classList.toggle('cache', Math.abs(zoom - 1) < 0.02);
+  };
   const ajuster = () => {
-    if (entier) { texte.style.fontSize = (18 + taille * 2) + 'px'; return; }
-    let lo = 14, hi = 64;
-    while (hi - lo > 1) {
-      const m = (lo + hi) >> 1; texte.style.fontSize = m + 'px';
-      if (texte.scrollHeight <= scene.clientHeight - 8 && texte.scrollWidth <= scene.clientWidth) lo = m; else hi = m;
+    const min = entier ? 11 : 14, max = entier ? 30 : 40;
+    let lo = min, hi = max + 1;
+    while (hi - lo > 0.5) {
+      const m = (lo + hi) / 2; texte.style.fontSize = m + 'px';
+      if (texte.scrollHeight <= scene.clientHeight - 4 && texte.scrollWidth <= scene.clientWidth) lo = m; else hi = m;
     }
-    texte.style.fontSize = Math.max(14, lo + taille * 2) + 'px';
+    tailleAuto = lo * 0.98;
+    appliquerZoom();
   };
   const afficher = () => {
     diapos = diapositivesChant(c, repeter);
@@ -3612,9 +3622,24 @@ function presenterChant(chants, c) {
   $('#pc-prec').onclick = () => aller(-1);
   $('#pc-suiv').onclick = () => aller(1);
   scene.onclick = (e) => { if (entier) return; const r = scene.getBoundingClientRect(); aller(e.clientX - r.left < r.width / 3 ? -1 : 1); };
-  $('#pc-entier').onclick = () => { entier = !entier; lsEcrire('mw-chant-entier', entier ? 'oui' : 'non'); afficher(); };
+  $('#pc-entier').onclick = () => { entier = !entier; lsEcrire('mw-chant-vue', entier ? 'entier' : 'diapos'); afficher(); };
   $('#pc-refrain').onclick = () => { repeter = !repeter; lsEcrire('mw-chant-refrain', repeter ? 'oui' : 'non'); i = 0; afficher(); };
-  const changerTaille = (d) => { taille = Math.max(-4, Math.min(8, taille + d)); lsEcrire('mw-chant-taille', taille); ajuster(); };
+  const changerTaille = (d) => { zoom = Math.max(0.5, Math.min(4, zoom * (d > 0 ? 1.15 : 1 / 1.15))); appliquerZoom(); };
+  $('#pc-ajuster').onclick = () => { zoom = 1; appliquerZoom(); scene.scrollTop = 0; };
+  // Pincer à deux doigts pour zoomer
+  let pince = null;
+  const ecart = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  scene.addEventListener('touchstart', (e) => { if (e.touches.length === 2) { pince = { d: ecart(e.touches), z: zoom }; x0 = null; } }, { passive: true });
+  scene.addEventListener('touchmove', (e) => {
+    if (!pince || e.touches.length !== 2) return;
+    e.preventDefault();
+    zoom = Math.max(0.5, Math.min(4, pince.z * ecart(e.touches) / pince.d));
+    appliquerZoom();
+  }, { passive: false });
+  scene.addEventListener('touchend', (e) => { if (e.touches.length < 2 && pince) { pince = null; scene.dataset.glisse = '1'; setTimeout(() => delete scene.dataset.glisse, 300); } });
+  let dernierTap = 0;
+  scene.addEventListener('dblclick', () => { if (entier) { zoom = 1; appliquerZoom(); } });
+  scene.addEventListener('touchend', (e) => { if (e.touches.length) return; const t = Date.now(); if (entier && t - dernierTap < 280) { zoom = 1; appliquerZoom(); } dernierTap = t; });
   $('#pc-moins').onclick = () => changerTaille(-1);
   $('#pc-plus').onclick = () => changerTaille(1);
   $('#pc-ecran').onclick = () => {
@@ -3628,8 +3653,7 @@ function presenterChant(chants, c) {
     if (chants.some((x) => String(x.n) === n)) location.hash = '#/chants/' + n; else toast('Chant introuvable.');
   };
   // Glisser à gauche / à droite pour changer de diapositive
-  let x0 = null, y0 = null;
-  scene.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  scene.addEventListener('touchstart', (e) => { if (e.touches.length > 1) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   scene.addEventListener('touchend', (e) => {
     if (x0 == null || entier) return;
     const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
