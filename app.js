@@ -2884,6 +2884,56 @@ async function fenetreNomsVenus(debut, fin, libelle, filtre, retour) {
   $('#liste-venus').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) fenetreHistorique(b.dataset.p, l.find((x) => x.profil_id === b.dataset.p)?.nom_complet); };
   $('#venus-retour').onclick = () => (retour ? retour() : fermerModale());
 }
+// ---------- Administration : activités de chaque membre (sans l'administrateur) ----------
+const COLONNES_ACTIVITE = [
+  ['derniere_connexion', 'Dernière visite'], ['connexions', 'Connexions'], ['minutes', 'Temps'], ['chansons', '🎵 Chansons'],
+  ['enseignements', '🎙 Enseign.'], ['publications', '📝 Publications'], ['commentaires', '💬 Comment.'], ['jaime', '♥ J\'aime'],
+  ['messages', '✉ Messages'], ['appels', '📞 Appels'], ['lectures_bible', '📖 Bible'], ['plans_lus', '📅 Plans']];
+const activitesEtat = { jours: 7, tri: 'connexions', desc: true };
+function depuisLe(d) {
+  if (!d) return '—';
+  const min = Math.round((Date.now() - new Date(d)) / 60000);
+  if (min < 2) return 'à l\'instant';
+  if (min < 60) return `il y a ${min} min`;
+  if (min < 1440) return `il y a ${Math.round(min / 60)} h`;
+  const j = Math.round(min / 1440);
+  return j === 1 ? 'hier' : `il y a ${j} j`;
+}
+const dureeTexte = (m) => (!m ? '—' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
+async function ongletActivitesAdmin(zone) {
+  zone.innerHTML = '<div class="vide">Chargement des activités…</div>';
+  const { data, error } = await sb.rpc('activites_membres', { p_jours: activitesEtat.jours });
+  if (error) { zone.innerHTML = '<div class="vide">Impossible de charger les activités.</div>'; return erreur(error); }
+  const lignes = (data || []).slice();
+  const { tri, desc } = activitesEtat;
+  lignes.sort((a, b) => {
+    const x = tri === 'nom_complet' ? (a.nom_complet || '').localeCompare(b.nom_complet || '') : tri === 'derniere_connexion'
+      ? (new Date(a.derniere_connexion || 0) - new Date(b.derniere_connexion || 0)) : (Number(a[tri]) || 0) - (Number(b[tri]) || 0);
+    return desc ? -x : x;
+  });
+  const actifs = lignes.filter((l) => Number(l.connexions) > 0).length;
+  const periodes = [[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours'], [90, '3 mois']];
+  const fleche = (c) => (c === tri ? (desc ? ' ▼' : ' ▲') : '');
+  const val = (l, c) => c === 'derniere_connexion' ? `${depuisLe(l.derniere_connexion)}${l.source ? ` <span class="doux petit">${l.source === 'play' ? '📱' : '🌐'}</span>` : ''}`
+    : c === 'minutes' ? dureeTexte(Number(l.minutes)) : (Number(l[c]) || '<span class="doux">·</span>');
+  zone.innerHTML = `
+    <div class="boutons" style="margin:0 0 8px">${periodes.map(([j, t]) => `<button class="btn ${j === activitesEtat.jours ? '' : 'secondaire'} petit" data-periode="${j}">${t}</button>`).join('')}</div>
+    <p class="doux petit" style="margin:0 0 8px"><b>${actifs}</b> membre${actifs > 1 ? 's' : ''} actif${actifs > 1 ? 's' : ''} sur ${lignes.length} · période : ${periodes.find((p) => p[0] === activitesEtat.jours)[1].toLowerCase()} · vous n'apparaissez pas dans ce tableau. Touchez un titre de colonne pour trier, un nom pour ouvrir le profil.</p>
+    <div class="tableau-activites"><table>
+      <thead><tr><th data-tri="nom_complet">Membre${fleche('nom_complet')}</th>${COLONNES_ACTIVITE.map(([c, t]) => `<th data-tri="${c}">${t}${fleche(c)}</th>`).join('')}</tr></thead>
+      <tbody>${lignes.map((l) => `<tr class="${Number(l.connexions) ? '' : 'inactif'}">
+        <th><a href="#/membre/${l.profil_id}">${avatar(l.nom_complet, l.photo_path)}<span><b>${esc(l.nom_complet || 'Membre')}</b>${l.ville ? `<small>${esc(l.ville)}</small>` : ''}</span></a></th>
+        ${COLONNES_ACTIVITE.map(([c]) => `<td>${val(l, c)}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>
+    <p class="doux petit" style="margin-top:8px">Messages : seulement le nombre envoyé, jamais leur contenu. Chansons et enseignements : nombre de titres différents écoutés sur la période.</p>`;
+  $$('[data-periode]', zone).forEach((b) => b.onclick = () => { activitesEtat.jours = Number(b.dataset.periode); ongletActivitesAdmin(zone); });
+  $$('th[data-tri]', zone).forEach((th) => th.onclick = () => {
+    if (activitesEtat.tri === th.dataset.tri) activitesEtat.desc = !activitesEtat.desc;
+    else { activitesEtat.tri = th.dataset.tri; activitesEtat.desc = th.dataset.tri !== 'nom_complet'; }
+    ongletActivitesAdmin(zone);
+  });
+}
+
 // ---------- Administration : partenaires ----------
 function statutPartenaire(p) {
   const auj = dateKin();
@@ -3050,6 +3100,7 @@ async function vueAdmin(onglet = 'artistes') {
       <button data-o="soutiens" class="${onglet === 'soutiens' ? 'actif' : ''}">Soutiens</button>
       <button data-o="tarifs" class="${onglet === 'tarifs' ? 'actif' : ''}">Tarifs</button>
       <button data-o="partenaires" class="${onglet === 'partenaires' ? 'actif' : ''}">🤝 Partenaires</button>
+      <button data-o="activites" class="${onglet === 'activites' ? 'actif' : ''}">📋 Activités</button>
     </div>
     <div id="admin-contenu" style="margin-top:14px"></div>`;
   $$('.onglets button').forEach((b) => b.onclick = () => vueAdmin(b.dataset.o));
@@ -3078,6 +3129,7 @@ async function vueAdmin(onglet = 'artistes') {
     };
   }
   if (onglet === 'partenaires') return ongletPartenairesAdmin(zone);
+  if (onglet === 'activites') return ongletActivitesAdmin(zone);
   if (onglet === 'signalements') {
     const { data: sig, error: errSig } = await sb.from('signalements')
       .select('*, auteur:profils!auteur_id(nom_complet), cible:profils!cible_profil_id(nom_complet), publications(id, texte, evt_titre, statut), annonces(id, titre, statut)')
