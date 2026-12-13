@@ -216,15 +216,37 @@ function imgPochette(path, classe = 'pochette') {
   const u = urlPochette(path);
   return u ? `<img class="${classe}" src="${esc(u)}" alt="" loading="lazy">` : `<div class="${classe}"></div>`;
 }
-// Numéro congolais → 243XXXXXXXXX
-function normaliserTel(saisie) {
-  let d = String(saisie || '').replace(/\D/g, '');
-  if (d.startsWith('00')) d = d.slice(2);
-  if (d.startsWith('0')) d = '243' + d.slice(1);
-  if (d.length === 9) d = '243' + d;
-  return d;
+// Indicatifs téléphoniques (RD Congo par défaut)
+const INDICATIFS = [
+  ['243', '🇨🇩', 'RD Congo'], ['242', '🇨🇬', 'Congo-Brazzaville'], ['244', '🇦🇴', 'Angola'], ['257', '🇧🇮', 'Burundi'], ['250', '🇷🇼', 'Rwanda'],
+  ['256', '🇺🇬', 'Ouganda'], ['255', '🇹🇿', 'Tanzanie'], ['260', '🇿🇲', 'Zambie'], ['254', '🇰🇪', 'Kenya'], ['237', '🇨🇲', 'Cameroun'],
+  ['241', '🇬🇦', 'Gabon'], ['236', '🇨🇫', 'Centrafrique'], ['235', '🇹🇩', 'Tchad'], ['225', '🇨🇮', "Côte d'Ivoire"], ['221', '🇸🇳', 'Sénégal'],
+  ['223', '🇲🇱', 'Mali'], ['226', '🇧🇫', 'Burkina Faso'], ['224', '🇬🇳', 'Guinée'], ['229', '🇧🇯', 'Bénin'], ['228', '🇹🇬', 'Togo'],
+  ['227', '🇳🇪', 'Niger'], ['234', '🇳🇬', 'Nigeria'], ['233', '🇬🇭', 'Ghana'], ['27', '🇿🇦', 'Afrique du Sud'], ['212', '🇲🇦', 'Maroc'],
+  ['213', '🇩🇿', 'Algérie'], ['216', '🇹🇳', 'Tunisie'], ['20', '🇪🇬', 'Égypte'], ['261', '🇲🇬', 'Madagascar'], ['33', '🇫🇷', 'France'],
+  ['32', '🇧🇪', 'Belgique'], ['41', '🇨🇭', 'Suisse'], ['352', '🇱🇺', 'Luxembourg'], ['49', '🇩🇪', 'Allemagne'], ['44', '🇬🇧', 'Royaume-Uni'],
+  ['353', '🇮🇪', 'Irlande'], ['31', '🇳🇱', 'Pays-Bas'], ['34', '🇪🇸', 'Espagne'], ['351', '🇵🇹', 'Portugal'], ['39', '🇮🇹', 'Italie'],
+  ['46', '🇸🇪', 'Suède'], ['47', '🇳🇴', 'Norvège'], ['1', '🇺🇸', 'États-Unis / Canada'], ['55', '🇧🇷', 'Brésil'], ['86', '🇨🇳', 'Chine'],
+  ['91', '🇮🇳', 'Inde'], ['971', '🇦🇪', 'Émirats arabes unis'], ['972', '🇮🇱', 'Israël'], ['90', '🇹🇷', 'Turquie'], ['61', '🇦🇺', 'Australie']];
+const CODES_TEL = INDICATIFS.map((x) => x[0]).sort((a, b) => b.length - a.length);
+// Numéro saisi → chiffres internationaux sans « + » (ex. 243812345678, 33612345678)
+function normaliserTel(saisie, indicatif = '243') {
+  const brut = String(saisie || '').trim();
+  let d = brut.replace(/\D/g, '');
+  if (brut.startsWith('+')) return d;            // déjà au format international
+  if (d.startsWith('00')) return d.slice(2);
+  if (d.startsWith('0')) return indicatif + d.slice(1);
+  if (indicatif === '243' && d.length === 9) return '243' + d;
+  if (d.startsWith(indicatif) && d.length >= indicatif.length + 8) return d;
+  return indicatif + d;
 }
-function telValide(d) { return /^243\d{9}$/.test(d); }
+function telValide(d) {
+  if (d.startsWith('243')) return /^243\d{9}$/.test(d);   // RD Congo : 9 chiffres après l'indicatif
+  const code = CODES_TEL.find((c) => d.startsWith(c));
+  return !!code && d.length >= code.length + 6 && d.length <= 15;
+}
+const optionsIndicatifs = (choisi) => INDICATIFS.map(([c, dr, n]) => `<option value="${c}" ${c === choisi ? 'selected' : ''}>${dr} ${esc(n)} (+${c})</option>`).join('');
+function indicatifMemorise() { try { return localStorage.getItem('mw-indicatif') || '243'; } catch (_) { return '243'; } }
 function ouvrirModale(html) {
   $('#modale-boite').innerHTML = html;
   $('#modale').classList.remove('cache');
@@ -608,17 +630,23 @@ function vueConnexion() {
             <datalist id="liste-pays-ins">${PAYS.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
             <p class="doux petit" style="margin:4px 0 0">🔒 Pays et ville : visibles seulement par l'administration.</p>` : ''}
           <label for="tel">Numéro de téléphone</label>
-          <input id="tel" type="tel" required inputmode="tel" autocomplete="tel" placeholder="Ex. 0812345678">
+          <div class="champ-tel">
+            <select id="indicatif" aria-label="Pays (indicatif téléphonique)">${optionsIndicatifs(indicatifMemorise())}</select>
+            <input id="tel" type="tel" required inputmode="tel" autocomplete="tel-national" placeholder="${indicatifMemorise() === '243' ? 'Ex. 0812345678' : 'Votre numéro'}">
+          </div>
           <label for="mdp">Mot de passe</label>
           <input id="mdp" type="password" required minlength="6" autocomplete="${mode === 'inscription' ? 'new-password' : 'current-password'}" placeholder="6 caractères minimum">
           <button class="btn plein" type="submit">${mode === 'inscription' ? 'Créer mon compte' : 'Se connecter'}</button>
         </form>
       </div>`;
     $$('.onglets button').forEach((b) => b.onclick = () => { mode = b.dataset.mode; dessiner(); });
+    $('#indicatif').onchange = (e) => { $('#tel').placeholder = e.target.value === '243' ? 'Ex. 0812345678' : 'Votre numéro'; };
     $('#form-auth').onsubmit = async (e) => {
       e.preventDefault();
-      const tel = normaliserTel($('#tel').value);
-      if (!telValide(tel)) return toast('Numéro invalide. Exemple : 0812345678', true);
+      const indicatif = $('#indicatif').value;
+      const tel = normaliserTel($('#tel').value, indicatif);
+      if (!telValide(tel)) return toast(indicatif === '243' ? 'Numéro invalide. Exemple : 0812345678' : 'Numéro invalide : vérifiez le pays choisi et le numéro.', true);
+      try { localStorage.setItem('mw-indicatif', indicatif); } catch (_) {}
       const email = `${tel}@${DOMAINE_TEL}`;
       const password = $('#mdp').value;
       const bouton = e.submitter; bouton.disabled = true;

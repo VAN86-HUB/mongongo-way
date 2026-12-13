@@ -1374,3 +1374,8 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .tuile-act small { color: var(--doux); font-size: .74em; line-height: 1.2; }
 .tuile-act.zero { opacity: .5; } .tuile-act.zero b { color: inherit; }
 @media (max-width: 360px) { .grille-act { grid-template-columns: repeat(2, 1fr); } }
+
+/* Numéro de téléphone avec choix du pays */
+.champ-tel { display: flex; gap: 6px; }
+.champ-tel select { flex: 0 0 auto; width: 38%; max-width: 170px; min-width: 0; }
+.champ-tel input { flex: 1; min-width: 0; }
