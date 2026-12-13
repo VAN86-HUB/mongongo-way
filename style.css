@@ -1366,3 +1366,11 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .tableau-activites tr.inactif td, .tableau-activites tr.inactif th a { opacity: .55; }
 .tableau-activites tbody tr:last-child th, .tableau-activites tbody tr:last-child td { border-bottom: 0; }
 :root[data-theme="jour"] .tableau-activites thead th, :root[data-theme="jour"] .tableau-activites tbody th { background: #fff; }
+
+/* Fiche « Activités de … » */
+.grille-act { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tuile-act { border: 1px solid var(--ligne); border-radius: 14px; padding: 10px 6px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.tuile-act span { font-size: 18px; } .tuile-act b { font-size: 1.25em; color: var(--or); line-height: 1.1; }
+.tuile-act small { color: var(--doux); font-size: .74em; line-height: 1.2; }
+.tuile-act.zero { opacity: .5; } .tuile-act.zero b { color: inherit; }
+@media (max-width: 360px) { .grille-act { grid-template-columns: repeat(2, 1fr); } }

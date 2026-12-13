@@ -2782,8 +2782,49 @@ async function fenetreTempsPasse(jours = 30) {
     <button class="btn secondaire plein" style="margin-top:12px" id="temps-retour">‹ Retour à « En ligne »</button>`);
   $$('.choix-periode [data-j]').forEach((b) => b.onclick = () => fenetreTempsPasse(+b.dataset.j));
   $('#filtre-temps')?.addEventListener('input', (e) => { const q = sansAccent(e.target.value.trim()); $$('#liste-temps [data-cle]').forEach((x) => { x.style.display = x.dataset.cle.includes(q) ? '' : 'none'; }); });
-  $('#liste-temps').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) fenetreHistorique(b.dataset.p, l.find((x) => x.profil_id === b.dataset.p)?.nom_complet, Math.min(Math.max(jours, 7), 120)); };
+  $('#liste-temps').onclick = (e) => {
+    const b = e.target.closest('[data-p]'); if (!b) return;
+    const nom = l.find((x) => x.profil_id === b.dataset.p)?.nom_complet;
+    // Un membre : sa fiche d'activités ; soi-même : l'historique de ses connexions (on n'apparaît pas dans les activités)
+    if (b.dataset.p === etat.session?.user.id) fenetreHistorique(b.dataset.p, nom, Math.min(Math.max(jours, 7), 120));
+    else fenetreActivitesMembre(b.dataset.p, nom, jours);
+  };
   $('#temps-retour').onclick = () => fenetreEnLigne();
+}
+// Fiche « Activités de … » d'un membre, sur la période choisie dans le classement
+async function fenetreActivitesMembre(profilId, nom, jours = 30) {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.rpc('activites_membres', { p_jours: jours });
+  if (error) { fermerModale(); return erreur(error); }
+  const a = (data || []).find((x) => x.profil_id === profilId);
+  const periode = jours === 1 ? 'les dernières 24 h' : jours === 365 ? 'la dernière année' : `les ${jours} derniers jours`;
+  const tuile = (ico, n, libelle, valeur = n) => `<div class="tuile-act ${Number(valeur) ? '' : 'zero'}"><span>${ico}</span><b>${n}</b><small>${libelle}</small></div>`;
+  const pl = (n, un, plusieurs) => (Number(n) > 1 ? plusieurs : un);
+  ouvrirModale(`
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">${avatar(nom || a?.nom_complet, a?.photo_path)}
+      <div style="min-width:0"><h2 style="margin:0">Activités de ${esc(nom || a?.nom_complet || 'ce membre')}</h2>
+      <div class="doux petit">${a?.ville ? esc(a.ville) + ' · ' : ''}dernière visite ${a?.derniere_connexion ? momentPrecis(a.derniere_connexion) : '—'}${a?.source ? (a.source === 'play' ? ' · 📱 application' : ' · 🌐 site web') : ''}</div></div></div>
+    <div class="choix-periode">${[1, 7, 30, 90, 365].map((n) => `<button data-j="${n}" class="${n === jours ? 'actif' : ''}">${n === 1 ? '24 h' : n === 365 ? '1 an' : n + ' j'}</button>`).join('')}</div>
+    ${a ? `<p class="doux petit">Sur ${periode}.</p>
+    <div class="grille-act">
+      ${tuile('🔑', a.connexions, pl(a.connexions, 'connexion', 'connexions'))}
+      ${tuile('⏱', dureeCumul(Number(a.minutes) * 60), 'passé dans l\'appli', a.minutes)}
+      ${tuile('🎵', a.chansons, pl(a.chansons, 'chanson écoutée', 'chansons écoutées'))}
+      ${tuile('🎙', a.enseignements, pl(a.enseignements, 'enseignement écouté', 'enseignements écoutés'))}
+      ${tuile('📝', a.publications, pl(a.publications, 'publication', 'publications'))}
+      ${tuile('💬', a.commentaires, pl(a.commentaires, 'commentaire', 'commentaires'))}
+      ${tuile('♥', a.jaime, '« j\'aime » donnés')}
+      ${tuile('✉', a.messages, pl(a.messages, 'message envoyé', 'messages envoyés'))}
+      ${tuile('📞', a.appels, pl(a.appels, 'appel passé', 'appels passés'))}
+      ${tuile('📖', a.lectures_bible, pl(a.lectures_bible, 'lecture du jour', 'lectures du jour'))}
+      ${tuile('📅', a.plans_lus, pl(a.plans_lus, 'jour de programme lu', 'jours de programme lus'))}
+    </div>
+    <p class="doux petit" style="margin-top:8px">Messages : seulement le nombre envoyé, jamais leur contenu.</p>` : '<p class="doux">Aucune donnée pour ce membre.</p>'}
+    <div class="boutons" style="margin-top:10px"><button class="btn secondaire petit" id="act-connexions">🕘 Ses connexions</button><a class="btn secondaire petit" href="#/membre/${profilId}" data-fermer>👤 Son profil</a></div>
+    <button class="btn secondaire plein" style="margin-top:12px" id="act-retour">‹ Retour au classement</button>`);
+  $$('.choix-periode [data-j]').forEach((b) => b.onclick = () => fenetreActivitesMembre(profilId, nom, +b.dataset.j));
+  $('#act-connexions').onclick = () => fenetreHistorique(profilId, nom, Math.min(Math.max(jours, 7), 120));
+  $('#act-retour').onclick = () => fenetreTempsPasse(jours);
 }
 async function fenetreHistorique(profilId, nom, jours = profilId ? 30 : 7) {
   ouvrirModale('<p class="doux">Chargement…</p>');
