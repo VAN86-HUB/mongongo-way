@@ -6023,9 +6023,9 @@ async function vueAffaires(param) {
       <div class="boutons"><a class="btn secondaire petit" href="#/affaires/mes">Mes annonces</a><button class="btn petit" id="nouvelle-annonce">＋ Publier</button></div>
     </div>
     <div class="puces-filtre">
+      <a href="#/affaires/carnet">📒 Carnet de références</a>
       <a href="#/affaires" class="${cat === 'tout' ? 'actif' : ''}">Tout</a>
       ${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<a href="#/affaires/${k}" class="${cat === k ? 'actif' : ''}">${i} ${n}</a>`).join('')}
-      <a href="#/affaires/carnet">📒 Carnet de références</a>
     </div>
     ${cat !== 'tout' ? `<p class="doux petit explication-cat">${CATEGORIES_AFFAIRES[cat][2]}</p>` : ''}
     <div class="recherche"><input id="cherche-annonce" type="search" placeholder="Rechercher une annonce, un lieu…"></div>
@@ -6157,9 +6157,9 @@ async function vueCarnet() {
       <div class="boutons"><a class="btn secondaire petit" href="#/pro">Figurer dans le carnet</a></div>
     </div>
     <div class="puces-filtre">
+      <a href="#/affaires/carnet" class="actif">📒 Carnet de références</a>
       <a href="#/affaires">Tout</a>
       ${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<a href="#/affaires/${k}">${i} ${n}</a>`).join('')}
-      <a href="#/affaires/carnet" class="actif">📒 Carnet de références</a>
     </div>
     <p class="doux petit explication-cat">Trouvez un professionnel parmi les croyants (couturier, maçon, comptable, coiffeuse…) près de chez vous. Une faute de frappe n'empêche pas de trouver.</p>
     <form id="form-carnet" class="carte filtres-carnet" autocomplete="off">
@@ -6173,16 +6173,26 @@ async function vueCarnet() {
       <datalist id="liste-communes">${COMMUNES_KINSHASA.map((c) => `<option value="${c}">`).join('')}</datalist>
       <button class="btn plein" type="submit" style="margin-top:12px">🔎 Rechercher</button>
     </form>
+    <p class="compteur-carnet" id="compteur-carnet"><b>0</b> résultat</p>
     ${(sugg || []).length ? `<div class="puces suggestions-carnet">${sugg.slice(0, 12).map((x) => `<button type="button" class="puce" data-sugg="${esc(x.activite)}">${esc(x.activite)} <small>${x.nb}</small></button>`).join('')}</div>` : ''}
     <div id="res-carnet" class="grille-annonces"></div>`;
   const chercher = async () => {
     const act = $('#c-act').value.trim(), province = $('#c-province').value, lieu = $('#c-lieu').value.trim();
     vueCarnet.memo = { act, province, lieu };
     const zone = $('#res-carnet'); if (!zone) return;
+    const compteur = (n) => { const c = $('#compteur-carnet'); if (c) c.innerHTML = `<b>${n}</b> résultat${n > 1 ? 's' : ''}${act || province || lieu ? ` · ${[act && `« ${esc(act)} »`, province && esc(province), lieu && esc(lieu)].filter(Boolean).join(' · ')}` : ''}`; };
+    // Rien de rempli : 0 résultat, la sélection commence dès qu'une case est remplie
+    if (!act && !province && !lieu) {
+      compteur(0);
+      zone.innerHTML = '<div class="vide" style="grid-column:1/-1"><span class="grand">📒</span>Tapez une activité ou un métier (ex. « artiste »),<br>puis choisissez la province et la commune pour affiner.</div>';
+      return;
+    }
+    const numero = (vueCarnet.n = (vueCarnet.n || 0) + 1);
     zone.innerHTML = '<div class="chargement" style="grid-column:1/-1">Recherche…</div>';
     const { data, error } = await sb.rpc('chercher_carnet', { p_activite: act || null, p_lieu: lieu || null, p_province: province || null });
-    if (!$('#res-carnet')) return;
+    if (!$('#res-carnet') || numero !== vueCarnet.n) return;   // une recherche plus récente a été lancée
     if (error) { zone.innerHTML = ''; return erreur(error); }
+    compteur((data || []).length);
     const uid = etat.session.user.id;
     zone.innerHTML = (data || []).map((r) => `<article class="carte annonce carnet-fiche">
       <div class="annonce-pied" style="border:0;padding:0;margin:0">${avatar(r.nom_complet, r.photo_path, undefined, r.profil_id)}<div style="flex:1;min-width:0"><b>${esc(r.nom_complet || 'Membre')}</b>${r.titre ? `<div class="doux petit">${esc(r.titre)}</div>` : ''}</div></div>
@@ -6190,14 +6200,31 @@ async function vueCarnet() {
       ${r.details ? `<p class="annonce-texte" style="margin:0 0 4px">${esc(r.details)}</p>` : ''}
       <div class="doux petit">📍 ${lieuActivite(r)}</div>
       ${miniPhotos(r.photos)}
+      ${r.dossier_visible ? `<div class="parcours-carnet" data-cv="${r.profil_id}"></div>` : ''}
       <div class="boutons" style="margin-top:10px">${r.profil_id === uid ? '<span class="badge publie">C\'est vous</span>' : `<a class="btn petit" href="#/messages/${r.profil_id}/carnet/${r.activite_id}">✉ Contacter</a>${r.dossier_visible ? `<a class="btn secondaire petit" href="#/cv/${r.profil_id}">📄 Dossier</a>` : ''}`}</div>
     </article>`).join('') || `<div class="vide" style="grid-column:1/-1"><span class="grand">📒</span>${act || lieu || province ? `Aucun résultat${act ? ` pour « ${esc(act)} »` : ''}${lieu ? ` à ${esc(lieu)}` : ''}${province ? ` (${esc(province)})` : ''}.<br><span class="petit">Essayez un mot proche, ou élargissez le lieu.</span>` : 'Le carnet est encore vide.'}<br><a class="btn petit" href="#/pro" style="margin-top:12px">Ajouter mes activités</a></div>`;
+    parcoursCarnet([...new Set((data || []).filter((r) => r.dossier_visible).map((r) => r.profil_id))], numero);
+  };
+  // Parcours professionnel (expériences et formation du CV) dans chaque fiche, quand le dossier est visible
+  const parcoursCarnet = async (ids, numero) => {
+    if (!ids.length) return;
+    const [{ data: exp }, { data: form }] = await Promise.all([
+      sb.from('experiences').select('profil_id, poste, employeur, ville, debut, fin, en_cours').in('profil_id', ids).order('debut', { ascending: false }),
+      sb.from('formations').select('profil_id, genre, intitule, etablissement, annee').in('profil_id', ids).order('annee', { ascending: false })]);
+    if (numero !== vueCarnet.n) return;
+    const annee = (d) => (d ? String(d).slice(0, 4) : '');
+    ids.forEach((id) => {
+      const e = (exp || []).filter((x) => x.profil_id === id), f = (form || []).filter((x) => x.profil_id === id);
+      const html = (e.length ? `<div class="pc-titre">💼 Parcours professionnel</div>${e.slice(0, 3).map((x) => `<div class="pc-ligne"><b>${esc(x.poste || '')}</b>${x.employeur ? ` · ${esc(x.employeur)}` : ''}<span class="doux"> (${annee(x.debut) || '?'}–${x.en_cours || !x.fin ? 'aujourd\'hui' : annee(x.fin)})</span></div>`).join('')}${e.length > 3 ? `<div class="doux petit">+ ${e.length - 3} autre${e.length - 3 > 1 ? 's' : ''} expérience${e.length - 3 > 1 ? 's' : ''}</div>` : ''}` : '')
+        + (f.length ? `<div class="pc-titre">🎓 Formation</div>${f.slice(0, 2).map((x) => `<div class="pc-ligne"><b>${esc(x.intitule || '')}</b>${x.etablissement ? ` · ${esc(x.etablissement)}` : ''}${x.annee ? `<span class="doux"> (${esc(String(x.annee))})</span>` : ''}</div>`).join('')}` : '');
+      $$(`[data-cv="${id}"]`).forEach((z) => { z.innerHTML = html; z.classList.toggle('cache', !html); });
+    });
   };
   const actif = $('.puces-filtre a.actif'); if (actif) actif.parentElement.scrollLeft = actif.offsetLeft - 16;
   $('#form-carnet').onsubmit = (e) => { e.preventDefault(); chercher(); };
   $('#c-province').onchange = chercher;
   $$('[data-sugg]').forEach((b) => b.onclick = () => { $('#c-act').value = b.dataset.sugg; chercher(); });
-  $('#c-act').oninput = $('#c-lieu').oninput = () => { clearTimeout(vueCarnet.t); vueCarnet.t = setTimeout(chercher, 450); };
+  $('#c-act').oninput = $('#c-lieu').oninput = () => { clearTimeout(vueCarnet.t); vueCarnet.t = setTimeout(chercher, 300); };
   chercher();
 }
 async function vueMesAnnonces() {
@@ -6359,7 +6386,7 @@ function dateNaissanceTexte(n) {
 function formulaireNaissance(n, apres, premiereFois = false) {
   ouvrirModale(`
     <h2 style="margin-top:0">🎂 Ma date de naissance</h2>
-    ${premiereFois ? '<p class="doux petit">Renseignez-la pour que la communauté puisse vous souhaiter votre anniversaire.</p>' : ''}
+    ${premiereFois ? '<p class="doux petit">Renseignez-la pour que les croyants puissent vous souhaiter votre anniversaire.</p>' : ''}
     <label for="date-naiss">Date de naissance</label>
     <input id="date-naiss" type="date" max="${new Date().toISOString().slice(0, 10)}" min="1900-01-01" value="${esc(n?.date_naissance || '')}">
     <label>Le jour de mon anniversaire</label>
