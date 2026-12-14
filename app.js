@@ -157,7 +157,7 @@ document.addEventListener('click', (e) => {
   const sa = e.target.closest('[data-signaler-annonce]');
   if (sa) { e.preventDefault(); e.stopPropagation(); return signaler({ annonce_id: sa.dataset.signalerAnnonce, cible_profil_id: sa.dataset.auteur || null }, 'cette annonce'); }
 }, true);
-const TYPES_PAIEMENT = { billet: '🎟 Billet', telechargement: '⬇ Téléchargement', abonnement: '⭐ Abonnement Premium', soutien: '♥ Soutien', depot: '📤 Frais de dépôt' };
+const TYPES_PAIEMENT = { billet: '🎟 Billet', telechargement: '⬇ Téléchargement', abonnement: '⭐ Abonnement Premium', soutien: '♥ Soutien', depot: '📤 Frais de dépôt', don: '💝 Don aux développeurs' };
 const OPERATEURS = { mpesa: 'M-Pesa', orange_money: 'Orange Money', airtel_money: 'Airtel Money' };
 function detailPaiement(x) {
   return [TYPES_PAIEMENT[x.type] || x.type,
@@ -351,6 +351,7 @@ const routes = {
   recruteur: vueRecruteur,
   abonnement: vueAbonnement,
   partenaires: vuePartenaires,
+  soutenir: vueSoutenir,
   chants: vueChants
 };
 
@@ -2570,7 +2571,7 @@ async function vueProfil() {
       <a href="#/recruteur">Espace recruteur <span class="doux petit">· trouver des candidats</span></a>
       ${estAdmin() ? '<a href="#/admin"><span>Administration <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
       ${estModerateur() ? '<a href="#/moderation"><span>🛡 Administration B <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
-      <a href="#/formules">Mes formules <span class="doux petit">· dossier et recruteur</span></a>
+      ${MODE_PLAY ? '' : '<a href="#/soutenir">💝 Soutenir les développeurs <span class="doux petit">· don volontaire</span></a>'}
       <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
       <a href="#/candidatures">Mes candidatures <span class="doux petit">· dossiers envoyés et reçus</span></a>
       <a href="#/paiements">Mes paiements <span class="doux petit">· demandes Mobile Money</span></a>
@@ -4228,20 +4229,16 @@ async function vueAbonnement() {
         <button class="btn petit" data-formule="${k}">${abo ? 'Prolonger' : 'S\'abonner'}</button>
       </div>`;
     }).join('')}
-    <h2>Dossier professionnel et recrutement</h2>
+    <h2>Dossier professionnel et recrutement · gratuit</h2>
     <div class="grille-formules">
       <div class="carte formule">
         <h3>💼 Je cherche un emploi</h3>
-        <p class="doux petit">Votre dossier (CV, photos, compétences) est en « Moi uniquement » par défaut. Rendez-le visible :</p>
-        <div class="ligne-prix"><span>Par les recruteurs</span><b>${fc(prixPro('dossier_recruteurs_trimestre'))} / 3 mois · ${fc(prixPro('dossier_recruteurs_annee'))} / an</b></div>
-        <div class="ligne-prix"><span>Par tout le monde</span><b>${fc(prixPro('dossier_public_trimestre'))} / trimestre · ${fc(prixPro('dossier_public_annee'))} / an</b></div>
+        <p class="doux petit">Votre dossier (CV, photos, compétences) est visible gratuitement par tous les membres et vous fait apparaître dans le Carnet de références.</p>
         <a class="btn secondaire plein" href="#/pro" style="margin-top:10px">Mon dossier professionnel</a>
       </div>
       <div class="carte formule">
         <h3>🔎 Je recrute</h3>
-        <p class="doux petit">Consultez les dossiers des candidats et contactez-les par message (recruteur validé par l'administrateur) :</p>
-        <div class="ligne-prix"><span>1 semaine</span><b>${fc(prixPro('recruteur_semaine'))}</b></div>
-        <div class="ligne-prix"><span>1 mois</span><b>${fc(prixPro('recruteur_mois'))}</b></div>
+        <p class="doux petit">Une fois validé par l'administrateur, consultez gratuitement les dossiers des candidats et contactez-les par message.</p>
         <a class="btn secondaire plein" href="#/recruteur" style="margin-top:10px">Espace recruteur</a>
       </div>
     </div>
@@ -6062,24 +6059,12 @@ async function postuler(a) {
   if (!a) return;
   const uid = etat.session.user.id;
   const quoi = a.categorie === 'appel_offres' ? 'répondre à cet appel d\'offres' : 'postuler à cette offre d\'emploi';
-  const [{ data: pp }, f] = await Promise.all([sb.from('profils_pro').select('profil_id').eq('profil_id', uid).maybeSingle(), mesFormules()]);
+  const { data: pp } = await sb.from('profils_pro').select('profil_id').eq('profil_id', uid).maybeSingle();
   if (!pp) {
     ouvrirModale(`<h2 style="margin-top:0">📄 Créez d'abord votre dossier</h2>
       <p>Pour ${quoi}, vous envoyez votre dossier professionnel : CV, expériences, compétences et photos. Vous n'en avez pas encore.</p>
       <a class="btn plein" href="#/pro" data-fermer>Créer mon dossier</a>
       <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Plus tard</button>`);
-    return;
-  }
-  if (!f.dossierPublic && !f.dossierRecruteurs) {
-    const enAttente = f.demandes.some((d) => FORMULES_PRO[d.formule]?.genre.startsWith('dossier'));
-    ouvrirModale(`<h2 style="margin-top:0">🔓 Activez votre dossier</h2>
-      <p>Votre dossier est prêt, mais il n'est pas encore activé. Pour ${quoi}, activez une formule de visibilité (soutien aux concepteurs) :</p>
-      <div class="ligne-prix"><span>Visible par les recruteurs</span><b>${fc(prixPro('dossier_recruteurs_trimestre'))} / 3 mois · ${fc(prixPro('dossier_recruteurs_annee'))} / an</b></div>
-      <div class="ligne-prix"><span>Visible par tout le monde</span><b>${fc(prixPro('dossier_public_trimestre'))} / 3 mois · ${fc(prixPro('dossier_public_annee'))} / an</b></div>
-      <p class="doux petit">Pendant toute la durée de la formule, vous pourrez envoyer votre dossier à toutes les annonces de l'espace Affaires.</p>
-      ${enAttente ? '<div class="badge en_attente">Demande envoyée · en attente de paiement</div><p class="doux petit">Dès que l\'administrateur aura reçu votre paiement, vous pourrez envoyer votre dossier.</p>' : '<button class="btn plein" id="activer-dossier">Activer mon dossier</button>'}
-      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Plus tard</button>`);
-    $('#activer-dossier')?.addEventListener('click', () => modaleFormule(['dossier_recruteurs', 'dossier_public'], 'Activer mon dossier'));
     return;
   }
   ouvrirModale(`<h2 style="margin-top:0">📨 Envoyer mon dossier</h2>
@@ -6143,6 +6128,64 @@ async function vueCandidatures(param) {
       if (e2) return erreur(e2);
       toast('Candidature retirée.'); vueCandidatures(param);
     }
+  };
+}
+
+// ---------- Don volontaire aux développeurs ----------
+const MONTANTS_DON = { USD: [1, 5, 10, 20], CDF: [2000, 10000, 25000, 50000] };
+async function vueSoutenir() {
+  if (MODE_PLAY) { location.replace('#/profil'); return achatIndisponible(); }
+  let devise = 'USD', valeur = 5;
+  vue.innerHTML = `
+    <div class="carte don-tete">
+      <div class="don-coeur">💝</div>
+      <h1 style="margin:4px 0">Soutenir les développeurs</h1>
+      <p class="doux">MongongoWay est gratuite pour tous les croyants. Votre don, libre et volontaire, aide à payer l'hébergement, les serveurs et le développement de nouvelles fonctions.</p>
+      <p class="doux petit" style="margin:0">Une idée de Danny Mulumba Tshiamalenge · conçue par l'Ingénieur Van MUFWAR</p>
+    </div>
+    <div class="carte">
+      <label>Monnaie</label>
+      <div class="operateurs" style="grid-template-columns:1fr 1fr">
+        <label><input type="radio" name="devise-don" value="USD" checked><span>Dollars ($)</span></label>
+        <label><input type="radio" name="devise-don" value="CDF"><span>Francs congolais (FC)</span></label>
+      </div>
+      <label>Montant</label>
+      <div class="operateurs" id="montants-don" style="grid-template-columns:repeat(4,1fr)"></div>
+      <input id="don-libre" type="number" min="1" step="1" placeholder="Autre montant" style="margin-top:8px">
+      <label for="don-mot">Un mot pour les développeurs (facultatif)</label>
+      <input id="don-mot" maxlength="300" placeholder="Ex. Que Dieu bénisse votre travail !">
+      <label>Payer avec</label>
+      <div class="operateurs">
+        <label><input type="radio" name="op" value="mpesa" checked><span>M-Pesa</span></label>
+        <label><input type="radio" name="op" value="orange_money"><span>Orange Money</span></label>
+        <label><input type="radio" name="op" value="airtel_money"><span>Airtel Money</span></label>
+      </div>
+      <label for="tel-don-dev">Numéro Mobile Money</label>
+      <input id="tel-don-dev" type="tel" inputmode="tel" value="${esc((etat.profil?.telephone || '').startsWith('+243') ? etat.profil.telephone.replace('+243', '0') : '')}" placeholder="Ex. 0812345678">
+      ${NOTE_PAIEMENT}
+      <button class="btn plein" id="envoyer-don-dev">Faire un don</button>
+    </div>
+    <p class="doux petit" style="text-align:center">Le don est entièrement libre : l'application reste gratuite pour tous, que vous donniez ou non. Merci ! 🙏</p>`;
+  const dessinerMontants = () => {
+    $('#montants-don').innerHTML = MONTANTS_DON[devise].map((v) => `<label><input type="radio" name="mt-don" value="${v}" ${v === valeur ? 'checked' : ''}><span>${montant(v, devise).replace(',00', '')}</span></label>`).join('');
+    $$('input[name=mt-don]').forEach((r) => r.onchange = () => { $('#don-libre').value = ''; maj(); });
+  };
+  const maj = () => {
+    const libre = Number($('#don-libre').value);
+    valeur = libre > 0 ? libre : Number($('input[name=mt-don]:checked')?.value || 0);
+    $('#envoyer-don-dev').textContent = valeur > 0 ? `Faire un don de ${montant(valeur, devise).replace(',00', '')}` : 'Faire un don';
+  };
+  $$('input[name=devise-don]').forEach((r) => r.onchange = () => { devise = r.value; valeur = MONTANTS_DON[devise][1]; $('#don-libre').value = ''; $('#don-libre').placeholder = devise === 'USD' ? 'Autre montant (1 $ minimum)' : 'Autre montant (1 000 FC minimum)'; dessinerMontants(); maj(); });
+  $('#don-libre').placeholder = 'Autre montant (1 $ minimum)';
+  $('#don-libre').oninput = () => { if ($('#don-libre').value) $$('input[name=mt-don]').forEach((r) => r.checked = false); maj(); };
+  dessinerMontants(); maj();
+  $('#envoyer-don-dev').onclick = async () => {
+    const mini = devise === 'USD' ? 1 : 1000;
+    if (!(valeur >= mini)) return toast(`Le don minimum est de ${montant(mini, devise).replace(',00', '')}.`, true);
+    const ok = await demanderPaiement({ p_type: 'don', p_montant: valeur, p_formule: devise, p_message: $('#don-mot').value.trim() || null }, $('#envoyer-don-dev'), '#tel-don-dev');
+    if (ok) vue.innerHTML = `<div class="carte don-tete"><div class="don-coeur">🙏</div><h1 style="margin:4px 0">Merci pour votre don !</h1>
+      <p class="doux">Votre demande de don de <b>${montant(valeur, devise).replace(',00', '')}</b> est envoyée. L'administrateur vous appellera au numéro indiqué pour l'encaisser par Mobile Money. Que Dieu vous bénisse !</p>
+      <div class="boutons" style="justify-content:center"><a class="btn petit" href="#/paiements">Suivre ma demande</a><a class="btn secondaire petit" href="#/accueil">Accueil</a></div></div>`;
   };
 }
 
@@ -6834,9 +6877,9 @@ const TYPES_POSTE = ['Temps plein', 'Temps partiel', 'Stage', 'Mission', 'Béné
 const NIVEAUX_COMP = { debutant: 'Débutant', intermediaire: 'Intermédiaire', confirme: 'Confirmé' };
 const NIVEAUX_LANGUE = { notions: 'Notions', courant: 'Courant', maternelle: 'Langue maternelle' };
 const VISIBILITES = {
-  cache: ['Moi uniquement', 'Gratuit · personne d\'autre que vous ne voit votre dossier.'],
-  recruteurs: ['Recruteurs', 'Soutien aux concepteurs : 4 875 FC pour 3 mois ou 12 000 FC pour 1 an. Les recruteurs validés voient votre dossier.'],
-  membres: ['Tout le monde', 'Soutien aux concepteurs : 8 315 FC par trimestre ou 21 160 FC pour 1 an. Tous les membres et les recruteurs voient votre dossier.']
+  membres: ['Tout le monde', 'Gratuit · tous les membres et les recruteurs voient votre dossier, et vous apparaissez dans le Carnet de références.'],
+  recruteurs: ['Recruteurs seulement', 'Gratuit · seuls les recruteurs validés voient votre dossier.'],
+  cache: ['Moi uniquement', 'Personne d\'autre que vous ne voit votre dossier ; vous n\'apparaissez pas dans le Carnet.']
 };
 // ---------- Formules : visibilité du dossier et accès recruteur (soutien aux concepteurs, en francs congolais) ----------
 const FORMULES_PRO = {
@@ -6887,27 +6930,12 @@ async function vueFormules() {
     : a.statut === 'annule' ? '<span class="badge refuse">Annulée</span>' : `<span class="badge">Terminée le ${dateCourte(a.fin)}</span>`;
   vue.innerHTML = `
     <h1>Mes formules</h1>
-    <p class="doux">Soutien aux concepteurs pour rendre votre dossier professionnel visible, ou pour consulter les dossiers en tant que recruteur.</p>
-    <div class="grille-formules">
-      <div class="carte formule">
-        <h3>💼 Mon dossier</h3>
-        <p class="petit">Visibilité actuelle : <b>${f.dossierPublic ? `Tout le monde, jusqu'au ${dateCourte(f.dossierPublic)}` : f.dossierRecruteurs ? `Recruteurs, jusqu'au ${dateCourte(f.dossierRecruteurs)}` : 'Moi uniquement'}</b></p>
-        <ul class="petit doux"><li>Recruteurs : ${fc(prixPro('dossier_recruteurs_trimestre'))} / 3 mois · ${fc(prixPro('dossier_recruteurs_annee'))} / an</li><li>Tout le monde : ${fc(prixPro('dossier_public_trimestre'))} / trimestre · ${fc(prixPro('dossier_public_annee'))} / an</li></ul>
-        <button class="btn plein" id="f-dossier">${f.dossierPublic || f.dossierRecruteurs ? 'Prolonger ou changer' : 'Rendre mon dossier visible'}</button>
-      </div>
-      <div class="carte formule">
-        <h3>🔎 Accès recruteur</h3>
-        <p class="petit">Accès aux dossiers : <b>${f.recruteur ? `actif jusqu'au ${dateCourte(f.recruteur)}` : 'inactif'}</b></p>
-        <ul class="petit doux"><li>${fc(prixPro('recruteur_semaine'))} / semaine</li><li>${fc(prixPro('recruteur_mois'))} / mois</li><li>Il faut aussi être recruteur validé par l'administrateur.</li></ul>
-        <button class="btn plein" id="f-recruteur">${f.recruteur ? 'Prolonger' : 'Activer l\'accès recruteur'}</button>
-      </div>
-    </div>
-    <p class="doux petit">À l'échéance, un dossier repasse automatiquement en « Moi uniquement ». Un rappel est envoyé 10 jours avant (2 jours avant pour l'accès d'une semaine).</p>
+    <div class="carte"><h3 style="margin-top:0">🎉 Tout est gratuit désormais</h3>
+      <p>Votre dossier professionnel est visible par tous les membres, et l'accès recruteur est ouvert aux recruteurs validés, <b>sans formule à payer</b>.</p>
+      <div class="boutons"><a class="btn petit" href="#/pro">Mon dossier professionnel</a>${MODE_PLAY ? '' : '<a class="btn secondaire petit" href="#/soutenir">💝 Soutenir les développeurs</a>'}</div></div>
     <h2>Historique</h2>
     <div class="liste liste-simple">${f.liste.map((a) => `<div class="ligne-formule"><div><b>${esc(FORMULES_PRO[a.formule]?.libelle || a.formule)} · ${FORMULES_PRO[a.formule]?.duree || ''}</b><div class="doux petit">${fc(a.montant)} · demandée le ${dateCourte(a.cree_le)}</div></div>
       <div class="droite-formule">${etatLigne(a)}${a.statut === 'demande' ? `<button class="lien-bouton petit" data-annuler-formule="${a.id}">Annuler</button>` : ''}</div></div>`).join('') || '<div class="vide petit">Aucune formule pour le moment.</div>'}</div>`;
-  $('#f-dossier').onclick = () => modaleFormule(['dossier_recruteurs', 'dossier_public'], 'Visibilité de mon dossier');
-  $('#f-recruteur').onclick = () => modaleFormule(['recruteur'], 'Accès recruteur');
   $$('[data-annuler-formule]').forEach((b) => b.onclick = async () => {
     const { error } = await sb.from('abonnements_pro').update({ statut: 'annule' }).eq('id', b.dataset.annulerFormule);
     if (error) return erreur(error);
@@ -6945,7 +6973,7 @@ async function vuePro() {
     sb.from('recommandations').select('*, profils!auteur_id(nom_complet)').eq('profil_id', uid).order('cree_le', { ascending: false })
   ]);
   const { data: acts } = await sb.from('activites_pro').select('*').eq('profil_id', uid).order('ordre').order('cree_le');
-  const p = pp || { visibilite: 'cache', disponibilite: 'disponible', types_poste: [] };
+  const p = pp || { visibilite: 'membres', disponibilite: 'disponible', types_poste: [] };
   const photo = await urlFichierPro(p.photo_path);
   const [formules, { data: galeriePro }] = await Promise.all([mesFormules(), sb.from('photos_profil_pro').select('*').eq('profil_id', uid).order('ordre').order('cree_le')]);
   const urlsGalerie = {};
@@ -6953,7 +6981,7 @@ async function vuePro() {
     const { data: liens } = await sb.storage.from('profils-pro').createSignedUrls(galeriePro.map((g) => g.chemin), 3600);
     (liens || []).forEach((l, i) => { urlsGalerie[galeriePro[i].id] = l?.signedUrl; });
   }
-  const visibiliteActuelle = formules.dossierPublic ? `Tout le monde, jusqu'au ${dateCourte(formules.dossierPublic)}` : formules.dossierRecruteurs ? `Recruteurs, jusqu'au ${dateCourte(formules.dossierRecruteurs)}` : 'Moi uniquement';
+  const visibiliteActuelle = (VISIBILITES[p?.visibilite || 'membres'] || VISIBILITES.membres)[0];
   const ligneListe = (txt, sous, attrs) => `<div class="pro-ligne"><div style="flex:1;min-width:0"><b>${txt}</b>${sous ? `<div class="doux petit">${sous}</div>` : ''}</div>
       <button class="lien-bouton" ${attrs}-modif title="Modifier">✎</button><button class="lien-bouton" ${attrs}-suppr title="Supprimer" style="color:var(--rouge)">🗑</button></div>`;
 
@@ -6987,9 +7015,9 @@ async function vuePro() {
       <input id="pro-site" maxlength="200" value="${esc(p.lien_site || '')}" placeholder="Site ou portfolio" style="margin-top:8px">
       <input id="pro-youtube" maxlength="200" value="${esc(p.lien_youtube || '')}" placeholder="YouTube" style="margin-top:8px">
       <label>Qui peut voir mon dossier ?</label>
-      <div class="bandeau-info petit">👁 Aujourd'hui : <b>${visibiliteActuelle}</b>${formules.demandes.length ? ' · demande de formule en attente de paiement' : ''} · <a href="#/formules">Mes formules</a></div>
+      <div class="bandeau-info petit">👁 Aujourd'hui : <b>${visibiliteActuelle}</b> · gratuit</div>
       <div class="choix-visibilite">${Object.entries(VISIBILITES).map(([k, [t, d]]) => `
-        <label class="option-radio"><input type="radio" name="visi" value="${k}" ${p.visibilite === k ? 'checked' : ''}><span><b>${t}</b><span class="doux petit">${d}</span></span></label>`).join('')}</div>
+        <label class="option-radio"><input type="radio" name="visi" value="${k}" ${(p.visibilite || 'membres') === k ? 'checked' : ''}><span><b>${t}</b><span class="doux petit">${d}</span></span></label>`).join('')}</div>
       <button class="btn plein" type="submit" style="margin-top:14px">${pp ? 'Enregistrer' : 'Créer mon profil professionnel'}</button>
     </form>
 
@@ -6997,7 +7025,7 @@ async function vuePro() {
       ${pp ? '' : '<p class="doux petit" style="text-align:center">Enregistrez d\'abord la présentation ci-dessus pour ajouter votre parcours.</p>'}
       <div class="carte" id="bloc-activites">
         <div class="titre-section"><h3>Mes activités et lieux d'exercice</h3><button class="btn petit secondaire" data-ajout="activite" ${(acts || []).length >= 10 ? 'disabled' : ''}>+ Ajouter</button></div>
-        <p class="doux petit" style="margin-top:0">Ce que vous faites (couturier, maçon, comptable…) et où vous l'exercez. ${formules.dossierPublic || formules.dossierRecruteurs ? 'Vous apparaissez dans le <a href="#/affaires/carnet">carnet de références</a> de l\'espace Affaires.' : 'Pour apparaître dans le <a href="#/affaires/carnet">carnet de références</a>, activez votre dossier (<a href="#/formules">formule</a>).'}</p>
+        <p class="doux petit" style="margin-top:0">Ce que vous faites (couturier, maçon, comptable…) et où vous l'exercez. ${(p.visibilite || 'membres') !== 'cache' ? 'Vous apparaissez dans le <a href="#/affaires/carnet">carnet de références</a> de l\'espace Affaires.' : 'Votre dossier est en « Moi uniquement » : choisissez « Tout le monde » ci-dessous pour apparaître dans le <a href="#/affaires/carnet">carnet de références</a>.'}</p>
         ${(acts || []).map((x) => ligneListe('🛠 ' + esc(x.activite), lieuActivite(x) + (x.details ? ' · ' + esc(x.details) : '') + miniPhotos(x.photos), `data-act="${x.id}" data-a`)).join('') || '<p class="doux petit">Aucune activité pour le moment.</p>'}
       </div>
       <div class="carte">
@@ -7059,17 +7087,13 @@ async function vuePro() {
       disponibilite: $('#pro-dispo').value, types_poste: $$('[name=types]:checked').map((x) => x.value),
       resume: $('#pro-resume').value.trim() || null, permis: $('#pro-permis').value.trim() || null,
       lien_linkedin: $('#pro-linkedin').value.trim() || null, lien_site: $('#pro-site').value.trim() || null, lien_youtube: $('#pro-youtube').value.trim() || null,
-      visibilite: ($('[name=visi]:checked') || {}).value || 'cache'
+      visibilite: ($('[name=visi]:checked') || {}).value || 'membres'
     };
-    // Un niveau payant sans formule en cours : on propose la formule
-    const voulu = donnees.visibilite;
-    const couvert = voulu === 'cache' || (voulu === 'membres' ? !!formules.dossierPublic : !!(formules.dossierRecruteurs || formules.dossierPublic));
     const { error } = await sb.from('profils_pro').upsert(donnees, { onConflict: 'profil_id' });
     b.disabled = false;
     if (error) return erreur(error);
     toast(pp ? 'Profil enregistré.' : 'Profil professionnel créé. Ajoutez maintenant votre parcours.');
     await vuePro();
-    if (!couvert) modaleFormule(voulu === 'membres' ? ['dossier_public'] : ['dossier_recruteurs', 'dossier_public'], voulu === 'membres' ? 'Dossier visible par tout le monde' : 'Dossier visible par les recruteurs');
   };
   // Photo
   $('#pro-photo').onchange = async (e) => {
@@ -7397,23 +7421,7 @@ async function vueRecruteur() {
   chargement();
   const demande = await monStatutRecruteur();
   if (estAdmin()) return rechercheCandidats(demande);
-  if (demande?.statut === 'valide') {
-    const f = await mesFormules();
-    if (f.recruteur) {
-      await rechercheCandidats(demande);
-      vue.insertAdjacentHTML('afterbegin', `<div class="bandeau-info petit">🔎 Accès recruteur actif jusqu'au <b>${dateCourte(f.recruteur)}</b> · <a href="#/formules">Prolonger</a></div>`);
-      return;
-    }
-    vue.innerHTML = `<h1>Espace recruteur</h1>
-      <div class="carte"><h3 style="margin-top:0">✓ Vous êtes recruteur validé</h3>
-        <p>Pour consulter les dossiers des candidats, activez votre accès recruteur (soutien aux concepteurs) :</p>
-        <ul class="petit"><li><b>${fc(prixPro('recruteur_semaine'))}</b> pour une semaine</li><li><b>${fc(prixPro('recruteur_mois'))}</b> pour un mois</li></ul>
-        ${f.demandes.some((d) => FORMULES_PRO[d.formule]?.genre === 'recruteur') ? '<div class="badge en_attente">Demande envoyée · en attente de paiement</div>' : '<button class="btn plein" id="activer-acces">Activer mon accès</button>'}
-        <p class="doux petit">Un rappel vous est envoyé avant l'échéance (2 jours avant pour une semaine, 10 jours avant pour un mois).</p>
-      </div>`;
-    $('#activer-acces')?.addEventListener('click', () => modaleFormule(['recruteur'], 'Accès recruteur'));
-    return;
-  }
+  if (demande?.statut === 'valide') return rechercheCandidats(demande);   // accès gratuit pour les recruteurs validés
   if (demande?.statut === 'en_attente') {
     vue.innerHTML = `<h1>Espace recruteur</h1>
       <div class="carte"><h3 style="margin-top:0">⏳ Demande en cours de validation</h3>

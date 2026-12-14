@@ -1390,3 +1390,7 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 /* Affaires : boutons Publier · Mes annonces · Carnet */
 .boutons-affaires { display: flex; flex-wrap: wrap; gap: 8px; }
 .boutons-affaires .btn { white-space: nowrap; }
+
+/* Don volontaire aux développeurs */
+.don-tete { text-align: center; }
+.don-coeur { font-size: 44px; line-height: 1; }
