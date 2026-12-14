@@ -1394,3 +1394,10 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 /* Don volontaire aux développeurs */
 .don-tete { text-align: center; }
 .don-coeur { font-size: 44px; line-height: 1; }
+
+/* Playlists personnelles */
+.ligne-playlist { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 10px; background: none; border: 0; border-bottom: 1px solid var(--ligne); color: inherit; text-align: left; text-decoration: none; cursor: pointer; font: inherit; }
+.ligne-playlist .pl-ico { font-size: 22px; } .ligne-playlist .pl-nom { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.ligne-playlist .pl-etat { color: var(--or); font-weight: 600; } .ligne-playlist.dedans { opacity: .7; cursor: default; }
+.pl-ordre { display: flex; gap: 2px; margin-right: 4px; } .pl-ordre .lien-bouton { padding: 4px 6px; font-size: 13px; }
+.pl-ordre .lien-bouton:disabled { opacity: .25; }

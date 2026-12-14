@@ -352,6 +352,8 @@ const routes = {
   abonnement: vueAbonnement,
   partenaires: vuePartenaires,
   soutenir: vueSoutenir,
+  playlists: vuePlaylists,
+  playlist: vuePlaylist,
   chants: vueChants
 };
 
@@ -403,7 +405,7 @@ async function router() {
   $('#btn-messages')?.classList.toggle('cache', !connecte);
   if (!connecte && nom !== 'connexion') { location.hash = '#/connexion'; return; }
   if (connecte && nom === 'connexion') { location.hash = '#/accueil'; return; }
-  const SECTION_MUSIQUE = ['musique', 'artiste', 'deposer', 'titre', 'a', 'album', 'soutien', 'chants'];
+  const SECTION_MUSIQUE = ['musique', 'artiste', 'deposer', 'titre', 'a', 'album', 'soutien', 'chants', 'playlists', 'playlist'];
   $$('#nav a').forEach((a) => a.classList.toggle('actif', a.dataset.route === nom
     || (['fil', 'direct', 'directs'].includes(nom) && a.dataset.route === 'accueil')
     || (SECTION_MUSIQUE.includes(nom) && a.dataset.route === 'musique')
@@ -411,8 +413,8 @@ async function router() {
   // Sous-onglets de la section Musique : Musique | Artiste
   const om = $('#onglets-musique');
   if (om) {
-    om.classList.toggle('cache', !['musique', 'artiste', 'deposer', 'soutien'].includes(nom));
-    om.querySelectorAll('a').forEach((x) => x.classList.toggle('actif', x.dataset.o === (['musique', 'soutien'].includes(nom) ? nom : 'artiste')));
+    om.classList.toggle('cache', !['musique', 'artiste', 'deposer', 'soutien', 'playlists', 'playlist'].includes(nom));
+    om.querySelectorAll('a').forEach((x) => x.classList.toggle('actif', x.dataset.o === (['musique', 'soutien'].includes(nom) ? nom : ['playlists', 'playlist'].includes(nom) ? 'playlists' : 'artiste')));
   }
   $('#btn-messages')?.classList.toggle('actif', nom === 'messages');
   clearInterval(minuterieConversation);
@@ -910,6 +912,119 @@ function brancherLignes(racine) {
 }
 
 // =========================================================
+// PLAYLISTS PERSONNELLES : artistes offerts (Theway-musique) pour tous, autres artistes pour les abonnés Premium
+// =========================================================
+const ajoutableEnPlaylist = (t) => estAbonne() || artisteGratuit(t?.artistes?.id || t?.artiste_id);
+const nomsOfferts = () => 'Theway-musique';
+async function ajouterAPlaylist(t) {
+  if (!ajoutableEnPlaylist(t)) {
+    return ouvrirModale(`<h2 style="margin-top:0">🎶 Réservé aux abonnés Premium</h2>
+      <p>Les chansons de <b>${esc(nomsOfferts())}</b> s'ajoutent librement à vos playlists.</p>
+      <p>Pour ajouter des chansons d'autres artistes comme <b>${esc(t.artistes?.nom_scene || 'cet artiste')}</b>, il faut l'abonnement Premium.</p>
+      ${MODE_PLAY ? '' : '<a class="btn plein" href="#/abonnement" data-fermer>⭐ Voir l\'abonnement Premium</a>'}
+      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Fermer</button>`);
+  }
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const [{ data: listes }, { data: deja }] = await Promise.all([
+    sb.from('playlists').select('id, nom, playlist_titres(count)').order('modifie_le', { ascending: false }),
+    sb.from('playlist_titres').select('playlist_id').eq('titre_id', t.id)]);
+  const dedans = new Set((deja || []).map((x) => x.playlist_id));
+  ouvrirModale(`<h2 style="margin-top:0">➕ Ajouter « ${esc(t.titre)} »</h2>
+    <div class="liste liste-simple" id="choix-playlists">${(listes || []).map((l) => `<button class="ligne-playlist ${dedans.has(l.id) ? 'dedans' : ''}" data-pl="${l.id}">
+        <span class="pl-ico">🎶</span><span class="pl-nom"><b>${esc(l.nom)}</b><small class="doux">${l.playlist_titres?.[0]?.count || 0} chanson(s)</small></span>
+        <span class="pl-etat">${dedans.has(l.id) ? '✓ ajoutée' : '＋'}</span></button>`).join('') || '<p class="doux">Vous n\'avez pas encore de playlist.</p>'}</div>
+    <div style="display:flex;gap:8px;margin-top:10px"><input id="nouvelle-pl" maxlength="60" placeholder="Nom d'une nouvelle playlist" style="flex:1"><button class="btn petit" id="creer-pl">Créer</button></div>
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
+  const ajouter = async (plId) => {
+    const { count } = await sb.from('playlist_titres').select('titre_id', { count: 'exact', head: true }).eq('playlist_id', plId);
+    const { error } = await sb.from('playlist_titres').insert({ playlist_id: plId, titre_id: t.id, position: count || 0 });
+    if (error && !/duplicate|unique/i.test(error.message)) return erreur(error);
+    toast('🎶 Ajoutée à la playlist.');
+    ajouterAPlaylist(t);
+  };
+  $('#choix-playlists').onclick = (e) => { const b = e.target.closest('[data-pl]'); if (b && !b.classList.contains('dedans')) ajouter(b.dataset.pl); };
+  $('#creer-pl').onclick = async () => {
+    const nom = $('#nouvelle-pl').value.trim(); if (!nom) return toast('Donnez un nom à la playlist.', true);
+    const { data, error } = await sb.from('playlists').insert({ nom }).select('id').single();
+    if (error) return erreur(error);
+    ajouter(data.id);
+  };
+}
+async function vuePlaylists() {
+  chargement();
+  const { data, error } = await sb.from('playlists').select('id, nom, modifie_le, playlist_titres(count)').order('modifie_le', { ascending: false });
+  if (error) throw error;
+  vue.innerHTML = `
+    <h1>🎶 Mes playlists</h1>
+    <p class="doux petit">Les chansons de <b>Theway-musique</b> s'ajoutent librement à vos playlists. ${estAbonne() ? 'Vous êtes abonné Premium : vous pouvez aussi ajouter les chansons des autres artistes.' : `Les chansons des autres artistes sont réservées aux abonnés Premium${MODE_PLAY ? '' : ' (<a href="#/abonnement">s\'abonner</a>)'}.`}</p>
+    <div style="display:flex;gap:8px;margin:12px 0"><input id="nom-pl" maxlength="60" placeholder="Nom de la nouvelle playlist (ex. Louange du matin)" style="flex:1"><button class="btn petit" id="creer-pl">＋ Créer</button></div>
+    <div class="liste liste-simple">${(data || []).map((l) => `<a class="ligne-playlist" href="#/playlist/${l.id}"><span class="pl-ico">🎶</span>
+        <span class="pl-nom"><b>${esc(l.nom)}</b><small class="doux">${l.playlist_titres?.[0]?.count || 0} chanson(s)</small></span><span class="pl-etat">›</span></a>`).join('')
+      || '<div class="vide"><span class="grand">🎶</span>Aucune playlist pour le moment.<br><span class="petit">Créez-en une, puis ajoutez des chansons depuis leur page avec « ➕ Ajouter à une playlist ».</span></div>'}</div>`;
+  $('#creer-pl').onclick = async () => {
+    const nom = $('#nom-pl').value.trim(); if (!nom) return toast('Donnez un nom à la playlist.', true);
+    const { data: n, error: e } = await sb.from('playlists').insert({ nom }).select('id').single();
+    if (e) return erreur(e);
+    location.hash = '#/playlist/' + n.id;
+  };
+}
+async function vuePlaylist(id) {
+  chargement();
+  const [{ data: pl, error }, { data: lignes }] = await Promise.all([
+    sb.from('playlists').select('*').eq('id', id).maybeSingle(),
+    sb.from('playlist_titres').select('titre_id, position, ajoute_le, titres(*, artistes(id, nom_scene))').eq('playlist_id', id).order('position').order('ajoute_le')]);
+  if (error) throw error;
+  if (!pl) { vue.innerHTML = '<div class="vide"><span class="grand">🎶</span>Playlist introuvable.<br><a href="#/playlists">← Mes playlists</a></div>'; return; }
+  const titres = (lignes || []).map((x) => x.titres).filter((t) => t && t.statut === 'publie');
+  vue.innerHTML = `
+    <p style="margin:0 0 6px"><a href="#/playlists">← Mes playlists</a></p>
+    <h1 style="margin:0 0 4px">🎶 ${esc(pl.nom)}</h1>
+    <p class="doux petit" style="margin:0 0 12px">${titres.length} chanson${titres.length > 1 ? 's' : ''}</p>
+    <div class="boutons" style="margin-bottom:12px">
+      <button class="btn petit" id="pl-ecouter" ${titres.length ? '' : 'disabled'}>▶ Écouter</button>
+      <button class="btn secondaire petit" id="pl-hasard" ${titres.length ? '' : 'disabled'}>🔀 Aléatoire</button>
+      <button class="btn secondaire petit" id="pl-renommer">✏ Renommer</button>
+      <button class="btn danger petit" id="pl-suppr">🗑</button>
+    </div>
+    <div id="liste-pl" class="liste">${titres.map((t, i) => ligneTitre(t).replace('<button class="lt-play"', `<span class="pl-ordre"><button class="lien-bouton" data-monter="${i}" ${i ? '' : 'disabled'} aria-label="Monter">▲</button><button class="lien-bouton" data-descendre="${i}" ${i < titres.length - 1 ? '' : 'disabled'} aria-label="Descendre">▼</button><button class="lien-bouton" data-retirer="${t.id}" aria-label="Retirer" style="color:var(--rouge)">✕</button></span><button class="lt-play"`)).join('')
+      || '<div class="vide"><span class="grand">🎶</span>Cette playlist est vide.<br><span class="petit">Ouvrez une chanson et touchez « ➕ Ajouter à une playlist ».</span></div>'}</div>`;
+  etat.file = titres;
+  brancherLignes($('#liste-pl'));
+  $('#liste-pl').addEventListener('click', async (e) => {
+    const m = e.target.closest('[data-monter]'), d = e.target.closest('[data-descendre]'), r = e.target.closest('[data-retirer]');
+    if (!m && !d && !r) return;
+    e.stopPropagation();
+    if (r) {
+      const { error: er } = await sb.from('playlist_titres').delete().eq('playlist_id', id).eq('titre_id', r.dataset.retirer);
+      if (er) return erreur(er); toast('Chanson retirée.'); return vuePlaylist(id);
+    }
+    const i = Number((m || d).dataset[m ? 'monter' : 'descendre']), j = m ? i - 1 : i + 1;
+    const ordre = titres.map((t) => t.id); [ordre[i], ordre[j]] = [ordre[j], ordre[i]];
+    await Promise.all(ordre.map((tid, k) => sb.from('playlist_titres').update({ position: k }).eq('playlist_id', id).eq('titre_id', tid)));
+    vuePlaylist(id);
+  }, true);
+  $('#pl-ecouter').onclick = () => { etat.file = titres; jouer(titres[0]); };
+  $('#pl-hasard').onclick = () => { etat.file = melanger(titres.slice()); jouer(etat.file[0]); };
+  $('#pl-renommer').onclick = () => {
+    ouvrirModale(`<h2 style="margin-top:0">✏ Renommer la playlist</h2><input id="pl-nom" maxlength="60" value="${esc(pl.nom)}">
+      <div class="actions-modale"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn" id="pl-ok">Enregistrer</button></div>`);
+    $('#pl-ok').onclick = async () => {
+      const nom = $('#pl-nom').value.trim(); if (!nom) return toast('Donnez un nom.', true);
+      const { error: en } = await sb.from('playlists').update({ nom, modifie_le: new Date().toISOString() }).eq('id', id);
+      if (en) return erreur(en); fermerModale(); vuePlaylist(id);
+    };
+  };
+  $('#pl-suppr').onclick = () => {
+    ouvrirModale(`<h2 style="margin-top:0">🗑 Supprimer « ${esc(pl.nom)} » ?</h2><p>La playlist sera supprimée définitivement. Les chansons, elles, restent dans MongongoWay.</p>
+      <div class="actions-modale"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn danger" id="pl-ok-suppr">Supprimer</button></div>`);
+    $('#pl-ok-suppr').onclick = async () => {
+      const { error: es } = await sb.from('playlists').delete().eq('id', id);
+      if (es) return erreur(es); fermerModale(); toast('Playlist supprimée.'); location.hash = '#/playlists';
+    };
+  };
+}
+
+// =========================================================
 // DÉPÔT EN AUDIO : CRÉATION D'UNE VIDÉO (pochette + titre + artiste)
 // =========================================================
 const URL_MEDIABUNNY = 'https://cdn.jsdelivr.net/npm/mediabunny@1.61.3/+esm';
@@ -1353,6 +1468,7 @@ async function vueTitre(id) {
         <button class="btn secondaire" id="btn-like">${monLike ? '<span class="aime">♥</span>' : '♡'} <span id="nb-likes">${nbLikes || 0}</span></button>
         ${t.statut === 'publie' ? '<button class="btn secondaire" id="btn-partager" title="Partager le lien">↗ Partager</button>' : ''}
       </div>
+      ${t.statut === 'publie' ? '<div class="actions" style="margin-top:0"><button class="btn secondaire" id="btn-ajout-playlist">➕ Ajouter à une playlist</button></div>' : ''}
       ${t.statut === 'publie' ? `<div class="actions" style="margin-top:0"><button class="btn secondaire" id="btn-telecharger">⤓ Télécharger${formats.every((f) => hors[f]) ? ' · ✓ hors ligne' : ''}</button></div>` : ''}
       ${estAdmin() || (etat.artiste?.id && t.artiste_id === etat.artiste.id) ? '<div class="actions" style="margin-top:0"><button class="btn secondaire petit" id="btn-renommer">✏ Renommer</button></div>' : ''}
       ${estAdmin() ? '<div class="actions" style="margin-top:0"><button class="btn danger petit" id="btn-supprimer-titre">🗑 Supprimer la chanson</button></div>' : ''}
@@ -1387,6 +1503,7 @@ async function vueTitre(id) {
 
   // Administrateur : remplacer le fichier vidéo sans toucher au reste (lectures, auditeurs, pochette, paroles…)
   $('#btn-renommer')?.addEventListener('click', () => renommerTitre(t, () => vueTitre(t.id)));
+  $('#btn-ajout-playlist')?.addEventListener('click', () => ajouterAPlaylist(t));
   $('#btn-supprimer-titre')?.addEventListener('click', () => supprimerChanson(t, () => {
     if (history.length > 1) history.back(); else location.hash = '#/musique';
   }));
@@ -2592,8 +2709,7 @@ async function vueProfil() {
       <img src="icon-192.png" width="40" height="40" alt="" style="border-radius:10px"><br>
       <b style="color:var(--texte)">MongongoWay</b> · version 1.0<br>
       Se rassembler en tant que croyants, louer, travailler et entreprendre ensemble<br>
-      Idée originale : <b style="color:var(--texte)">Danny Mulumba</b><br>
-      Conçu et développé par <b style="color:var(--texte)">Van MUFWAR</b> (BVM), à Kinshasa
+      Kinshasa, République démocratique du Congo
     </div>`;
   $('#modif-lieu').onclick = () => formulaireLocalisation(lieu, () => vueProfil());
   $('#changer-photo').onclick = () => $('#fichier-photo').click();
@@ -6141,7 +6257,6 @@ async function vueSoutenir() {
       <div class="don-coeur">💝</div>
       <h1 style="margin:4px 0">Soutenir les développeurs</h1>
       <p class="doux">MongongoWay est gratuite pour tous les croyants. Votre don, libre et volontaire, aide à payer l'hébergement, les serveurs et le développement de nouvelles fonctions.</p>
-      <p class="doux petit" style="margin:0">Une idée de Danny Mulumba Tshiamalenge · conçue par l'Ingénieur Van MUFWAR</p>
     </div>
     <div class="carte">
       <label>Monnaie</label>
