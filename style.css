@@ -1401,3 +1401,10 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .ligne-playlist .pl-etat { color: var(--or); font-weight: 600; } .ligne-playlist.dedans { opacity: .7; cursor: default; }
 .pl-ordre { display: flex; gap: 2px; margin-right: 4px; } .pl-ordre .lien-bouton { padding: 4px 6px; font-size: 13px; }
 .pl-ordre .lien-bouton:disabled { opacity: .25; }
+
+.choix-chansons { max-height: 52vh; overflow-y: auto; margin: 0 -4px; }
+.choix-chanson { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--ligne); }
+.choix-chanson .pochette, .choix-chanson img { width: 42px; height: 42px; flex: none; border-radius: 8px; }
+.choix-chanson .lt-infos { flex: 1; min-width: 0; } .choix-chanson.verrou { opacity: .55; }
+.btn-choix { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--or); background: none; color: var(--or); font-size: 20px; cursor: pointer; }
+.btn-choix.dedans { background: var(--or); color: #1d1830; border-color: var(--or); }

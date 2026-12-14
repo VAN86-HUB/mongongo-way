@@ -950,6 +950,46 @@ async function ajouterAPlaylist(t) {
     ajouter(data.id);
   };
 }
+async function choisirChansonsPlaylist(pl, dejaIds, apres) {
+  const deja = new Set(dejaIds); let ajouts = 0;
+  ouvrirModale('<p class="doux">Chargement des chansons…</p>');
+  const { data, error } = await sb.from('titres').select('id, titre, artiste_id, pochette_path, duree_sec, artistes(id, nom_scene)').eq('statut', 'publie').order('titre');
+  if (error) { fermerModale(); return erreur(error); }
+  // Chansons offertes (Theway-musique) d'abord
+  const tous = (data || []).sort((a, b) => (artisteGratuit(b.artistes?.id || b.artiste_id) ? 1 : 0) - (artisteGratuit(a.artistes?.id || a.artiste_id) ? 1 : 0));
+  const prem = estAbonne();
+  ouvrirModale(`<h2 style="margin-top:0">＋ Ajouter à « ${esc(pl.nom)} »</h2>
+    <input id="cherche-chanson" placeholder="🔍 Rechercher un titre ou un artiste" autocomplete="off">
+    <p class="doux petit" id="info-choix" style="margin:6px 0">${prem ? 'Abonné Premium : toutes les chansons sont disponibles.' : '🔒 Chansons des autres artistes : réservées aux abonnés Premium.'}</p>
+    <div id="choix-chansons" class="choix-chansons"></div>
+    <button class="btn plein" style="margin-top:10px" id="choix-fini">Terminé</button>`);
+  const dessiner = () => {
+    const q = $('#cherche-chanson').value.trim().toLowerCase();
+    const liste = tous.filter((t) => !q || (t.titre + ' ' + (t.artistes?.nom_scene || '')).toLowerCase().includes(q)).slice(0, 150);
+    $('#choix-chansons').innerHTML = liste.map((t) => {
+      const ok = prem || artisteGratuit(t.artistes?.id || t.artiste_id), dedans = deja.has(t.id);
+      return `<div class="choix-chanson ${ok ? '' : 'verrou'}">${imgPochette(t.pochette_path)}
+        <div class="lt-infos"><div class="lt-titre">${esc(t.titre)}</div><div class="lt-artiste">${esc(t.artistes?.nom_scene || '')}${t.duree_sec ? ' · ' + duree(t.duree_sec) : ''}</div></div>
+        <button class="btn-choix ${dedans ? 'dedans' : ''}" data-ajout="${t.id}" ${dedans ? 'disabled' : ''}>${dedans ? '✓' : ok ? '＋' : '🔒'}</button></div>`;
+    }).join('') || '<p class="doux">Aucune chanson trouvée.</p>';
+  };
+  dessiner();
+  $('#cherche-chanson').oninput = dessiner;
+  $('#choix-chansons').onclick = async (e) => {
+    const b = e.target.closest('[data-ajout]'); if (!b || b.disabled) return;
+    const t = tous.find((x) => x.id === b.dataset.ajout);
+    if (!prem && !artisteGratuit(t.artistes?.id || t.artiste_id)) return toast(`« ${t.artistes?.nom_scene || 'Cet artiste'} » : réservé aux abonnés Premium.`, true);
+    b.disabled = true;
+    const { error: er } = await sb.from('playlist_titres').insert({ playlist_id: pl.id, titre_id: t.id, position: deja.size });
+    if (er && !/duplicate|unique/i.test(er.message)) { b.disabled = false; return erreur(er); }
+    deja.add(t.id); ajouts++; b.textContent = '✓'; b.classList.add('dedans');
+    toast(`🎶 « ${t.titre} » ajoutée.`);
+  };
+  $('#choix-fini').onclick = () => { fermerModale(); apres?.(); };
+  const fermer = $('#modale');
+  const obs = new MutationObserver(() => { if (fermer.classList.contains('cache')) { obs.disconnect(); if (ajouts) apres?.(); } });
+  obs.observe(fermer, { attributes: true, attributeFilter: ['class'] });
+}
 async function vuePlaylists() {
   chargement();
   const { data, error } = await sb.from('playlists').select('id, nom, modifie_le, playlist_titres(count)').order('modifie_le', { ascending: false });
@@ -965,6 +1005,7 @@ async function vuePlaylists() {
     const nom = $('#nom-pl').value.trim(); if (!nom) return toast('Donnez un nom à la playlist.', true);
     const { data: n, error: e } = await sb.from('playlists').insert({ nom }).select('id').single();
     if (e) return erreur(e);
+    etat.ouvrirChoixPl = n.id;
     location.hash = '#/playlist/' + n.id;
   };
 }
@@ -980,14 +1021,17 @@ async function vuePlaylist(id) {
     <p style="margin:0 0 6px"><a href="#/playlists">← Mes playlists</a></p>
     <h1 style="margin:0 0 4px">🎶 ${esc(pl.nom)}</h1>
     <p class="doux petit" style="margin:0 0 12px">${titres.length} chanson${titres.length > 1 ? 's' : ''}</p>
+    <button class="btn plein" id="pl-ajouter" style="margin-bottom:10px">＋ Ajouter des chansons</button>
     <div class="boutons" style="margin-bottom:12px">
-      <button class="btn petit" id="pl-ecouter" ${titres.length ? '' : 'disabled'}>▶ Écouter</button>
+      <button class="btn petit" id="pl-ecouter" ${titres.length ? '' : 'disabled'}>▶ Lecture normale</button>
       <button class="btn secondaire petit" id="pl-hasard" ${titres.length ? '' : 'disabled'}>🔀 Aléatoire</button>
       <button class="btn secondaire petit" id="pl-renommer">✏ Renommer</button>
       <button class="btn danger petit" id="pl-suppr">🗑</button>
     </div>
     <div id="liste-pl" class="liste">${titres.map((t, i) => ligneTitre(t).replace('<button class="lt-play"', `<span class="pl-ordre"><button class="lien-bouton" data-monter="${i}" ${i ? '' : 'disabled'} aria-label="Monter">▲</button><button class="lien-bouton" data-descendre="${i}" ${i < titres.length - 1 ? '' : 'disabled'} aria-label="Descendre">▼</button><button class="lien-bouton" data-retirer="${t.id}" aria-label="Retirer" style="color:var(--rouge)">✕</button></span><button class="lt-play"`)).join('')
-      || '<div class="vide"><span class="grand">🎶</span>Cette playlist est vide.<br><span class="petit">Ouvrez une chanson et touchez « ➕ Ajouter à une playlist ».</span></div>'}</div>`;
+      || '<div class="vide"><span class="grand">🎶</span>Cette playlist est vide.<br><span class="petit">Touchez « ＋ Ajouter des chansons » pour la remplir.</span></div>'}</div>`;
+  $('#pl-ajouter').onclick = () => choisirChansonsPlaylist(pl, titres.map((t) => t.id), () => vuePlaylist(id));
+  if (etat.ouvrirChoixPl === id) { etat.ouvrirChoixPl = null; $('#pl-ajouter').click(); }
   etat.file = titres;
   brancherLignes($('#liste-pl'));
   $('#liste-pl').addEventListener('click', async (e) => {
