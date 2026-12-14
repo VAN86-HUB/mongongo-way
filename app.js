@@ -7828,7 +7828,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').neq('genre', 'message').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', priorite_activite: '⭐', nouveaute: '✦', paiement: '💰', moderation: '🛡', plan_lecture: '📖', profil: '👤' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', priorite_activite: '⭐', nouveaute: '✦', paiement: '💰', moderation: '🛡', plan_lecture: '📖', profil: '👤', playlist: '🎶' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
@@ -7853,6 +7853,7 @@ async function vueNotifications() {
     if (n.genre === 'inscription') { location.hash = '#/admin/membres'; return; }
     if (n.genre === 'moderation') { location.hash = '#/moderation'; return; }
     if (n.genre === 'profil') { location.hash = '#/profil'; return; }
+    if (n.genre === 'playlist') { location.hash = '#/playlists'; return; }
     if (n.genre === 'plan_lecture' && n.plan_lecture_id) { location.hash = '#/bible/plan/' + n.plan_lecture_id; return; }
     if (n.genre === 'priorite_activite' && n.enseignement_id) { location.hash = '#/enseignements/partage/' + n.enseignement_id; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
