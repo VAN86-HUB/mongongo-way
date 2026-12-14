@@ -1386,3 +1386,7 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .parcours-carnet { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--ligne); font-size: .9em; }
 .parcours-carnet .pc-titre { font-weight: 600; font-size: .85em; color: var(--or); margin: 4px 0 2px; }
 .parcours-carnet .pc-ligne { line-height: 1.4; }
+
+/* Affaires : boutons Publier · Mes annonces · Carnet */
+.boutons-affaires { display: flex; flex-wrap: wrap; gap: 8px; }
+.boutons-affaires .btn { white-space: nowrap; }

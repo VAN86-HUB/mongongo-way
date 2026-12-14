@@ -6004,6 +6004,13 @@ function carteAnnonce(a, mienne = false, extra = {}) {
       : a.auteur_id !== etat.session.user.id ? `${CAT_CANDIDATURE.includes(a.categorie) && !expire ? (extra.postule ? '<div class="annonce-action"><span class="badge publie">✓ Dossier envoyé</span> <a class="petit" href="#/candidatures">suivre</a></div>' : `<button class="btn plein annonce-action" data-postuler>📨 ${a.categorie === 'appel_offres' ? 'Soumissionner avec mon dossier' : 'Postuler avec mon dossier'}</button>`) : ''}<div class="annonce-pied"><button class="lien-bouton bouton-signaler" data-signaler-annonce="${a.id}" data-auteur="${a.auteur_id}" title="Signaler l'annonce" aria-label="Signaler">⚑</button>${avatar(a.profils?.nom_complet, a.profils?.photo_path, undefined, a.auteur_id)}<a href="#/membre/${a.auteur_id}" class="nom-auteur">${esc(a.profils?.nom_complet || 'Membre')}</a><a class="btn petit" href="#/messages/${a.auteur_id}/annonce/${a.id}">✉ Contacter</a></div>` : ''}
   </article>`;
 }
+// En-tête de l'espace Affaires : ＋ Publier · Mes annonces · Carnet de références
+function boutonsAffaires(actif = '') {
+  return `<div class="boutons boutons-affaires">
+    <button class="btn petit" id="nouvelle-annonce">＋ Publier</button>
+    <a class="btn ${actif === 'mes' ? '' : 'secondaire'} petit" href="#/affaires/mes">Mes annonces</a>
+    <a class="btn ${actif === 'carnet' ? '' : 'secondaire'} petit" href="#/affaires/carnet">📒 Carnet de références</a></div>`;
+}
 async function vueAffaires(param) {
   if (param === 'mes') return vueMesAnnonces();
   if (param === 'carnet') return vueCarnet();
@@ -6020,10 +6027,9 @@ async function vueAffaires(param) {
   vue.innerHTML = `
     <div class="tete-affaires">
       <div><h1 style="margin:0">Affaires</h1><p class="doux" style="margin:4px 0 0">Les opportunités entre enfants de Dieu</p></div>
-      <div class="boutons"><a class="btn secondaire petit" href="#/affaires/mes">Mes annonces</a><button class="btn petit" id="nouvelle-annonce">＋ Publier</button></div>
+      ${boutonsAffaires()}
     </div>
     <div class="puces-filtre">
-      <a href="#/affaires/carnet">📒 Carnet de références</a>
       <a href="#/affaires" class="${cat === 'tout' ? 'actif' : ''}">Tout</a>
       ${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<a href="#/affaires/${k}" class="${cat === k ? 'actif' : ''}">${i} ${n}</a>`).join('')}
     </div>
@@ -6154,14 +6160,13 @@ async function vueCarnet() {
   vue.innerHTML = `
     <div class="tete-affaires">
       <div><h1 style="margin:0">Affaires</h1><p class="doux" style="margin:4px 0 0">Les opportunités entre enfants de Dieu</p></div>
-      <div class="boutons"><a class="btn secondaire petit" href="#/pro">Figurer dans le carnet</a></div>
+      ${boutonsAffaires('carnet')}
     </div>
     <div class="puces-filtre">
-      <a href="#/affaires/carnet" class="actif">📒 Carnet de références</a>
       <a href="#/affaires">Tout</a>
       ${Object.entries(CATEGORIES_AFFAIRES).map(([k, [i, n]]) => `<a href="#/affaires/${k}">${i} ${n}</a>`).join('')}
     </div>
-    <p class="doux petit explication-cat">Trouvez un professionnel parmi les croyants (couturier, maçon, comptable, coiffeuse…) près de chez vous. Une faute de frappe n'empêche pas de trouver.</p>
+    <p class="doux petit explication-cat">Trouvez un professionnel parmi les croyants (couturier, maçon, comptable, coiffeuse…) près de chez vous. Une faute de frappe n'empêche pas de trouver. <a href="#/pro">Figurer dans le carnet ›</a></p>
     <form id="form-carnet" class="carte filtres-carnet" autocomplete="off">
       <label for="c-act">Activité ou métier</label>
       <input id="c-act" type="search" list="liste-act" maxlength="80" placeholder="Ex. : couturier, maçon, coiffeuse…" value="${esc(memo.act)}">
@@ -6221,6 +6226,7 @@ async function vueCarnet() {
     });
   };
   const actif = $('.puces-filtre a.actif'); if (actif) actif.parentElement.scrollLeft = actif.offsetLeft - 16;
+  $('#nouvelle-annonce').onclick = () => formulaireAnnonce();
   $('#form-carnet').onsubmit = (e) => { e.preventDefault(); chercher(); };
   $('#c-province').onchange = chercher;
   $$('[data-sugg]').forEach((b) => b.onclick = () => { $('#c-act').value = b.dataset.sugg; chercher(); });
@@ -6232,7 +6238,7 @@ async function vueMesAnnonces() {
   const { data, error } = await sb.from('annonces').select('*, candidatures(count)').eq('auteur_id', etat.session.user.id).order('cree_le', { ascending: false });
   if (error) throw error;
   vue.innerHTML = `
-    <div class="tete-affaires"><h1 style="margin:0">Mes annonces</h1><div class="boutons"><a class="btn secondaire petit" href="#/affaires">← Affaires</a><button class="btn petit" id="nouvelle-annonce">＋ Publier</button></div></div>
+    <div class="tete-affaires"><div><h1 style="margin:0">Mes annonces</h1><p class="doux" style="margin:4px 0 0"><a href="#/affaires">← Toutes les annonces</a></p></div>${boutonsAffaires('mes')}</div>
     <div id="liste-annonces" class="grille-annonces">${(data || []).map((a) => carteAnnonce(a, true, { nbCand: a.candidatures?.[0]?.count || 0 })).join('') || '<div class="vide" style="grid-column:1/-1"><span class="grand">💼</span>Vous n\'avez pas encore publié d\'annonce.</div>'}</div>`;
   $('#nouvelle-annonce').onclick = () => formulaireAnnonce();
   $('#liste-annonces').onclick = async (e) => {
