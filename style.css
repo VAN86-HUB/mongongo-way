@@ -1451,3 +1451,11 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .fp-coeur { font-size: 22px; background: none; }
 .fp-coeur.bat { animation: fp-bat .45s ease; }
 @keyframes fp-bat { 0% { transform: scale(1); } 40% { transform: scale(1.45); } 100% { transform: scale(1); } }
+
+/* 🔔 Ma sonnerie d'appel */
+.sonnerie-actuelle { padding: 14px; margin: 10px 0; }
+.liste-sonnerie .ligne-sonnerie { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--ligne); }
+.ligne-sonnerie .lt-infos { flex: 1; min-width: 0; }
+.ligne-sonnerie.verrou { opacity: .55; }
+.ligne-sonnerie.actif .lt-titre { color: var(--or); font-weight: 700; }
+.ligne-sonnerie span.btn-choix { display: grid; place-items: center; font-size: 16px; }

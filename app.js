@@ -352,6 +352,7 @@ const routes = {
   abonnement: vueAbonnement,
   partenaires: vuePartenaires,
   soutenir: vueSoutenir,
+  sonnerie: vueSonnerie,
   playlists: vuePlaylists,
   playlist: vuePlaylist,
   chants: vueChants
@@ -1183,6 +1184,81 @@ function afficherFlamme() {
     const go = () => lancerMinuterieFlamme(FLAMME_PHOTO_MS);
     if (img.complete) go(); else { img.onload = go; img.onerror = go; }
   }
+}
+
+// =========================================================
+// 🔔 MA SONNERIE D'APPEL : une chanson de MongongoWay, lue en ligne (rien n'est enregistré dans le téléphone)
+// =========================================================
+async function vueSonnerie() {
+  chargement();
+  const tous = (await chargerCatalogue()).filter((t) => t.audio_path || t.video_path);
+  const libres = tous.filter((t) => titreLibre(t));
+  let choix = lireSonnerie(), essai = null, arretEssai = null;
+  const fmt = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+  const couperEssai = () => { arretEssai?.(); arretEssai = null; essai = null; document.querySelectorAll('[data-essai]').forEach((b) => { b.textContent = '▶'; }); };
+  vue.innerHTML = `
+    <p style="margin:0 0 6px"><a href="#/profil">← Profil</a></p>
+    <h1 style="margin:0 0 6px">🔔 Ma sonnerie d'appel</h1>
+    <p class="doux petit" style="margin-top:0">Quand un croyant vous appelle dans MongongoWay, c'est cette chanson qui sonne. Elle est lue directement en ligne : <b>rien n'est enregistré dans la mémoire du téléphone</b>.</p>
+    <div class="carte sonnerie-actuelle" id="sonnerie-actuelle"></div>
+    <p class="doux petit">ℹ️ La chanson sonne quand MongongoWay est ouvert. Application fermée, la notification d'appel garde le son du téléphone. Sans connexion suffisante, la sonnerie habituelle prend le relais.</p>
+    <input id="cherche-sonnerie" placeholder="🔍 Chercher une chanson ou un artiste" autocomplete="off" style="margin:8px 0">
+    ${libres.length < tous.length ? `<p class="doux petit" style="margin:0 0 6px">🔒 Les chansons des autres artistes sont réservées aux abonnés Premium.</p>` : ''}
+    <div id="liste-sonnerie" class="liste-sonnerie"></div>`;
+  const dessinerActuelle = () => {
+    const z = $('#sonnerie-actuelle');
+    if (!choix?.id) { z.innerHTML = '<b>Sonnerie actuelle :</b> sonnerie par défaut de MongongoWay 🎶'; return; }
+    const d = Number(choix.duree) || 0;
+    z.innerHTML = `<b>Sonnerie actuelle :</b> 🎵 ${esc(choix.titre)} <span class="doux">· ${esc(choix.artiste || '')}</span>
+      ${d > 10 ? `<label class="petit" style="display:block;margin-top:10px">Commencer à <b id="debut-txt">${fmt(choix.debut || 0)}</b> <span class="doux">(le refrain, par exemple)</span>
+        <input type="range" id="debut-son" min="0" max="${Math.max(0, Math.floor(d - 10))}" step="1" value="${Math.floor(choix.debut || 0)}" style="width:100%"></label>` : ''}
+      <div class="boutons" style="margin-top:10px"><button class="btn petit" id="essayer-sonnerie">▶ Écouter la sonnerie</button><button class="btn secondaire petit" id="defaut-sonnerie">Sonnerie par défaut</button></div>`;
+    $('#debut-son')?.addEventListener('input', (e) => { $('#debut-txt').textContent = fmt(Number(e.target.value)); });
+    $('#debut-son')?.addEventListener('change', (e) => { choix.debut = Number(e.target.value); localStorage.setItem(CLE_SONNERIE, JSON.stringify(choix)); toast(`Départ réglé à ${fmt(choix.debut)}.`); });
+    $('#essayer-sonnerie').onclick = (e) => {
+      const b = e.currentTarget;
+      if (essai === 'actuelle') { couperEssai(); b.textContent = '▶ Écouter la sonnerie'; return; }
+      couperEssai(); essai = 'actuelle'; b.textContent = '⏹ Arrêter';
+      arretEssai = sonnerieChanson(choix, { vibrer: false });
+      setTimeout(() => { if (essai === 'actuelle') { couperEssai(); if ($('#essayer-sonnerie')) $('#essayer-sonnerie').textContent = '▶ Écouter la sonnerie'; } }, 15000);
+    };
+    $('#defaut-sonnerie').onclick = () => { couperEssai(); localStorage.removeItem(CLE_SONNERIE); choix = null; dessinerActuelle(); dessinerListe(); toast('Sonnerie par défaut rétablie.'); };
+  };
+  const dessinerListe = () => {
+    const q = ($('#cherche-sonnerie')?.value || '').trim().toLowerCase();
+    const liste = tous.filter((t) => !q || `${t.titre} ${t.artistes?.nom_scene || ''}`.toLowerCase().includes(q))
+      .sort((a, b) => titreLibre(b) - titreLibre(a) || a.titre.localeCompare(b.titre, 'fr')).slice(0, 120);
+    $('#liste-sonnerie').innerHTML = liste.map((t) => {
+      const ok = titreLibre(t), actif = choix?.id === t.id;
+      return `<div class="ligne-sonnerie ${ok ? '' : 'verrou'} ${actif ? 'actif' : ''}">
+        ${ok ? `<button class="btn-choix" data-essai="${t.id}" aria-label="Écouter">▶</button>` : '<span class="btn-choix">🔒</span>'}
+        <div class="lt-infos"><div class="lt-titre">${esc(t.titre)}</div><div class="lt-artiste">${esc(t.artistes?.nom_scene || '')}${t.duree_sec ? ' · ' + fmt(t.duree_sec) : ''}</div></div>
+        ${actif ? '<span class="pl-etat">✓ Ma sonnerie</span>' : ok ? `<button class="btn petit" data-choisir="${t.id}">Choisir</button>` : ''}</div>`;
+    }).join('') || '<p class="doux">Aucune chanson trouvée.</p>';
+  };
+  $('#cherche-sonnerie').oninput = dessinerListe;
+  $('#liste-sonnerie').onclick = (e) => {
+    const es = e.target.closest('[data-essai]'), ch = e.target.closest('[data-choisir]');
+    if (es) {
+      const t = tous.find((x) => x.id === es.dataset.essai);
+      if (essai === t.id) return couperEssai();
+      couperEssai(); essai = t.id; es.textContent = '⏹';
+      arretEssai = sonnerieChanson({ id: t.id, audio_path: t.audio_path, video_path: t.video_path, debut: 0 }, { vibrer: false });
+      setTimeout(() => { if (essai === t.id) couperEssai(); }, 15000);
+    }
+    if (ch) {
+      const t = tous.find((x) => x.id === ch.dataset.choisir);
+      couperEssai();
+      choix = { id: t.id, titre: t.titre, artiste: t.artistes?.nom_scene || '', audio_path: t.audio_path || null, video_path: t.video_path || null, duree: t.duree_sec || 0, debut: 0 };
+      localStorage.setItem(CLE_SONNERIE, JSON.stringify(choix));
+      toast(`🔔 « ${t.titre} » est votre sonnerie d'appel.`);
+      dessinerActuelle(); dessinerListe();
+      $('#sonnerie-actuelle').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+  dessinerActuelle(); dessinerListe();
+  const quitter = () => { couperEssai(); window.removeEventListener('hashchange', quitter); };
+  window.addEventListener('hashchange', quitter);
 }
 
 // =========================================================
@@ -3006,6 +3082,7 @@ async function vueProfil() {
       <a href="#/recruteur">Espace recruteur <span class="doux petit">· trouver des candidats</span></a>
       ${estAdmin() ? '<a href="#/admin"><span>Administration <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
       ${estModerateur() ? '<a href="#/moderation"><span>🛡 Administration B <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
+      <a href="#/sonnerie">🔔 Ma sonnerie d'appel <span class="doux petit">· ${esc(lireSonnerie()?.titre || 'sonnerie par défaut')}</span></a>
       ${MODE_PLAY ? '' : '<a href="#/soutenir">💝 Soutenir les développeurs <span class="doux petit">· don volontaire</span></a>'}
       <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
       <a href="#/candidatures">Mes candidatures <span class="doux petit">· dossiers envoyés et reçus</span></a>
@@ -5893,8 +5970,35 @@ async function serveursIce() {
   return liste;
 }
 
-// ---------- Sonnerie (générée, sans fichier) ----------
+// ---------- Sonnerie : chanson choisie (lue en ligne, rien n'est enregistré) ou bips générés ----------
+const CLE_SONNERIE = 'mw-sonnerie';
+const lireSonnerie = () => { try { return JSON.parse(localStorage.getItem(CLE_SONNERIE) || 'null'); } catch (_) { return null; } };
+function sonnerieChanson(choix, { vibrer: avecVibreur = true } = {}) {
+  let arret = false, son = null, secours = null, vib = null;
+  const stop = () => { arret = true; clearInterval(vib); try { navigator.vibrate?.(0); } catch (_) {} if (son) { son.pause(); son.removeAttribute('src'); son.load(); } secours?.(); };
+  try { if (!audio.paused) audio.pause(); } catch (_) {}
+  const vibrer = () => { try { navigator.vibrate?.([400, 200, 400]); } catch (_) {} };
+  if (avecVibreur) { vibrer(); vib = setInterval(vibrer, 1600); }
+  const basculer = () => { if (!arret && !secours && avecVibreur) { son?.pause(); secours = sonnerieBips('entrant'); } };
+  const garde = setTimeout(basculer, 6000);   // réseau trop lent : les bips habituels prennent le relais
+  urlAudio({ id: choix.id, audio_path: choix.audio_path, video_path: choix.video_path }).then((url) => {
+    if (arret) return;
+    son = new Audio(); son.preload = 'auto'; son.loop = false; son.volume = 1;
+    const debut = Number(choix.debut) || 0;
+    son.addEventListener('loadedmetadata', () => { try { son.currentTime = Math.min(debut, Math.max(0, (son.duration || 0) - 5)); } catch (_) {} }, { once: true });
+    son.addEventListener('playing', () => clearTimeout(garde), { once: true });
+    son.addEventListener('ended', () => { if (!arret) { son.currentTime = debut; son.play().catch(() => {}); } });
+    son.onerror = () => { clearTimeout(garde); basculer(); };
+    son.src = url;
+    son.play().catch(() => { clearTimeout(garde); basculer(); });
+  }).catch(() => { clearTimeout(garde); basculer(); });
+  return () => { clearTimeout(garde); stop(); };
+}
 function sonnerie(type = 'entrant') {
+  const choix = type === 'entrant' ? lireSonnerie() : null;
+  return choix?.id ? sonnerieChanson(choix) : sonnerieBips(type);
+}
+function sonnerieBips(type = 'entrant') {
   let ctx = null, arret = false, minut = null;
   try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { return () => {}; }
   const bip = () => {
