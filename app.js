@@ -4855,9 +4855,9 @@ async function vueFil(onglet = 'actualites') {
   vue.innerHTML = `
     ${estAdmin() ? '<div id="alerte-admin"></div><div id="zone-notif-accueil"></div>' : ''}
     <div id="zone-directs"></div>
-    ${type === 'message' ? '<div id="zone-flammes" class="zone-flammes"></div><div id="zone-anniv"></div>' : ''}
+    ${type === 'message' ? '<div id="zone-anniv"></div>' : ''}
     ${ongletsFil(type === 'message' ? 'actualites' : 'evenements', nbAutreOnglet, directEnCours)}
-    ${type === 'message' ? '<div id="zone-ens-accueil"></div><div id="zone-bible-accueil"></div>' : ''}
+    ${type === 'message' ? '<div id="zone-ens-accueil"></div><div id="zone-bible-accueil"></div><div id="zone-flammes" class="zone-flammes"></div>' : ''}
     ${liste.filter(estNouveau).length ? `<div class="bandeau-nouveautes">✦ <b>${liste.filter(estNouveau).length}</b> ${type === 'message' ? (liste.filter(estNouveau).length > 1 ? 'nouvelles actualités' : 'nouvelle actualité') : (liste.filter(estNouveau).length > 1 ? 'nouveaux événements' : 'nouvel événement')} depuis votre dernière visite</div>` : ''}
     ${type === 'message' ? `
     <form class="carte composeur" id="form-pub">
