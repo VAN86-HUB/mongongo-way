@@ -916,13 +916,15 @@ function brancherLignes(racine) {
 // =========================================================
 const FLAMME_VIDEO_MAX = 30, FLAMME_PHOTO_MS = 6000;
 const urlFlamme = (c) => sb.storage.from('flammes').getPublicUrl(c).data.publicUrl;
-var flammes = { groupes: [], vues: new Set(), ouvert: false, g: 0, i: 0, minuterie: null, pause: false, debut: 0, reste: 0, musique: false };
+var flammes = { groupes: [], vues: new Set(), aimes: new Set(), ouvert: false, g: 0, i: 0, minuterie: null, pause: false, debut: 0, reste: 0, musique: false };
 async function chargerFlammes() {
   const uid = etat.session.user.id;
-  const [{ data, error }, { data: vues }] = await Promise.all([
+  const [{ data, error }, { data: vues }, { data: aimes }] = await Promise.all([
     sb.from('flammes').select('*, profils!profil_id(nom_complet, photo_path)').gt('expire_le', new Date().toISOString()).order('cree_le'),
-    sb.from('flammes_vues').select('flamme_id').eq('profil_id', uid)]);
+    sb.from('flammes_vues').select('flamme_id').eq('profil_id', uid),
+    sb.from('flammes_jaimes').select('flamme_id').eq('profil_id', uid)]);
   if (error) throw error;
+  flammes.aimes = new Set((aimes || []).map((v) => v.flamme_id));
   flammes.vues = new Set((vues || []).map((v) => v.flamme_id));
   const parMembre = new Map();
   (data || []).filter((f) => !mesBlocages.has(f.profil_id)).forEach((f) => {
@@ -1089,9 +1091,39 @@ function afficherFlamme() {
     <div class="fp-zone gauche" data-fp="-1"></div><div class="fp-zone droite" data-fp="1"></div>
     ${f.legende ? `<div class="fp-legende">${esc(f.legende)}</div>` : ''}
     <div class="fp-pied">
-      ${mienne ? '<button class="fp-btn large" id="fp-vues">👁 … vues</button>' : '<span></span>'}
+      ${mienne ? '<button class="fp-btn large" id="fp-vues">👁 … vues</button>'
+        : `<form class="fp-reponse" id="fp-reponse"><input id="fp-texte" maxlength="1000" placeholder="Répondre à ${esc((gr.nom || '').trim().split(/\s+/)[0] || 'ce croyant')}…" autocomplete="off" enterkeyhint="send"><button class="fp-envoyer" aria-label="Envoyer">➤</button></form>
+           <button class="fp-btn fp-coeur ${flammes.aimes.has(f.id) ? 'aime' : ''}" id="fp-coeur" aria-label="J'aime">${flammes.aimes.has(f.id) ? '❤️' : '🤍'}</button>`}
       ${peutEteindre ? '<button class="fp-btn" id="fp-eteindre" aria-label="Éteindre cette flamme">🗑</button>' : ''}
     </div>`;
+  // ❤ J'aime : visible seulement par l'auteur de la flamme
+  $('#fp-coeur')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget, aime = !flammes.aimes.has(f.id);
+    b.textContent = aime ? '❤️' : '🤍'; b.classList.toggle('aime', aime);
+    if (aime) { flammes.aimes.add(f.id); b.classList.remove('bat'); void b.offsetWidth; b.classList.add('bat'); } else flammes.aimes.delete(f.id);
+    const { error } = aime
+      ? await sb.from('flammes_jaimes').upsert({ flamme_id: f.id, profil_id: uid }, { onConflict: 'flamme_id,profil_id', ignoreDuplicates: true })
+      : await sb.from('flammes_jaimes').delete().eq('flamme_id', f.id).eq('profil_id', uid);
+    if (error) { if (aime) flammes.aimes.delete(f.id); else flammes.aimes.add(f.id); b.textContent = !aime ? '❤️' : '🤍'; erreur(error); }
+  });
+  // Réponse : part dans la messagerie privée de l'auteur
+  if ($('#fp-reponse')) {
+    const champ = $('#fp-texte');
+    champ.onfocus = () => pauseFlamme(true);
+    champ.onblur = () => setTimeout(() => { if (!champ.value.trim() && document.activeElement !== champ) pauseFlamme(false); }, 150);
+    $('#fp-reponse').onsubmit = async (e) => {
+      e.preventDefault();
+      const contenu = champ.value.trim(); if (!contenu) return;
+      const btn = e.target.querySelector('button'); btn.disabled = true;
+      const { error } = await sb.from('messages').insert({ expediteur_id: uid, destinataire_id: gr.profil_id, contenu,
+        contexte_type: 'flamme', contexte_id: null, contexte_libelle: (f.legende || (f.media_type === 'video' ? '🎬 Vidéo' : '📷 Photo')).slice(0, 160) });
+      btn.disabled = false;
+      if (error) return erreur(error);
+      champ.value = ''; champ.blur();
+      toast(`💬 Envoyé dans la messagerie de ${(gr.nom || '').trim().split(/\s+/)[0]}.`);
+      pauseFlamme(false);
+    };
+  }
   $('#fp-fermer').onclick = () => fermerFlammes();
   el.querySelector('[data-fp-membre]').onclick = (e) => { e.preventDefault(); fermerFlammes(); setTimeout(() => { location.hash = `#/membre/${gr.profil_id}`; }, 80); };
   // Toucher à gauche / à droite : précédente / suivante ; appui long : pause
@@ -1106,15 +1138,19 @@ function afficherFlamme() {
     sb.from('flammes_vues').upsert({ flamme_id: f.id, profil_id: uid }, { onConflict: 'flamme_id,profil_id', ignoreDuplicates: true }).then(() => {});
   }
   if (mienne) {
-    sb.from('flammes_vues').select('profil_id, vu_le, profils!profil_id(nom_complet, photo_path)').eq('flamme_id', f.id).order('vu_le', { ascending: false }).then(({ data }) => {
+    Promise.all([
+      sb.from('flammes_vues').select('profil_id, vu_le, profils!profil_id(nom_complet, photo_path)').eq('flamme_id', f.id).order('vu_le', { ascending: false }),
+      sb.from('flammes_jaimes').select('profil_id').eq('flamme_id', f.id)]).then(([{ data }, { data: jm }]) => {
       const b = $('#fp-vues'); if (!b) return;
-      const liste = data || [];
-      b.textContent = `👁 ${liste.length} vue${liste.length > 1 ? 's' : ''}`;
+      const liste = data || [], aiment = new Set((jm || []).map((x) => x.profil_id));
+      liste.forEach((v) => { v.aime = aiment.has(v.profil_id); });
+      liste.sort((x, y) => y.aime - x.aime);
+      b.textContent = `👁 ${liste.length} vue${liste.length > 1 ? 's' : ''}${aiment.size ? ` · ❤️ ${aiment.size}` : ''}`;
       b.onclick = () => {
         pauseFlamme(true);
         const p = $('#flamme-plein');
-        p.insertAdjacentHTML('beforeend', `<div class="fp-vues-liste"><div class="fp-vues-tete"><b>👁 Vue par ${liste.length} croyant${liste.length > 1 ? 's' : ''}</b><button class="fp-btn" id="fp-vues-fermer">✕</button></div>
-          ${liste.map((v) => `<div class="fp-vue">${avatar(v.profils?.nom_complet, v.profils?.photo_path, 'avatar petit-avatar')}<span>${esc(v.profils?.nom_complet || 'Membre')}</span><small class="doux">${depuisLe(v.vu_le)}</small></div>`).join('') || '<p class="doux">Personne ne l\'a encore vue.</p>'}</div>`);
+        p.insertAdjacentHTML('beforeend', `<div class="fp-vues-liste"><div class="fp-vues-tete"><b>👁 Vue par ${liste.length} croyant${liste.length > 1 ? 's' : ''}${aiment.size ? ` · ❤️ ${aiment.size}` : ''}</b><button class="fp-btn" id="fp-vues-fermer">✕</button></div>
+          ${liste.map((v) => `<div class="fp-vue">${avatar(v.profils?.nom_complet, v.profils?.photo_path, 'avatar petit-avatar')}<span>${esc(v.profils?.nom_complet || 'Membre')}${v.aime ? ' ❤️' : ''}</span><small class="doux">${depuisLe(v.vu_le)}</small></div>`).join('') || '<p class="doux">Personne ne l\'a encore vue.</p>'}</div>`);
         $('#fp-vues-fermer').onclick = () => { $('.fp-vues-liste')?.remove(); pauseFlamme(false); };
       };
     });
@@ -5479,7 +5515,8 @@ const CONTEXTES_MSG = {
   artiste: ['🎵', 'Depuis la page de l\'artiste', (id) => `#/a/${id}`],
   carnet: ['📒', 'Depuis le Carnet de références', () => '#/affaires/carnet'],
   anniversaire: ['🎂', 'Pour son anniversaire', null],
-  dossier: ['📄', 'Depuis le dossier professionnel', null]
+  dossier: ['📄', 'Depuis le dossier professionnel', null],
+  flamme: ['🔥', 'En réponse à sa flamme', null]
 };
 async function lireContexteMessage() {
   const [, , type, id] = location.hash.replace(/^#\//, '').split('/');
