@@ -1459,3 +1459,7 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .ligne-sonnerie.verrou { opacity: .55; }
 .ligne-sonnerie.actif .lt-titre { color: var(--or); font-weight: 700; }
 .ligne-sonnerie span.btn-choix { display: grid; place-items: center; font-size: 16px; }
+
+.ligne-sonnerie button[data-fabriquer] { font-size: 17px; }
+.rapides-debut { margin: 6px 0; gap: 6px; flex-wrap: wrap; }
+.rapides-debut .btn { padding: 4px 10px; min-height: 0; }

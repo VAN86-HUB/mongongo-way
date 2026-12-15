@@ -1186,6 +1186,146 @@ function afficherFlamme() {
   }
 }
 
+// ---------- 📥 Morceau de chanson enregistré dans le téléphone (WAV), avec la signature sonore de MongongoWay ----------
+const SR_SONNERIE = 44100, SIGNATURE_SEC = 1.6;
+function dessinerSignature(ctx, t0 = 0) {
+  // « Mongongo-Way » : trois notes montantes puis une cloche, toujours la même — on reconnaît la sonnerie MongongoWay
+  const notes = [[659.25, 0, 0.32], [783.99, 0.16, 0.32], [987.77, 0.32, 0.36], [1318.51, 0.52, 1.0]];
+  const sortie = ctx.createGain(); sortie.gain.value = 0.5; sortie.connect(ctx.destination);
+  for (const [f, d, duree] of notes) {
+    for (const [mult, vol] of [[1, 1], [2, 0.28], [3, 0.1]]) {   // timbre de cloche : fondamentale + harmoniques
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f * mult;
+      const t = t0 + d;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.55 * vol, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + duree);
+      o.connect(g).connect(sortie); o.start(t); o.stop(t + duree + 0.05);
+    }
+  }
+}
+function encoderWav(buffer) {
+  const n = buffer.length, ch = buffer.numberOfChannels, sr = buffer.sampleRate;
+  const out = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const ecrire = (o, txt) => { for (let i = 0; i < txt.length; i++) out.setUint8(o + i, txt.charCodeAt(i)); };
+  ecrire(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); ecrire(8, 'WAVE'); ecrire(12, 'fmt ');
+  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true); out.setUint32(24, sr, true);
+  out.setUint32(28, sr * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true);
+  ecrire(36, 'data'); out.setUint32(40, n * ch * 2, true);
+  const canaux = [...Array(ch)].map((_, c) => buffer.getChannelData(c));
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { const v = Math.max(-1, Math.min(1, canaux[c][i])); out.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true); o += 2; }
+  return new Blob([out], { type: 'audio/wav' });
+}
+async function rendreSonnerie(source, debut, longueur) {
+  const total = SIGNATURE_SEC + longueur;
+  const ctx = new OfflineAudioContext(1, Math.ceil(total * SR_SONNERIE), SR_SONNERIE);   // mono : fichier deux fois plus léger
+  dessinerSignature(ctx, 0);
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = source; src.connect(g).connect(ctx.destination);
+  const t0 = SIGNATURE_SEC - 0.15, fin = t0 + longueur;
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(1, t0 + 1.2);   // entrée douce après la signature
+  g.gain.setValueAtTime(1, fin - 2); g.gain.linearRampToValueAtTime(0, fin);              // sortie en fondu
+  src.start(t0, debut, longueur);
+  return encoderWav(await ctx.startRendering());
+}
+async function fabriquerSonnerie(t) {
+  if (!t || !titreLibre(t)) return toast('Cette chanson est réservée aux abonnés Premium.', true);
+  if (!window.OfflineAudioContext) return toast('Votre navigateur ne permet pas de fabriquer une sonnerie.', true);
+  const fmt = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+  let lecteur = null, urlEssai = null, source = null, annule = false;
+  const nettoyer = () => { lecteur?.pause(); if (urlEssai) URL.revokeObjectURL(urlEssai); urlEssai = null; };
+  ouvrirModale(`<h2 style="margin-top:0">📥 Sonnerie pour le téléphone</h2>
+    <p style="margin:0 0 4px"><b>${esc(t.titre)}</b> <span class="doux">· ${esc(t.artistes?.nom_scene || '')}</span></p>
+    <div id="fab-zone"><p class="doux">⏳ Préparation de la chanson… <span id="fab-pct"></span></p><div class="progression"><div id="fab-barre" style="width:5%"></div></div></div>
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer id="fab-fermer">Fermer</button>`);
+  const obs = new MutationObserver(() => { if ($('#modale').classList.contains('cache')) { annule = true; nettoyer(); obs.disconnect(); } });
+  obs.observe($('#modale'), { attributes: true, attributeFilter: ['class'] });
+  try {
+    if (!audio.paused) audio.pause();
+    const url = await urlAudio(t);
+    const rep = await fetch(url);
+    if (!rep.ok) throw new Error('Chanson introuvable (' + rep.status + ').');
+    const taille = Number(rep.headers.get('content-length')) || 0, lecteurFlux = rep.body?.getReader?.();
+    let octets;
+    if (lecteurFlux && taille) {
+      const morceaux = []; let recu = 0;
+      for (;;) {
+        const { done, value } = await lecteurFlux.read(); if (done) break;
+        if (annule) { lecteurFlux.cancel(); return; }
+        morceaux.push(value); recu += value.length;
+        const pct = Math.min(95, Math.round(recu / taille * 90));
+        if ($('#fab-barre')) { $('#fab-barre').style.width = pct + '%'; $('#fab-pct').textContent = pct + ' %'; }
+      }
+      octets = await new Blob(morceaux).arrayBuffer();
+    } else octets = await rep.arrayBuffer();
+    if (annule) return;
+    if ($('#fab-pct')) $('#fab-pct').textContent = 'décodage…';
+    source = await new OfflineAudioContext(2, SR_SONNERIE, SR_SONNERIE).decodeAudioData(octets);
+  } catch (err) {
+    if (!annule && $('#fab-zone')) $('#fab-zone').innerHTML = `<p style="color:var(--rouge)">Impossible de préparer cette chanson : ${esc(err?.message || String(err))}</p><p class="doux petit">Vérifiez votre connexion et réessayez.</p>`;
+    return;
+  }
+  if (annule || !$('#fab-zone')) return;
+  const duree = source.duration;
+  let longueur = Math.min(45, Math.floor(duree)), debut = 0;
+  const maxDebut = () => Math.max(0, Math.floor(duree - longueur));
+  $('#fab-zone').innerHTML = `
+    <div class="boutons" style="margin:8px 0" id="fab-longueurs">${[30, 45].filter((l) => l <= duree + 0.5).map((l) => `<button class="btn petit ${l === longueur ? '' : 'secondaire'}" data-long="${l}">${l} secondes</button>`).join('') || `<span class="doux petit">Chanson courte : ${Math.round(duree)} s</span>`}</div>
+    <label class="petit" style="display:block">Passage : de <b id="fab-de">0:00</b> à <b id="fab-a">${fmt(longueur)}</b> <span class="doux">(chanson de ${fmt(duree)})</span>
+      <input type="range" id="fab-debut" min="0" max="${maxDebut()}" step="1" value="0" style="width:100%"></label>
+    <div class="boutons rapides-debut">${[0, 15, 30, 45, 60].filter((x) => x <= maxDebut()).map((x) => `<button class="btn secondaire petit" data-deb="${x}">${fmt(x)}</button>`).join('')}</div>
+    <p class="doux petit" style="margin:8px 0">🔔 La signature sonore de MongongoWay (1,6 s) est jouée au début : on reconnaît tout de suite la sonnerie MongongoWay.</p>
+    <audio id="fab-lecteur" controls style="width:100%;margin:6px 0" class="cache"></audio>
+    <button class="btn secondaire plein" id="fab-ecouter">▶ Écouter le morceau</button>
+    <button class="btn plein" id="fab-valider" style="margin-top:8px">✅ Valider et enregistrer dans le téléphone</button>
+    <div id="fab-fini"></div>`;
+  lecteur = $('#fab-lecteur');
+  const majPassage = () => {
+    const r = $('#fab-debut'); r.max = maxDebut(); debut = Math.min(debut, maxDebut()); r.value = debut;
+    $('#fab-de').textContent = fmt(debut); $('#fab-a').textContent = fmt(Math.min(duree, debut + longueur));
+    nettoyer(); lecteur.classList.add('cache'); $('#fab-ecouter').textContent = '▶ Écouter le morceau';
+  };
+  $('#fab-debut').oninput = (e) => { debut = Number(e.target.value); majPassage(); };
+  document.querySelectorAll('[data-deb]').forEach((b) => { b.onclick = () => { debut = Number(b.dataset.deb); majPassage(); }; });
+  $('#fab-longueurs').onclick = (e) => {
+    const b = e.target.closest('[data-long]'); if (!b) return;
+    longueur = Number(b.dataset.long);
+    document.querySelectorAll('[data-long]').forEach((x) => x.classList.toggle('secondaire', x !== b));
+    majPassage();
+  };
+  const fabriquer = async (bouton, texte) => {
+    bouton.disabled = true; const avant = bouton.textContent; bouton.textContent = texte;
+    try { return await rendreSonnerie(source, debut, Math.min(longueur, duree - debut)); }
+    finally { bouton.disabled = false; bouton.textContent = avant; }
+  };
+  $('#fab-ecouter').onclick = async (e) => {
+    const b = e.currentTarget;
+    if (urlEssai && !lecteur.paused) { lecteur.pause(); b.textContent = '▶ Écouter le morceau'; return; }
+    if (!urlEssai) urlEssai = URL.createObjectURL(await fabriquer(b, '⏳ Préparation…'));
+    lecteur.src = urlEssai; lecteur.classList.remove('cache');
+    lecteur.onended = () => { b.textContent = '▶ Écouter le morceau'; };
+    lecteur.play().catch(() => {}); b.textContent = '⏸ Pause';
+  };
+  $('#fab-valider').onclick = async (e) => {
+    const blob = await fabriquer(e.currentTarget, '⏳ Fabrication de la sonnerie…');
+    const nom = `MongongoWay - ${t.titre}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) + '.wav';
+    const fichier = new File([blob], nom, { type: 'audio/wav' });
+    const lien = document.createElement('a');
+    lien.href = URL.createObjectURL(fichier); lien.download = nom;
+    document.body.appendChild(lien); lien.click(); lien.remove();
+    setTimeout(() => URL.revokeObjectURL(lien.href), 60000);
+    const partage = navigator.canShare?.({ files: [fichier] });
+    $('#fab-fini').innerHTML = `<div class="carte" style="margin-top:12px;padding:12px">
+      <b>✅ « ${esc(nom)} » est enregistré</b> <span class="doux petit">(${(blob.size / 1048576).toFixed(1).replace('.', ',')} Mo, dans « Téléchargements »)</span>
+      <p class="petit" style="margin:8px 0 4px"><b>Pour en faire la sonnerie du téléphone :</b></p>
+      <ol class="petit" style="margin:0;padding-left:20px"><li>Ouvrez <b>Paramètres</b> → <b>Son</b> (ou Sons et vibrations) → <b>Sonnerie</b>.</li>
+      <li>Touchez <b>＋</b> ou « Ajouter » / « Depuis le stockage ».</li><li>Choisissez <b>${esc(nom)}</b> dans Téléchargements.</li></ol>
+      ${partage ? '<button class="btn secondaire petit" id="fab-partager" style="margin-top:10px">📤 Le fichier n\'apparaît pas ? L\'enregistrer autrement</button>' : ''}</div>`;
+    $('#fab-partager')?.addEventListener('click', () => navigator.share({ files: [fichier], title: nom }).catch(() => {}));
+    toast('📥 Sonnerie enregistrée dans le téléphone.');
+  };
+}
+
 // =========================================================
 // 🔔 MA SONNERIE D'APPEL : une chanson de MongongoWay, lue en ligne (rien n'est enregistré dans le téléphone)
 // =========================================================
@@ -1202,6 +1342,7 @@ async function vueSonnerie() {
     <p class="doux petit" style="margin-top:0">Quand un croyant vous appelle dans MongongoWay, c'est cette chanson qui sonne. Elle est lue directement en ligne : <b>rien n'est enregistré dans la mémoire du téléphone</b>.</p>
     <div class="carte sonnerie-actuelle" id="sonnerie-actuelle"></div>
     <p class="doux petit">ℹ️ La chanson sonne quand MongongoWay est ouvert. Application fermée, la notification d'appel garde le son du téléphone. Sans connexion suffisante, la sonnerie habituelle prend le relais.</p>
+    <p class="petit" style="margin:12px 0 4px"><b>📥 Ou enregistrez un morceau dans le téléphone</b> : touchez 📥 à côté d'une chanson, choisissez un passage de 30 ou 45 secondes, écoutez-le, puis validez. Il sera prêt à servir de sonnerie du téléphone, avec la signature sonore de MongongoWay au début.</p>
     <input id="cherche-sonnerie" placeholder="🔍 Chercher une chanson ou un artiste" autocomplete="off" style="margin:8px 0">
     ${libres.length < tous.length ? `<p class="doux petit" style="margin:0 0 6px">🔒 Les chansons des autres artistes sont réservées aux abonnés Premium.</p>` : ''}
     <div id="liste-sonnerie" class="liste-sonnerie"></div>`;
@@ -1233,12 +1374,14 @@ async function vueSonnerie() {
       return `<div class="ligne-sonnerie ${ok ? '' : 'verrou'} ${actif ? 'actif' : ''}">
         ${ok ? `<button class="btn-choix" data-essai="${t.id}" aria-label="Écouter">▶</button>` : '<span class="btn-choix">🔒</span>'}
         <div class="lt-infos"><div class="lt-titre">${esc(t.titre)}</div><div class="lt-artiste">${esc(t.artistes?.nom_scene || '')}${t.duree_sec ? ' · ' + fmt(t.duree_sec) : ''}</div></div>
-        ${actif ? '<span class="pl-etat">✓ Ma sonnerie</span>' : ok ? `<button class="btn petit" data-choisir="${t.id}">Choisir</button>` : ''}</div>`;
+        ${actif ? '<span class="pl-etat">✓ Ma sonnerie</span>' : ok ? `<button class="btn petit" data-choisir="${t.id}">Choisir</button>` : ''}
+        ${ok ? `<button class="btn-choix" data-fabriquer="${t.id}" aria-label="Enregistrer comme sonnerie dans le téléphone" title="Enregistrer dans le téléphone">📥</button>` : ''}</div>`;
     }).join('') || '<p class="doux">Aucune chanson trouvée.</p>';
   };
   $('#cherche-sonnerie').oninput = dessinerListe;
   $('#liste-sonnerie').onclick = (e) => {
-    const es = e.target.closest('[data-essai]'), ch = e.target.closest('[data-choisir]');
+    const es = e.target.closest('[data-essai]'), ch = e.target.closest('[data-choisir]'), fb = e.target.closest('[data-fabriquer]');
+    if (fb) { couperEssai(); return fabriquerSonnerie(tous.find((x) => x.id === fb.dataset.fabriquer)); }
     if (es) {
       const t = tous.find((x) => x.id === es.dataset.essai);
       if (essai === t.id) return couperEssai();
