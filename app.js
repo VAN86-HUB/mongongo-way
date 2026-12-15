@@ -912,6 +912,244 @@ function brancherLignes(racine) {
 }
 
 // =========================================================
+// 🔥 FLAMMES : photo + texte ou courte vidéo (30 s), qui s'éteignent après 24 h
+// =========================================================
+const FLAMME_VIDEO_MAX = 30, FLAMME_PHOTO_MS = 6000;
+const urlFlamme = (c) => sb.storage.from('flammes').getPublicUrl(c).data.publicUrl;
+var flammes = { groupes: [], vues: new Set(), ouvert: false, g: 0, i: 0, minuterie: null, pause: false, debut: 0, reste: 0, musique: false };
+async function chargerFlammes() {
+  const uid = etat.session.user.id;
+  const [{ data, error }, { data: vues }] = await Promise.all([
+    sb.from('flammes').select('*, profils!profil_id(nom_complet, photo_path)').gt('expire_le', new Date().toISOString()).order('cree_le'),
+    sb.from('flammes_vues').select('flamme_id').eq('profil_id', uid)]);
+  if (error) throw error;
+  flammes.vues = new Set((vues || []).map((v) => v.flamme_id));
+  const parMembre = new Map();
+  (data || []).filter((f) => !mesBlocages.has(f.profil_id)).forEach((f) => {
+    if (!parMembre.has(f.profil_id)) parMembre.set(f.profil_id, { profil_id: f.profil_id, nom: f.profils?.nom_complet || 'Membre', photo: f.profils?.photo_path, liste: [] });
+    parMembre.get(f.profil_id).liste.push(f);
+  });
+  const groupes = [...parMembre.values()];
+  groupes.forEach((g) => { g.nonVues = g.profil_id !== uid && g.liste.some((f) => !flammes.vues.has(f.id)); g.derniere = g.liste[g.liste.length - 1].cree_le; });
+  // Les miennes d'abord, puis celles pas encore vues (les plus récentes en premier), puis les déjà vues
+  groupes.sort((a, b) => (b.profil_id === uid) - (a.profil_id === uid) || b.nonVues - a.nonVues || new Date(b.derniere) - new Date(a.derniere));
+  flammes.groupes = groupes;
+  return groupes;
+}
+async function bandeFlammes(zone) {
+  if (!zone) return;
+  let groupes = [];
+  try { groupes = await chargerFlammes(); } catch (e) { console.warn('flammes', e); }
+  const uid = etat.session.user.id;
+  const prenom = (n) => esc((n || '').trim().split(/\s+/)[0] || 'Membre');
+  zone.innerHTML = `<div class="bande-flammes">
+    <button class="flamme-rond ajout" id="allumer-flamme" aria-label="Allumer une flamme">
+      <span class="fr-cercle">${avatar(etat.profil?.nom_complet, etat.profil?.photo_path, 'avatar')}<span class="fr-plus">＋</span></span>
+      <span class="fr-nom">🔥 Allumer</span></button>
+    ${groupes.map((g, k) => `<button class="flamme-rond ${g.profil_id === uid ? 'mienne' : g.nonVues ? 'non-vue' : 'vue'}" data-groupe="${k}">
+      <span class="fr-cercle">${avatar(g.nom, g.photo, 'avatar')}${g.liste.length > 1 ? `<span class="fr-nb">${g.liste.length}</span>` : ''}</span>
+      <span class="fr-nom">${g.profil_id === uid ? 'Moi' : prenom(g.nom)}</span></button>`).join('')}
+    ${groupes.length ? '' : '<span class="doux petit fr-vide">🔥 Allumez la première flamme : une photo ou une courte vidéo, visible 24 h.</span>'}
+  </div>`;
+  $('#allumer-flamme').onclick = () => allumerFlamme();
+  zone.querySelectorAll('[data-groupe]').forEach((b) => { b.onclick = () => ouvrirFlammes(Number(b.dataset.groupe)); });
+}
+function allumerFlamme() {
+  let fichier = null, genre = null;
+  ouvrirModale(`<h2 style="margin-top:0">🔥 Allumer une flamme</h2>
+    <p class="doux petit" style="margin-top:0">Une photo avec un texte, ou une courte vidéo de ${FLAMME_VIDEO_MAX} secondes au plus. Tous les croyants la voient pendant 24 h, puis elle s'éteint d'elle-même.</p>
+    <div class="boutons" style="margin-bottom:10px">
+      <label class="btn secondaire">📷 Photo<input type="file" id="fl-photo" accept="image/*" hidden></label>
+      <label class="btn secondaire">🎬 Vidéo (${FLAMME_VIDEO_MAX} s)<input type="file" id="fl-video" accept="video/*" hidden></label>
+    </div>
+    <div id="fl-apercu" class="fl-apercu"></div>
+    <textarea id="fl-legende" maxlength="300" rows="3" placeholder="Votre texte (facultatif) : un verset, une pensée, un témoignage…"></textarea>
+    <p class="doux petit" id="fl-compte" style="text-align:right;margin:2px 0 8px">0/300</p>
+    <button class="btn plein" id="fl-allumer" disabled>🔥 Allumer</button>
+    <button class="btn secondaire plein" style="margin-top:8px" data-fermer>Annuler</button>`);
+  const pret = () => { $('#fl-allumer').disabled = !fichier; };
+  $('#fl-legende').oninput = () => { $('#fl-compte').textContent = `${$('#fl-legende').value.length}/300`; };
+  $('#fl-photo').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    fichier = await reduireImage(f); genre = 'photo';
+    if (fichier.size > 5 * 1024 * 1024) { fichier = null; pret(); return toast('Photo trop lourde (5 Mo max.).', true); }
+    $('#fl-apercu').innerHTML = `<img src="${URL.createObjectURL(fichier)}" alt="">`; pret();
+  };
+  $('#fl-video').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    $('#fl-apercu').innerHTML = '<p class="doux petit">Lecture de la vidéo…</p>';
+    let copie;
+    try { copie = f.size <= 150 * 1024 * 1024 ? new File([await f.arrayBuffer()], f.name || 'video.mp4', { type: f.type || 'video/mp4' }) : f; }
+    catch (_) { $('#fl-apercu').innerHTML = ''; return toast('Impossible de lire cette vidéo. Choisissez-la de nouveau.', true); }
+    const { d } = await dureeVideo(copie);
+    if (d > FLAMME_VIDEO_MAX + 1) { fichier = null; pret(); $('#fl-apercu').innerHTML = ''; return toast(`Vidéo trop longue : ${Math.round(d)} s. Une flamme vidéo fait ${FLAMME_VIDEO_MAX} secondes au plus.`, true); }
+    fichier = copie; genre = 'video'; fichier.duree = d;
+    $('#fl-apercu').innerHTML = `<video src="${URL.createObjectURL(copie)}" muted playsinline autoplay loop></video><span class="doux petit">${Math.round(d || 0)} s · ${(copie.size / 1048576).toFixed(1).replace('.', ',')} Mo</span>`; pret();
+  };
+  $('#fl-allumer').onclick = async (e) => {
+    const b = e.currentTarget, uid = etat.session.user.id, legende = $('#fl-legende').value.trim() || null;
+    b.disabled = true; b.textContent = 'Envoi…';
+    let chemin = null;
+    try {
+      if (genre === 'video') {
+        const duree = fichier.duree;
+        chemin = await envoyerVideoPub(fichier, b, { seau: 'flammes', dureeMax: FLAMME_VIDEO_MAX });
+        ouvrirModale('<p class="doux">🔥 Allumage de la flamme…</p>');
+        var ligne = { media_path: chemin, media_type: 'video', legende, duree_sec: Number.isFinite(duree) ? Math.min(31, Math.round(duree * 10) / 10) : null };
+      } else {
+        chemin = `${uid}/${Date.now()}.${fichier.type === 'image/png' ? 'png' : fichier.type === 'image/webp' ? 'webp' : 'jpg'}`;
+        const { error: eu } = await sb.storage.from('flammes').upload(chemin, fichier, { contentType: fichier.type || 'image/jpeg' });
+        if (eu) { chemin = null; throw new Error(/fetch|network/i.test(eu.message) ? 'La photo n\'a pas pu être envoyée (connexion coupée). Réessayez.' : eu.message); }
+        var ligne = { media_path: chemin, media_type: 'photo', legende };
+      }
+      const { error } = await sb.from('flammes').insert(ligne);
+      if (error) throw error;
+      fermerModale(); toast('🔥 Votre flamme est allumée pour 24 h.');
+      bandeFlammes($('#zone-flammes'));
+    } catch (err) {
+      if (chemin) sb.storage.from('flammes').remove([chemin]);
+      if (!$('#fl-allumer')) fermerModale();
+      erreur(err);
+      if ($('#fl-allumer')) { b.disabled = false; b.textContent = '🔥 Allumer'; }
+    }
+  };
+}
+function ouvrirFlammes(g) {
+  if (!flammes.groupes[g]) return;
+  flammes.g = g;
+  const gr = flammes.groupes[g], uid = etat.session.user.id;
+  // On commence à la première flamme pas encore vue
+  flammes.i = gr.profil_id === uid ? 0 : Math.max(0, gr.liste.findIndex((f) => !flammes.vues.has(f.id)));
+  if (!flammes.ouvert) {
+    history.pushState({ flammes: true }, ''); flammes.ouvert = true;
+    flammes.musique = !audio.paused;
+    document.body.classList.add('sans-defilement');
+    document.body.insertAdjacentHTML('beforeend', '<div id="flamme-plein" class="flamme-plein"></div>');
+  }
+  afficherFlamme();
+}
+function fermerFlammes(depuisRetour = false) {
+  clearTimeout(flammes.minuterie);
+  const el = $('#flamme-plein'); if (el) { el.querySelector('video')?.pause(); el.remove(); }
+  document.body.classList.remove('sans-defilement');
+  if (flammes.ouvert && !depuisRetour) { flammes.ouvert = false; history.back(); }
+  flammes.ouvert = false;
+  if (flammes.musique && audio.paused && etat.enCours) audio.play().catch(() => {});
+  if ($('#zone-flammes')) bandeFlammes($('#zone-flammes'));
+}
+window.addEventListener('popstate', () => { if (flammes.ouvert) fermerFlammes(true); });
+function flammeSuivante(sens = 1) {
+  clearTimeout(flammes.minuterie);
+  const gr = flammes.groupes[flammes.g];
+  let i = flammes.i + sens, g = flammes.g;
+  if (i >= gr.liste.length) { g++; i = 0; }
+  else if (i < 0) { g--; if (g >= 0) i = flammes.groupes[g].liste.length - 1; else { g = 0; i = 0; } }
+  if (g >= flammes.groupes.length) return fermerFlammes();
+  flammes.g = g; flammes.i = i;
+  afficherFlamme();
+}
+function lancerMinuterieFlamme(ms) {
+  clearTimeout(flammes.minuterie);
+  flammes.debut = Date.now(); flammes.reste = ms;
+  const barre = $('#flamme-plein .fp-barres span.actif i');
+  if (barre) { barre.style.transition = 'none'; barre.style.width = barre.dataset.fait || '0%'; void barre.offsetWidth; barre.style.transition = `width ${ms}ms linear`; barre.style.width = '100%'; }
+  flammes.minuterie = setTimeout(() => flammeSuivante(1), ms);
+}
+function pauseFlamme(oui) {
+  const el = $('#flamme-plein'); if (!el) return;
+  const v = el.querySelector('video'), barre = el.querySelector('.fp-barres span.actif i');
+  if (oui && !flammes.pause) {
+    flammes.pause = true;
+    if (v) v.pause();
+    else {
+      clearTimeout(flammes.minuterie);
+      flammes.reste = Math.max(0, flammes.reste - (Date.now() - flammes.debut));
+      if (barre) { const w = getComputedStyle(barre).width, tot = getComputedStyle(barre.parentElement).width; barre.style.transition = 'none'; barre.style.width = w; barre.dataset.fait = (parseFloat(w) / parseFloat(tot) * 100) + '%'; }
+    }
+  } else if (!oui && flammes.pause) {
+    flammes.pause = false;
+    if (v) v.play().catch(() => {});
+    else lancerMinuterieFlamme(flammes.reste);
+  }
+}
+function afficherFlamme() {
+  const el = $('#flamme-plein'); if (!el) return;
+  const gr = flammes.groupes[flammes.g], f = gr.liste[flammes.i], uid = etat.session.user.id;
+  const mienne = gr.profil_id === uid, peutEteindre = mienne || estAdmin() || estModerateur();
+  flammes.pause = false;
+  el.innerHTML = `
+    <div class="fp-barres">${gr.liste.map((x, k) => `<span class="${k === flammes.i ? 'actif' : ''}"><i style="width:${k < flammes.i ? '100%' : '0%'}"></i></span>`).join('')}</div>
+    <div class="fp-tete">
+      <a class="fp-auteur" href="#/membre/${gr.profil_id}" data-fp-membre>${avatar(gr.nom, gr.photo, 'avatar petit-avatar')}<span><b>${esc(gr.nom)}</b><small>🔥 ${depuisLe(f.cree_le)}</small></span></a>
+      <button class="fp-btn" id="fp-fermer" aria-label="Fermer">✕</button>
+    </div>
+    <div class="fp-media">${f.media_type === 'video'
+      ? `<video src="${esc(urlFlamme(f.media_path))}" playsinline autoplay preload="auto"></video>`
+      : `<img src="${esc(urlFlamme(f.media_path))}" alt="">`}</div>
+    <div class="fp-zone gauche" data-fp="-1"></div><div class="fp-zone droite" data-fp="1"></div>
+    ${f.legende ? `<div class="fp-legende">${esc(f.legende)}</div>` : ''}
+    <div class="fp-pied">
+      ${mienne ? '<button class="fp-btn large" id="fp-vues">👁 … vues</button>' : '<span></span>'}
+      ${peutEteindre ? '<button class="fp-btn" id="fp-eteindre" aria-label="Éteindre cette flamme">🗑</button>' : ''}
+    </div>`;
+  $('#fp-fermer').onclick = () => fermerFlammes();
+  el.querySelector('[data-fp-membre]').onclick = (e) => { e.preventDefault(); fermerFlammes(); setTimeout(() => { location.hash = `#/membre/${gr.profil_id}`; }, 80); };
+  // Toucher à gauche / à droite : précédente / suivante ; appui long : pause
+  el.querySelectorAll('[data-fp]').forEach((z) => {
+    let appui = 0, long = null;
+    z.onpointerdown = () => { appui = Date.now(); long = setTimeout(() => pauseFlamme(true), 250); };
+    z.onpointerup = () => { clearTimeout(long); if (Date.now() - appui < 250) flammeSuivante(Number(z.dataset.fp)); else pauseFlamme(false); };
+    z.onpointerleave = () => { clearTimeout(long); if (flammes.pause) pauseFlamme(false); };
+  });
+  if (!mienne && !flammes.vues.has(f.id)) {
+    flammes.vues.add(f.id);
+    sb.from('flammes_vues').upsert({ flamme_id: f.id, profil_id: uid }, { onConflict: 'flamme_id,profil_id', ignoreDuplicates: true }).then(() => {});
+  }
+  if (mienne) {
+    sb.from('flammes_vues').select('profil_id, vu_le, profils!profil_id(nom_complet, photo_path)').eq('flamme_id', f.id).order('vu_le', { ascending: false }).then(({ data }) => {
+      const b = $('#fp-vues'); if (!b) return;
+      const liste = data || [];
+      b.textContent = `👁 ${liste.length} vue${liste.length > 1 ? 's' : ''}`;
+      b.onclick = () => {
+        pauseFlamme(true);
+        const p = $('#flamme-plein');
+        p.insertAdjacentHTML('beforeend', `<div class="fp-vues-liste"><div class="fp-vues-tete"><b>👁 Vue par ${liste.length} croyant${liste.length > 1 ? 's' : ''}</b><button class="fp-btn" id="fp-vues-fermer">✕</button></div>
+          ${liste.map((v) => `<div class="fp-vue">${avatar(v.profils?.nom_complet, v.profils?.photo_path, 'avatar petit-avatar')}<span>${esc(v.profils?.nom_complet || 'Membre')}</span><small class="doux">${depuisLe(v.vu_le)}</small></div>`).join('') || '<p class="doux">Personne ne l\'a encore vue.</p>'}</div>`);
+        $('#fp-vues-fermer').onclick = () => { $('.fp-vues-liste')?.remove(); pauseFlamme(false); };
+      };
+    });
+  }
+  $('#fp-eteindre')?.addEventListener('click', () => {
+    pauseFlamme(true);
+    $('#flamme-plein').insertAdjacentHTML('beforeend', `<div class="fp-vues-liste"><b>🗑 Éteindre cette flamme ?</b><p class="doux">Elle disparaîtra tout de suite pour tout le monde.</p>
+      <div class="boutons"><button class="btn secondaire" id="fp-non">Annuler</button><button class="btn danger" id="fp-oui">Éteindre</button></div></div>`);
+    $('#fp-non').onclick = () => { $('.fp-vues-liste')?.remove(); pauseFlamme(false); };
+    $('#fp-oui').onclick = async () => {
+      const { error } = await sb.from('flammes').delete().eq('id', f.id);
+      if (error) return erreur(error);
+      toast('Flamme éteinte.');
+      gr.liste.splice(flammes.i, 1);
+      if (!gr.liste.length) { flammes.groupes.splice(flammes.g, 1); return fermerFlammes(); }
+      flammes.i = Math.min(flammes.i, gr.liste.length - 1); afficherFlamme();
+    };
+  });
+  const v = el.querySelector('video');
+  if (v) {
+    if (!audio.paused) audio.pause();
+    clearTimeout(flammes.minuterie);
+    const barre = el.querySelector('.fp-barres span.actif i');
+    v.ontimeupdate = () => { if (barre && v.duration) { barre.style.transition = 'none'; barre.style.width = (v.currentTime / v.duration * 100) + '%'; } };
+    v.onended = () => flammeSuivante(1);
+    v.onerror = () => lancerMinuterieFlamme(3000);
+    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+  } else {
+    const img = el.querySelector('.fp-media img');
+    const go = () => lancerMinuterieFlamme(FLAMME_PHOTO_MS);
+    if (img.complete) go(); else { img.onload = go; img.onerror = go; }
+  }
+}
+
+// =========================================================
 // PLAYLISTS PERSONNELLES : artistes offerts (Theway-musique) pour tous, autres artistes pour les abonnés Premium
 // =========================================================
 const ajoutableEnPlaylist = (t) => estAbonne() || artisteGratuit(t?.artistes?.id || t?.artiste_id);
@@ -4617,7 +4855,7 @@ async function vueFil(onglet = 'actualites') {
   vue.innerHTML = `
     ${estAdmin() ? '<div id="alerte-admin"></div><div id="zone-notif-accueil"></div>' : ''}
     <div id="zone-directs"></div>
-    ${type === 'message' ? '<div id="zone-anniv"></div>' : ''}
+    ${type === 'message' ? '<div id="zone-flammes" class="zone-flammes"></div><div id="zone-anniv"></div>' : ''}
     ${ongletsFil(type === 'message' ? 'actualites' : 'evenements', nbAutreOnglet, directEnCours)}
     ${type === 'message' ? '<div id="zone-ens-accueil"></div><div id="zone-bible-accueil"></div>' : ''}
     ${liste.filter(estNouveau).length ? `<div class="bandeau-nouveautes">✦ <b>${liste.filter(estNouveau).length}</b> ${type === 'message' ? (liste.filter(estNouveau).length > 1 ? 'nouvelles actualités' : 'nouvelle actualité') : (liste.filter(estNouveau).length > 1 ? 'nouveaux événements' : 'nouvel événement')} depuis votre dernière visite</div>` : ''}
@@ -4658,7 +4896,7 @@ async function vueFil(onglet = 'actualites') {
     <div id="fil">${html}</div>`;
 
   $$('[data-fil]').forEach((b) => b.onclick = () => { location.hash = `#/accueil/${b.dataset.fil}`; });
-  if (type === 'message') { bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil'), true); majLigneBibleAccueil(); placerEncartsPartenaires($('#fil')); }
+  if (type === 'message') { bandeFlammes($('#zone-flammes')); bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil'), true); majLigneBibleAccueil(); placerEncartsPartenaires($('#fil')); }
   else compterArchives().then((n) => { const x = $('#nb-archives'); if (x && n) { x.textContent = n; x.classList.remove('cache'); } });
   if (estAdmin()) {
     majAlertesAdmin();
@@ -9124,11 +9362,11 @@ function reduireVideo(fichier, infos, progres) {
   });
 }
 // Prépare puis envoie la vidéo ; renvoie son chemin dans le stockage
-async function envoyerVideoPub(fichier, bouton) {
+async function envoyerVideoPub(fichier, bouton, { seau = 'videos-pub', dureeMax = VIDEO_DUREE_MAX } = {}) {
   if (!fichier) return null;
   if (fichier.size > 500 * 1024 * 1024) throw new Error('Vidéo trop lourde (500 Mo max. au départ).');
   const infos = await dureeVideo(fichier);
-  if (infos.d > VIDEO_DUREE_MAX + 1) throw new Error(`Vidéo trop longue : ${Math.round(infos.d)} s. Les courtes vidéos font 3 minutes au plus.`);
+  if (infos.d > dureeMax + 1) throw new Error(`Vidéo trop longue : ${Math.round(infos.d)} s. ${dureeMax < 60 ? `Une flamme vidéo fait ${dureeMax} secondes au plus.` : 'Les courtes vidéos font 3 minutes au plus.'}`);
   let blob = fichier, type = fichier.type || 'video/mp4', ext = /webm/.test(type) ? 'webm' : 'mp4';
   const directe = fichier.size <= VIDEO_DIRECTE_MAX && /video\/(mp4|webm)/.test(type);
   if (!directe) {
@@ -9147,10 +9385,10 @@ async function envoyerVideoPub(fichier, bouton) {
   const chemin = `${etat.session.user.id}/${Date.now()}.${ext}`;
   const taille = (blob.size / 1048576).toFixed(1).replace('.', ',');
   const suivre = (x) => { if (bouton) bouton.textContent = `Envoi de la vidéo… ${Math.round(x * 100)} % (${taille} Mo)`; };
-  let { error } = await envoyerAvecProgres('videos-pub', chemin, blob, type, suivre);
+  let { error } = await envoyerAvecProgres(seau, chemin, blob, type, suivre);
   if (error && /fetch|network|réseau/i.test(error.message)) {   // un nouvel essai automatique avant d'abandonner
     await new Promise((r) => setTimeout(r, 2000));
-    ({ error } = await envoyerAvecProgres('videos-pub', chemin, blob, type, suivre));
+    ({ error } = await envoyerAvecProgres(seau, chemin, blob, type, suivre));
   }
   if (error) throw new Error(/fetch|network/i.test(error.message) ? 'La vidéo n\'a pas pu être envoyée (connexion coupée). Réessayez.' : error.message);
   return chemin;
