@@ -913,6 +913,68 @@ function brancherLignes(racine) {
 }
 
 // =========================================================
+// RÉACTIONS : toucher le cœur = ♥ ; appui long = choisir 😭 🤣 🎂 🫣 🙏 😡
+// =========================================================
+const REACTIONS = ['❤️', '😭', '🤣', '🎂', '🫣', '🙏', '😡'];
+const mesReactions = new Map();   // publication → ma réaction
+let reactionVoulue = null;
+const reactionAuto = (id) => { const r = reactionVoulue || '❤️'; reactionVoulue = null; mesReactions.set(id, r); return r; };
+function iconeJaime(id, aime, plein = false) {
+  if (!aime) return '♡';
+  const r = mesReactions.get(id) || '❤️';
+  return r === '❤️' ? (plein ? '♥' : '<span class="aime">♥</span>') : `<span class="emoji-reaction">${r}</span>`;
+}
+(function reactionsAppuiLong() {
+  let minuteur = null, cible = null, x0 = 0, y0 = 0, ignorerClic = false;
+  const boutonDe = (el) => el?.closest?.('[data-jaime], [data-lv="jaime"]');
+  const pubDe = (b) => b.closest('[data-pub]')?.dataset.pub || (b.matches('[data-lv="jaime"]') ? lecteurVideos.courant?.id : null);
+  document.addEventListener('pointerdown', (e) => {
+    const b = boutonDe(e.target); if (!b || e.target.closest('[data-lv-qui]')) return;
+    cible = b; x0 = e.clientX; y0 = e.clientY;
+    clearTimeout(minuteur);
+    minuteur = setTimeout(() => { ignorerClic = true; ouvrirReactions(b); try { navigator.vibrate?.(25); } catch (_) {} }, 450);
+  }, true);
+  const annuler = () => { clearTimeout(minuteur); minuteur = null; };
+  document.addEventListener('pointerup', annuler, true);
+  document.addEventListener('pointercancel', annuler, true);
+  document.addEventListener('pointermove', (e) => { if (minuteur && Math.hypot(e.clientX - x0, e.clientY - y0) > 12) annuler(); }, true);
+  document.addEventListener('contextmenu', (e) => { if (boutonDe(e.target)) e.preventDefault(); }, true);
+  // Après un appui long, le « clic » qui suit ne doit pas retirer le cœur
+  document.addEventListener('click', (e) => { if (ignorerClic && boutonDe(e.target)) { e.stopPropagation(); e.preventDefault(); } ignorerClic = false; }, true);
+  function ouvrirReactions(b) {
+    const id = pubDe(b); if (!id) return;
+    document.querySelector('.choix-reactions')?.remove();
+    const r = b.getBoundingClientRect();
+    const barre = document.createElement('div');
+    barre.className = 'choix-reactions';
+    barre.innerHTML = REACTIONS.map((x) => `<button data-reac="${x}" class="${mesReactions.get(id) === x ? 'choisie' : ''}" aria-label="Réagir ${x}">${x}</button>`).join('');
+    document.body.appendChild(barre);
+    const l = barre.offsetWidth, h = barre.offsetHeight;
+    barre.style.left = Math.max(8, Math.min(window.innerWidth - l - 8, r.left + r.width / 2 - l / 2)) + 'px';
+    barre.style.top = Math.max(8, r.top - h - 10) + 'px';
+    const fermer = (ev) => { if (!barre.contains(ev.target)) { barre.remove(); document.removeEventListener('pointerdown', fermer, true); } };
+    setTimeout(() => document.addEventListener('pointerdown', fermer, true), 0);
+    barre.onclick = async (ev) => {
+      const choix = ev.target.closest('[data-reac]')?.dataset.reac; if (!choix) return;
+      barre.remove(); document.removeEventListener('pointerdown', fermer, true);
+      if (mesReactions.has(id)) {
+        // Déjà réagi : on change seulement l'émoji
+        if (mesReactions.get(id) === choix) return;
+        const { error } = await sb.from('publication_jaimes').update({ reaction: choix }).eq('publication_id', id).eq('profil_id', etat.session.user.id);
+        if (error) return erreur(error);
+        mesReactions.set(id, choix);
+        document.querySelectorAll(`[data-pub="${id}"] [data-jaime]`).forEach((c) => { c.innerHTML = iconeJaime(id, true); });
+        if (lecteurVideos.courant?.id === id) { const s = document.querySelector('#lecteur-videos [data-lv="jaime"] span'); if (s) s.innerHTML = iconeJaime(id, true, true); }
+      } else {
+        // Pas encore réagi : le clic normal ajoute la réaction choisie
+        reactionVoulue = choix; ignorerClic = false;
+        b.click();
+      }
+    };
+  }
+})();
+
+// =========================================================
 // 🔥 FLAMMES : photo + texte ou courte vidéo (30 s), qui s'éteignent après 24 h
 // =========================================================
 const FLAMME_VIDEO_MAX = 30, FLAMME_PHOTO_MS = 6000;
@@ -5071,7 +5133,7 @@ async function vueFil(onglet = 'actualites') {
       : sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), evenement:publications!evenement_id(evt_titre, evt_date, evt_lieu, image_path, images)').eq('type', type))
       .or(`statut.eq.publie,auteur_id.eq.${uid}`)
       .order(type === 'evenement' ? 'evt_date' : 'cree_le', { ascending: type === 'evenement' }).limit(200),
-    sb.from('publication_jaimes').select('publication_id').eq('profil_id', uid),
+    sb.from('publication_jaimes').select('publication_id, reaction').eq('profil_id', uid),
     sb.rpc('nouveautes_fil'),
     chargerMesBillets(),
     sb.from('directs').select('id').eq('statut', 'en_direct').limit(1),
@@ -5081,6 +5143,7 @@ async function vueFil(onglet = 'actualites') {
   const directEnCours = !!enCoursDirect?.length;
   if (error) throw error;
   const aimes = new Set((mesJaimes || []).map((x) => x.publication_id));
+  (mesJaimes || []).forEach((x) => mesReactions.set(x.publication_id, x.reaction || '❤️'));
   try { lecteurVideos.aimes = aimes; } catch (_) {}   // le lecteur vidéo garde les « j'aime » du fil à jour
   // Nouveautés depuis la dernière visite de cet onglet
   const vuAvant = new Date((type === 'message' ? nouveautes?.vu_actualites : nouveautes?.vu_evenements) || 0);
@@ -5252,10 +5315,10 @@ async function vueFil(onglet = 'actualites') {
       const b = e.target.closest('[data-jaime]'); b.disabled = true;
       const r = aimes.has(id)
         ? await sb.from('publication_jaimes').delete().eq('publication_id', id).eq('profil_id', uid)
-        : await sb.from('publication_jaimes').insert({ publication_id: id, profil_id: uid });
+        : await sb.from('publication_jaimes').insert({ publication_id: id, profil_id: uid, reaction: reactionAuto(id) });
       b.disabled = false;
       if (r.error) return erreur(r.error);
-      if (aimes.has(id)) { aimes.delete(id); p.nb_jaime = Math.max(0, p.nb_jaime - 1); } else { aimes.add(id); p.nb_jaime++; }
+      if (aimes.has(id)) { aimes.delete(id); mesReactions.delete(id); p.nb_jaime = Math.max(0, p.nb_jaime - 1); } else { aimes.add(id); p.nb_jaime++; }
       majJaime(carte, aimes.has(id), p.nb_jaime);
     }
     if (e.target.closest('[data-qui-aime]')) return quiAime(p);
@@ -5297,7 +5360,7 @@ function badgeStatutPub(p) {
 }
 function piedReactions(p, aimes) {
   return `<div class="pub-actions">
-      <span class="groupe-jaime"><button class="btn secondaire petit" data-jaime title="J'aime">${aimes.has(p.id) ? '<span class="aime">♥</span>' : '♡'}</button><button class="btn secondaire petit" data-qui-aime title="Voir qui a aimé">${p.nb_jaime}</button></span>
+      <span class="groupe-jaime"><button class="btn secondaire petit" data-jaime title="J'aime · appui long : autres réactions">${iconeJaime(p.id, aimes.has(p.id))}</button><button class="btn secondaire petit" data-qui-aime title="Voir qui a aimé">${p.nb_jaime}</button></span>
       <button class="btn secondaire petit" data-com>💬 ${p.nb_commentaires}</button>
     </div>
     <div class="zone-com cache"></div>`;
@@ -5305,7 +5368,7 @@ function piedReactions(p, aimes) {
 // Met à jour le cœur et le nombre de « j'aime » d'une carte
 function majJaime(carte, aime, nb) {
   const c = carte.querySelector('[data-jaime]'), n = carte.querySelector('[data-qui-aime]');
-  if (c) c.innerHTML = aime ? '<span class="aime">♥</span>' : '♡';
+  if (c) c.innerHTML = iconeJaime(carte.dataset.pub, aime);
   if (n) n.textContent = nb;
 }
 // Tout le monde peut voir qui a aimé une publication (le plus récent en haut)
@@ -5313,14 +5376,16 @@ async function quiAime(p) {
   if (!p.nb_jaime) return toast('Personne n\'a encore aimé cette publication.');
   $('#modale').classList.toggle('au-dessus', !!$('#lecteur-videos'));   // au-dessus du lecteur vidéo plein écran
   ouvrirModale('<p class="doux">Chargement…</p>');
-  const { data, error } = await sb.from('publication_jaimes').select('profil_id, cree_le, profils!profil_id(nom_complet, photo_path)')
+  const { data, error } = await sb.from('publication_jaimes').select('profil_id, cree_le, reaction, profils!profil_id(nom_complet, photo_path)')
     .eq('publication_id', p.id).order('cree_le', { ascending: false });
   if (error) { fermerModale(); return erreur(error); }
   const l = (data || []).filter((x) => !mesBlocages.has(x.profil_id));
-  ouvrirModale(`<h2 style="margin-top:0"><span class="aime">♥</span> Ont aimé</h2>
+  const parEmoji = {}; l.forEach((x) => { parEmoji[x.reaction || '❤️'] = (parEmoji[x.reaction || '❤️'] || 0) + 1; });
+  ouvrirModale(`<h2 style="margin-top:0">Réactions</h2>
     <p class="doux petit">${l.length} personne${l.length > 1 ? 's' : ''}</p>
+    <div class="resume-reactions">${REACTIONS.filter((r) => parEmoji[r]).map((r) => `<span>${r} ${parEmoji[r]}</span>`).join('')}</div>
     <div class="liste-qui-aime">${l.map((x) => `<a class="ligne-qui-aime" href="#/membre/${x.profil_id}" data-fermer>
-      ${avatar(x.profils?.nom_complet, x.profils?.photo_path)}
+      <span class="avatar-reaction">${avatar(x.profils?.nom_complet, x.profils?.photo_path)}<i>${x.reaction || '❤️'}</i></span>
       <div style="flex:1;min-width:0"><b>${esc(x.profils?.nom_complet || 'Membre')}</b>${x.profil_id === etat.session?.user.id ? ' <span class="doux petit">(vous)</span>' : ''}
         <div class="doux petit">${momentPrecis(x.cree_le)}</div></div></a>`).join('') || '<p class="doux">Personne pour le moment.</p>'}</div>
     <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
@@ -7296,11 +7361,12 @@ async function vueMembre(id) {
     sb.from('priorites').select('profil_id, cible_id, cree_le, choisi:profils!cible_id(id, nom_complet, photo_path), choisit:profils!profil_id(id, nom_complet, photo_path)').or(moi ? `profil_id.eq.${uid},cible_id.eq.${uid}` : `and(profil_id.eq.${uid},cible_id.eq.${id}),and(profil_id.eq.${id},cible_id.eq.${uid})`),
     sb.from('publications').select('*, profils!auteur_id(nom_complet, photo_path), categories_billets(id, nom, prix, devise, ordre), evenement:publications!evenement_id(evt_titre, evt_date, evt_lieu, image_path, images)').eq('auteur_id', id).in('type', ['message', 'evenement']).order('cree_le', { ascending: false }).limit(100),
     sb.from('directs').select('id, titre, statut, debut_prevu, demarre_le, cree_le').eq('cree_par', id).order('cree_le', { ascending: false }).limit(30),
-    sb.from('publication_jaimes').select('publication_id').eq('profil_id', uid)
+    sb.from('publication_jaimes').select('publication_id, reaction').eq('profil_id', uid)
   ]);
   if (error) throw error;
   if (!p) { vue.innerHTML = '<div class="vide">Membre introuvable.</div>'; return; }
   const aimes = new Set((mesJaimes || []).map((x) => x.publication_id));
+  (mesJaimes || []).forEach((x) => mesReactions.set(x.publication_id, x.reaction || '❤️'));
   const jeLaiChoisi = (liens || []).some((l) => l.profil_id === uid && l.cible_id === id);
   const ilMaChoisi = (liens || []).some((l) => l.profil_id === id && l.cible_id === uid);
   const mesChoix = moi ? (liens || []).filter((l) => l.profil_id === uid) : [];
@@ -7391,10 +7457,10 @@ async function vueMembre(id) {
       const b = e.target.closest('[data-jaime]'); b.disabled = true;
       const r = aimes.has(x.id)
         ? await sb.from('publication_jaimes').delete().eq('publication_id', x.id).eq('profil_id', uid)
-        : await sb.from('publication_jaimes').insert({ publication_id: x.id, profil_id: uid });
+        : await sb.from('publication_jaimes').insert({ publication_id: x.id, profil_id: uid, reaction: reactionAuto(x.id) });
       b.disabled = false;
       if (r.error) return erreur(r.error);
-      if (aimes.has(x.id)) { aimes.delete(x.id); x.nb_jaime = Math.max(0, x.nb_jaime - 1); } else { aimes.add(x.id); x.nb_jaime++; }
+      if (aimes.has(x.id)) { aimes.delete(x.id); mesReactions.delete(x.id); x.nb_jaime = Math.max(0, x.nb_jaime - 1); } else { aimes.add(x.id); x.nb_jaime++; }
       majJaime(carte, aimes.has(x.id), x.nb_jaime);
     }
     if (e.target.closest('[data-qui-aime]')) return quiAime(x);
@@ -9743,7 +9809,8 @@ function videoAuHasard() {
 async function afficherVideoPlein(p) {
   lecteurVideos.courant = p; lecteurVideos.vues.add(p.id);
   const uid = etat.session.user.id;
-  const { data: aime } = await sb.from('publication_jaimes').select('profil_id').eq('publication_id', p.id).eq('profil_id', uid).maybeSingle();
+  const { data: aime } = await sb.from('publication_jaimes').select('profil_id, reaction').eq('publication_id', p.id).eq('profil_id', uid).maybeSingle();
+  if (aime) mesReactions.set(p.id, aime.reaction || '❤️'); else mesReactions.delete(p.id);
   let el = $('#lecteur-videos');
   if (!el) { el = document.createElement('div'); el.id = 'lecteur-videos'; document.body.appendChild(el); document.body.classList.add('sans-defilement'); }
   el.innerHTML = `
@@ -9751,7 +9818,7 @@ async function afficherVideoPlein(p) {
     <button class="lv-fermer" title="Retour au fil">✕</button>
     <div class="lv-infos"><b>${esc(p.profils?.nom_complet || 'Membre')}</b>${p.texte ? `<div class="lv-texte">${texteRiche(p.texte)}</div>` : ''}</div>
     <div class="lv-actions">
-      <button data-lv="jaime" class="${aime ? 'aime' : ''}"><span>${aime ? '♥' : '♡'}</span><small data-lv-qui title="Voir qui a aimé">${p.nb_jaime || 0}</small></button>
+      <button data-lv="jaime" class="${aime ? 'aime' : ''}" title="J'aime · appui long : autres réactions"><span>${iconeJaime(p.id, !!aime, true)}</span><small data-lv-qui title="Voir qui a aimé">${p.nb_jaime || 0}</small></button>
       <button data-lv="com"><span>💬</span><small>${p.nb_commentaires || 0}</small></button>
       <button data-lv="suiv"><span>🔀</span><small>Suivante</small></button>
     </div>
@@ -9772,10 +9839,11 @@ async function afficherVideoPlein(p) {
       b.disabled = true;
       const deja = b.classList.contains('aime');
       const r = deja ? await sb.from('publication_jaimes').delete().eq('publication_id', p.id).eq('profil_id', uid)
-                     : await sb.from('publication_jaimes').insert({ publication_id: p.id, profil_id: uid });
+                     : await sb.from('publication_jaimes').insert({ publication_id: p.id, profil_id: uid, reaction: reactionAuto(p.id) });
       b.disabled = false; if (r.error) return erreur(r.error);
+      if (deja) mesReactions.delete(p.id);
       p.nb_jaime = Math.max(0, (p.nb_jaime || 0) + (deja ? -1 : 1));
-      b.classList.toggle('aime', !deja); b.innerHTML = `<span>${deja ? '♡' : '♥'}</span><small data-lv-qui title="Voir qui a aimé">${p.nb_jaime}</small>`;
+      b.classList.toggle('aime', !deja); b.innerHTML = `<span>${iconeJaime(p.id, !deja, true)}</span><small data-lv-qui title="Voir qui a aimé">${p.nb_jaime}</small>`;
       if (lecteurVideos.aimes) { if (deja) lecteurVideos.aimes.delete(p.id); else lecteurVideos.aimes.add(p.id); }
       // la carte du fil, en dessous, reste à jour
       const cb = document.querySelector(`#fil [data-pub="${p.id}"]`);

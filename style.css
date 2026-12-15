@@ -1463,3 +1463,14 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .ligne-sonnerie button[data-fabriquer] { font-size: 17px; }
 .rapides-debut { margin: 6px 0; gap: 6px; flex-wrap: wrap; }
 .rapides-debut .btn { padding: 4px 10px; min-height: 0; }
+
+/* Réactions (appui long sur le cœur) */
+.choix-reactions { position: fixed; z-index: 9500; display: flex; gap: 2px; padding: 6px 8px; border-radius: 30px; background: var(--carte, #241e38); box-shadow: 0 6px 24px rgba(0,0,0,.35); border: 1px solid var(--ligne); animation: reac-entree .18s ease-out; }
+.choix-reactions button { background: none; border: 0; font-size: 28px; width: 44px; height: 44px; border-radius: 50%; cursor: pointer; transition: transform .12s; line-height: 1; }
+.choix-reactions button:hover, .choix-reactions button:active { transform: scale(1.35) translateY(-4px); }
+.choix-reactions button.choisie { background: rgba(212,160,23,.25); }
+@keyframes reac-entree { from { opacity: 0; transform: translateY(8px) scale(.9); } to { opacity: 1; transform: none; } }
+.emoji-reaction { font-size: 1.15em; line-height: 1; }
+[data-jaime], [data-lv="jaime"] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.resume-reactions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; } .resume-reactions span { background: var(--fond); border-radius: 14px; padding: 3px 10px; }
+.avatar-reaction { position: relative; display: inline-block; } .avatar-reaction i { position: absolute; right: -4px; bottom: -4px; font-style: normal; font-size: 16px; }
