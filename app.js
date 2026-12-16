@@ -4440,12 +4440,24 @@ function diapositivesChant(c, repeter) {
   if (out[out.length - 1] !== ref) out.push(ref);
   return out;
 }
+// Écran toujours allumé tant qu'une chanson du recueil est ouverte (on chante sans toucher le téléphone)
+const veilleChant = { verrou: null };
+async function garderEcranChant() {
+  if (!('wakeLock' in navigator) || veilleChant.verrou || document.visibilityState !== 'visible') return;
+  try { veilleChant.verrou = await navigator.wakeLock.request('screen'); veilleChant.verrou.addEventListener('release', () => { veilleChant.verrou = null; }); } catch (_) {}
+}
+function libererEcranChant() { try { veilleChant.verrou?.release(); } catch (_) {} veilleChant.verrou = null; }
+// Android relâche le verrou quand on quitte l'application : on le reprend au retour
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && document.querySelector('#pres')) garderEcranChant(); });
+// En quittant la chanson, l'écran peut de nouveau s'éteindre normalement
+window.addEventListener('hashchange', () => setTimeout(() => { if (!document.querySelector('#pres')) libererEcranChant(); }, 400));
 function presenterChant(chants, c) {
   let repeter = lsLire('mw-chant-refrain') !== 'non';
   let entier = lsLire('mw-chant-vue') !== 'diapos';   // par défaut : la chanson entière sur l'écran
   let diapos = [], i = 0, zoom = 1, taillePx = 16;   // zoom propre à chaque chant (1 = ajusté automatiquement)
   const idx = chants.indexOf(c);
   const prec = chants[idx - 1], suiv = chants[idx + 1];
+  garderEcranChant();
   vue.innerHTML = `
     <div class="presentation-chant" id="pres">
       <div class="pc-haut">
