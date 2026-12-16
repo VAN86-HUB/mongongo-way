@@ -913,6 +913,62 @@ function brancherLignes(racine) {
 }
 
 // =========================================================
+// TEXTES LONGS : repliés dans le fil, « Lire la suite » ou lecture en plein écran
+// =========================================================
+const texteEstLong = (t) => (t || '').length > 550 || (t || '').split('\n').length > 9;
+function blocTexte(t) {
+  if (!texteEstLong(t)) return `<p class="pub-texte">${texteRiche(t)}</p>`;
+  return `<div class="pub-texte-zone replie"><p class="pub-texte">${texteRiche(t)}</p>
+    <div class="pub-texte-outils"><button type="button" class="lien-bouton" data-deplier>Lire la suite ▾</button><button type="button" class="lien-bouton" data-plein-ecran>⛶ Plein écran</button></div></div>`;
+}
+var lecturePleine = { ouvert: false, taille: 19 };
+try { lecturePleine.taille = Number(localStorage.getItem('mw-taille-lecture')) || 19; } catch (_) {}
+document.addEventListener('click', (e) => {
+  const dep = e.target.closest('[data-deplier]');
+  if (dep) {
+    e.stopPropagation();
+    const z = dep.closest('.pub-texte-zone'), ouvert = z.classList.toggle('replie') === false;
+    dep.textContent = ouvert ? 'Réduire ▴' : 'Lire la suite ▾';
+    if (!ouvert) z.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    return;
+  }
+  const pe = e.target.closest('[data-plein-ecran]');
+  if (pe) { e.stopPropagation(); ouvrirLecturePleine(pe.closest('.pub-texte-zone')); }
+}, true);
+function ouvrirLecturePleine(zone) {
+  const carte = zone.closest('[data-pub], .carte, article');
+  const auteur = carte?.querySelector('.nom-auteur')?.textContent || '';
+  const date = carte?.querySelector('.pub-entete .doux.petit')?.textContent || '';
+  document.querySelector('#lecture-pleine')?.remove();
+  const el = document.createElement('div');
+  el.id = 'lecture-pleine';
+  el.innerHTML = `<div class="lp-barre">
+      <button class="lp-btn" data-lp="fermer" aria-label="Fermer">✕</button>
+      <div class="lp-titre"><b>${esc(auteur)}</b><small>${esc(date)}</small></div>
+      <button class="lp-btn" data-lp="moins" aria-label="Texte plus petit">A−</button><button class="lp-btn" data-lp="plus" aria-label="Texte plus grand">A+</button>
+    </div>
+    <div class="lp-corps"><div class="lp-texte" style="font-size:${lecturePleine.taille}px">${zone.querySelector('.pub-texte').innerHTML}</div>
+      <button class="btn secondaire plein lp-fin" data-lp="fermer">✕ Fermer la lecture</button></div>`;
+  document.body.appendChild(el);
+  document.body.classList.add('sans-defilement');
+  history.pushState({ lecturePleine: true }, ''); lecturePleine.ouvert = true;
+  el.onclick = (ev) => {
+    const b = ev.target.closest('[data-lp]'); if (!b) return;
+    if (b.dataset.lp === 'fermer') return fermerLecturePleine();
+    lecturePleine.taille = Math.max(14, Math.min(30, lecturePleine.taille + (b.dataset.lp === 'plus' ? 2 : -2)));
+    el.querySelector('.lp-texte').style.fontSize = lecturePleine.taille + 'px';
+    try { localStorage.setItem('mw-taille-lecture', lecturePleine.taille); } catch (_) {}
+  };
+}
+function fermerLecturePleine(depuisRetour = false) {
+  document.querySelector('#lecture-pleine')?.remove();
+  document.body.classList.remove('sans-defilement');
+  if (lecturePleine.ouvert && !depuisRetour) { lecturePleine.ouvert = false; history.back(); }
+  lecturePleine.ouvert = false;
+}
+window.addEventListener('popstate', () => { if (lecturePleine.ouvert) fermerLecturePleine(true); });
+
+// =========================================================
 // RÉACTIONS : toucher le cœur = ♥ ; appui long = choisir 😭 🤣 🎂 🫣 🙏 😡
 // =========================================================
 const REACTIONS = ['❤️', '😭', '🤣', '🎂', '🫣', '🙏', '😡'];
@@ -4098,7 +4154,7 @@ async function vueAdmin(onglet = 'artistes') {
       <div class="carte" data-mod="${p.id}">
         <div class="doux petit">${p.type === 'evenement' ? '📅 Événement' : '✦ Publication'} · ${esc(p.profils?.nom_complet || '')} · ${esc(p.profils?.telephone || '')} · ${momentPrecis(p.cree_le)}</div>
         ${p.type === 'evenement' ? `<h3 style="margin:8px 0 2px">${esc(p.evt_titre)}</h3><div class="doux petit">${dateEvenement(p.evt_date)}${p.evt_lieu ? ' · ' + esc(p.evt_lieu) : ''}</div>` : ''}
-        ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
+        ${p.texte ? `${blocTexte(p.texte)}` : ''}
         ${p.video_path ? `<video src="${esc(urlVideoPub(p.video_path))}" controls playsinline preload="metadata" class="pub-video-admin"></video>` : ''}${galerie(p)}
         <div class="boutons">
           <button class="btn petit" data-valider="${p.id}">✓ Valider</button>
@@ -5397,7 +5453,7 @@ function cartePublication(p, aimes) {
     ${anniv}${recit}
     ${p.evenement_id ? photosEvenementRecit(p) : ''}
     ${enteteAuteur(p)}
-    ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>${apercuYoutube(p.texte)}` : ''}
+    ${p.texte ? `${blocTexte(p.texte)}${apercuYoutube(p.texte)}` : ''}
     ${blocVideoPub(p)}
     ${p.evenement_id ? galerieComplete(p) : galerie(p)}
     ${piedReactions(p, aimes)}
@@ -5576,7 +5632,7 @@ function carteEvenement(p, aimes, passe = false) {
       </div>
     </div>
     ${p.billetterie && !passe ? blocBillet(p) : ''}
-    ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>${apercuYoutube(p.texte)}` : ''}
+    ${p.texte ? `${blocTexte(p.texte)}${apercuYoutube(p.texte)}` : ''}
     <div class="doux petit" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center"><span>Annoncé par <a href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'un membre')}</a>${p.modifie_le ? ' · modifié' : ''}</span><span>${boutonModifPub(p)}${boutonSupprPub(p)}${p.auteur_id !== etat.session?.user.id && p.statut === 'publie' ? `<button class="lien-bouton bouton-signaler" data-signaler-pub="${p.id}" data-auteur="${p.auteur_id}" title="Signaler" aria-label="Signaler">⚑</button>` : ''}</span></div>
     ${badgeStatutPub(p)}
     ${piedReactions(p, aimes)}
@@ -7333,7 +7389,7 @@ async function vueModeration() {
       <div class="carte" data-mod="${p.id}">
         <div class="doux petit">${p.type === 'evenement' ? '📅 Événement' : '✦ Publication'} · <b>${esc(p.profils?.nom_complet || 'Membre')}</b> · ${momentPrecis(p.cree_le)}</div>
         ${p.type === 'evenement' ? `<h3 style="margin:8px 0 2px">${esc(p.evt_titre || '')}</h3><div class="doux petit">${dateEvenement(p.evt_date)}${p.evt_lieu ? ' · ' + esc(p.evt_lieu) : ''}</div>` : ''}
-        ${p.texte ? `<p class="pub-texte">${texteRiche(p.texte)}</p>` : ''}
+        ${p.texte ? `${blocTexte(p.texte)}` : ''}
         ${p.video_path ? `<video src="${esc(urlVideoPub(p.video_path))}" controls playsinline preload="metadata" class="pub-video-admin"></video>` : ''}${galerie(p)}
         <div class="boutons"><button class="btn petit" data-activer="${p.id}">✓ Activer la publication</button></div>
       </div>`).join('') || '<div class="vide">Aucune publication en attente. 🙏</div>'}</div>
