@@ -5283,8 +5283,13 @@ async function vueFil(onglet = 'actualites') {
     const H = 36e5;
     const cle = (p) => new Date(p.publie_le).getTime() - hasard(p.id) * 12 * H + (mesPriorites.has(p.auteur_id) ? H : 0);
     const publiees = liste.filter((p) => p.statut === 'publie');
-    // Pages Artiste et Dirigeant : leurs publications des dernières 48 h passent en tête du fil
-    const enTete = (p) => pagesSpeciales.has(p.auteur_id) && maintenant - new Date(p.publie_le || p.cree_le).getTime() < 48 * H;
+    // Pour les membres : les pages Artiste et Dirigeant sont prioritaires pour tous (48 h en tête du fil).
+    // Pour une page Artiste ou Dirigeant : ce sont SES priorités (membres non artistes qu'elle a choisis) qui passent en tête 48 h.
+    const jeSuisPage = pagesSpeciales.has(etat.session?.user.id);
+    const recente = (p) => maintenant - new Date(p.publie_le || p.cree_le).getTime() < 48 * H;
+    const enTete = (p) => recente(p) && (jeSuisPage
+      ? mesPriorites.has(p.auteur_id) && !pagesSpeciales.has(p.auteur_id)
+      : pagesSpeciales.has(p.auteur_id));
     const prioritaires = publiees.filter(enTete).sort((a, b) => new Date(b.publie_le || b.cree_le) - new Date(a.publie_le || a.cree_le));
     liste = [...liste.filter((p) => p.statut !== 'publie'), ...prioritaires, ...publiees.filter((p) => !enTete(p)).sort((a, b) => cle(b) - cle(a))];
     html = liste.map((p) => cartePublication(p, aimes)).join('') || '<div class="vide"><span class="grand">✦</span>Aucune publication pour le moment. Soyez le premier à partager !</div>';
@@ -7605,7 +7610,8 @@ async function vueMembre(id) {
     ${!moi && ilMaChoisi ? `<div class="bandeau-priorite">⭐ <span><b>${esc(p.nom_complet || 'Ce membre')}</b> vous a choisi(e) comme priorité.${jeLaiChoisi ? ' Vous êtes priorités l\'un de l\'autre : vous partagez vos anniversaires.' : ''}</span></div>` : ''}
     <div class="actions" style="justify-content:flex-start">
       ${moi ? '<a class="btn secondaire" href="#/profil">⚙ Paramètres du profil</a>'
-        : `<button class="btn ${jeLaiChoisi ? 'secondaire' : ''}" id="btn-priorite">${jeLaiChoisi ? '⭐ Dans mes priorités' : ilMaChoisi ? '⭐ Choisir aussi comme priorité' : '☆ Ma priorité'}</button>
+        : `${genrePage ? `<span class="btn secondaire" style="cursor:default" title="Les pages Artiste et Dirigeant sont automatiquement prioritaires pour tous">${genrePage === 'artiste' ? '★' : '👑'} Prioritaire pour tous</span>`
+          : `<button class="btn ${jeLaiChoisi ? 'secondaire' : ''}" id="btn-priorite">${jeLaiChoisi ? '⭐ Dans mes priorités' : ilMaChoisi ? '⭐ Choisir aussi comme priorité' : '☆ Ma priorité'}</button>`}
       ${genrePage && !contactDirectPermis(p.id) ? '' : `<a class="btn secondaire" href="#/messages/${p.id}">✉ Message</a>`}
       <button class="btn secondaire" id="btn-bloquer">${mesBlocages.has(p.id) ? '✓ Débloquer' : '🚫 Bloquer'}</button>
       <button class="btn secondaire" id="btn-signaler-membre">⚑ Signaler</button>`}
@@ -7614,10 +7620,10 @@ async function vueMembre(id) {
     </div>
     ${moi ? `<div class="carte" id="mes-priorites">
       <h3 style="margin-top:0">⭐ Mes priorités <span class="doux petit">(${mesChoix.length})</span></h3>
-      <p class="doux petit" style="margin-top:0">Leurs actualités reçoivent une avance dans votre fil, qui reste mélangé pour varier la lecture. Les anniversaires ne sont partagés qu'entre priorités réciproques.</p>
+      <p class="doux petit" style="margin-top:0">${genrePage ? 'Votre page est prioritaire pour tous les membres. Vous, vous choisissez vos priorités parmi les membres (non artistes) : leurs actualités des dernières 48 h passent en tête de votre fil.' : 'Leurs actualités reçoivent une avance dans votre fil, qui reste mélangé pour varier la lecture.'} Les anniversaires ne sont partagés qu'entre priorités réciproques.</p>
       ${mesChoix.map((l) => `<div class="ligne-priorite" data-cible="${l.cible_id}">${avatar(l.choisi?.nom_complet, l.choisi?.photo_path, undefined, l.cible_id)}<a href="#/membre/${l.cible_id}" style="flex:1;min-width:0"><b>${esc(l.choisi?.nom_complet || 'Membre')}</b>${choisiPar.some((c) => c.profil_id === l.cible_id) ? '<div class="doux petit">⭐ Réciproque</div>' : ''}</a><button class="btn secondaire petit" data-retirer-priorite>Retirer</button></div>`).join('') || '<p class="doux petit">Aucune priorité. Ouvrez le profil d\'un membre et touchez « ☆ Ma priorité ».</p>'}
       ${choisiPar.length ? `<h3>Ils vous ont choisi(e) <span class="doux petit">(${choisiPar.length})</span></h3>
-      ${choisiPar.map((l) => `<div class="ligne-priorite" data-cible="${l.profil_id}">${avatar(l.choisit?.nom_complet, l.choisit?.photo_path, undefined, l.profil_id)}<a href="#/membre/${l.profil_id}" style="flex:1;min-width:0"><b>${esc(l.choisit?.nom_complet || 'Membre')}</b></a>${choisisParMoi.has(l.profil_id) ? '<span class="badge publie">⭐ Réciproque</span>' : '<button class="btn petit" data-choisir-aussi>Choisir aussi</button>'}</div>`).join('')}` : ''}
+      ${choisiPar.map((l) => `<div class="ligne-priorite" data-cible="${l.profil_id}">${avatar(l.choisit?.nom_complet, l.choisit?.photo_path, undefined, l.profil_id)}<a href="#/membre/${l.profil_id}" style="flex:1;min-width:0"><b>${esc(l.choisit?.nom_complet || 'Membre')}</b></a>${choisisParMoi.has(l.profil_id) ? '<span class="badge publie">⭐ Réciproque</span>' : pagesSpeciales.has(l.profil_id) ? '' : '<button class="btn petit" data-choisir-aussi>Choisir aussi</button>'}</div>`).join('')}` : ''}
     </div>` : ''}
     ${genrePage ? `<div id="zone-page-speciale"></div>` : ''}
     <h2>${moi ? 'Mes publications, événements et directs' : 'Publications, événements et directs'}</h2>
