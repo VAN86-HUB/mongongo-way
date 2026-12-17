@@ -1493,3 +1493,23 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .pg-etat { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 12px; background: var(--fond); white-space: nowrap; }
 .pg-etat.ok { color: #2e9e5b; } .pg-etat.retard { color: #d9822b; }
 .pg-details { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+/* Pages Artiste (★ dorée) et Dirigeant (👑) */
+.avec-badge-page { position: relative; display: inline-block; flex: none; }
+.badge-page { position: absolute; left: -4px; top: -4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; line-height: 1; border: 2px solid var(--carte, #fff); z-index: 1; }
+.badge-page.artiste { background: linear-gradient(135deg, #ffe27a, #d4a017 55%, #a87a00); color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.35); box-shadow: 0 0 6px rgba(212,160,23,.7); }
+.badge-page.dirigeant { background: #1d1830; font-size: 11px; box-shadow: 0 0 6px rgba(120,100,220,.6); }
+.avec-badge-page.grand .badge-page { width: 34px; height: 34px; font-size: 20px; left: -2px; top: -2px; border-width: 3px; }
+.etiquette-page { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 10px; vertical-align: middle; }
+.etiquette-page.artiste { background: rgba(212,160,23,.18); color: #b8860b; }
+.etiquette-page.dirigeant { background: rgba(120,100,220,.16); color: #6a5acd; }
+.tete-page.artiste .photo-membre .avatar { box-shadow: 0 0 0 3px #d4a017; }
+.tete-page.dirigeant .photo-membre .avatar { box-shadow: 0 0 0 3px #6a5acd; }
+.designer-page { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.page-message, .page-pas-direct { padding: 14px; margin: 12px 0; }
+.galerie-scene { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 14px; }
+.scene-photo { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--fond); }
+.scene-photo img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; display: block; }
+.scene-suppr { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; }
+.scene-ajout { aspect-ratio: 1; border-radius: 10px; border: 2px dashed var(--or); display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--or); cursor: pointer; }
+.scene-ajout span { font-size: 30px; line-height: 1; }

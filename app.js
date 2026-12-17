@@ -107,8 +107,21 @@ const urlPhotoProfil = (path) => (path ? sb.storage.from('avatars').getPublicUrl
 function avatar(nom, photo, classe = 'avatar petit-avatar', lien = null) {
   const u = urlPhotoProfil(photo);
   const a = `<div class="${classe}">${u ? `<img src="${esc(u)}" alt="" loading="lazy">` : esc((nom || '?').trim().charAt(0).toUpperCase())}</div>`;
-  return lien ? `<a class="lien-avatar" href="#/membre/${lien}" title="Voir le profil">${a}</a>` : a;
+  const g = lien ? pagesSpeciales.get(lien) : null;
+  const avecBadge = g ? `<span class="avec-badge-page">${a}${badgePage(g)}</span>` : a;
+  return lien ? `<a class="lien-avatar" href="#/membre/${lien}" title="Voir le profil">${avecBadge}</a>` : avecBadge;
 }
+// ---------- Pages Artiste (⭐ dorée) et Dirigeant (👑) ----------
+let pagesSpeciales = new Map();   // profil → 'artiste' | 'dirigeant'
+async function chargerPagesSpeciales() {
+  const { data } = await sb.from('pages_speciales').select('profil_id, genre');
+  pagesSpeciales = new Map((data || []).map((x) => [x.profil_id, x.genre]));
+  return pagesSpeciales;
+}
+const badgePage = (g) => g === 'artiste' ? '<span class="badge-page artiste" title="Page Artiste">★</span>' : g === 'dirigeant' ? '<span class="badge-page dirigeant" title="Dirigeant">👑</span>' : '';
+const NOM_PAGE = { artiste: 'Artiste', dirigeant: 'Dirigeant' };
+// Peut écrire ou appeler directement : la page elle-même, l'administration
+const contactDirectPermis = (cible) => !pagesSpeciales.get(cible) || estAdmin() || estModerateur() || !!pagesSpeciales.get(etat.session?.user.id);
 // ---------- Bloquer et signaler (règles de Google Play pour les contenus des membres) ----------
 let mesBlocages = new Set();
 async function chargerMesBlocages() {
@@ -308,6 +321,7 @@ async function chargerProfil() {
   etat.profil = profil;
   etat.artiste = artiste;
   etat.moderateur = !!(await sb.rpc('est_moderateur')).data;
+  try { await chargerPagesSpeciales(); } catch (_) {}
   majModeLecture();
   // administrateur (A et B) : bulles « vient de se connecter » (lancées après le chargement complet du fichier)
   setTimeout(() => { try { if ((estAdmin() || estModerateur()) && !arrivees.minuteur) demarrerSurveillanceArrivees(); } catch (_) {} }, 1500);
@@ -5269,7 +5283,10 @@ async function vueFil(onglet = 'actualites') {
     const H = 36e5;
     const cle = (p) => new Date(p.publie_le).getTime() - hasard(p.id) * 12 * H + (mesPriorites.has(p.auteur_id) ? H : 0);
     const publiees = liste.filter((p) => p.statut === 'publie');
-    liste = [...liste.filter((p) => p.statut !== 'publie'), ...publiees.sort((a, b) => cle(b) - cle(a))];
+    // Pages Artiste et Dirigeant : leurs publications des dernières 48 h passent en tête du fil
+    const enTete = (p) => pagesSpeciales.has(p.auteur_id) && maintenant - new Date(p.publie_le || p.cree_le).getTime() < 48 * H;
+    const prioritaires = publiees.filter(enTete).sort((a, b) => new Date(b.publie_le || b.cree_le) - new Date(a.publie_le || a.cree_le));
+    liste = [...liste.filter((p) => p.statut !== 'publie'), ...prioritaires, ...publiees.filter((p) => !enTete(p)).sort((a, b) => cle(b) - cle(a))];
     html = liste.map((p) => cartePublication(p, aimes)).join('') || '<div class="vide"><span class="grand">✦</span>Aucune publication pour le moment. Soyez le premier à partager !</div>';
   } else {
     // Classés selon la date de l'événement : le plus proche en haut
@@ -5452,7 +5469,7 @@ async function vueFil(onglet = 'actualites') {
 function enteteAuteur(p) {
   return `<div class="pub-entete">
     ${avatar(p.profils?.nom_complet, p.profils?.photo_path, undefined, p.auteur_id)}
-    <div style="flex:1;min-width:0"><a class="nom-auteur" href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'Membre')}</a>${!lectureSeule && mesPriorites.has(p.auteur_id) ? ' <span class="badge-priorite" title="Dans vos priorités">⭐</span>' : ''}<div class="doux petit">${momentPrecis(p.publie_le || p.cree_le)}${p.modifie_le ? ' · modifié' : ''}</div></div>
+    <div style="flex:1;min-width:0"><a class="nom-auteur" href="#/membre/${p.auteur_id}">${esc(p.profils?.nom_complet || 'Membre')}</a>${pagesSpeciales.get(p.auteur_id) ? ` <span class="etiquette-page ${pagesSpeciales.get(p.auteur_id)}">${NOM_PAGE[pagesSpeciales.get(p.auteur_id)]}</span>` : ''}${!lectureSeule && mesPriorites.has(p.auteur_id) ? ' <span class="badge-priorite" title="Dans vos priorités">⭐</span>' : ''}<div class="doux petit">${momentPrecis(p.publie_le || p.cree_le)}${p.modifie_le ? ' · modifié' : ''}</div></div>
     ${boutonModifPub(p)}${boutonSupprPub(p)}${p.auteur_id !== etat.session?.user.id && p.statut === 'publie' ? `<button class="lien-bouton bouton-signaler" data-signaler-pub="${p.id}" data-auteur="${p.auteur_id}" title="Signaler" aria-label="Signaler">⚑</button>` : ''}
   </div>
   ${badgeStatutPub(p)}`;
@@ -5908,7 +5925,9 @@ const CONTEXTES_MSG = {
   carnet: ['📒', 'Depuis le Carnet de références', () => '#/affaires/carnet'],
   anniversaire: ['🎂', 'Pour son anniversaire', null],
   dossier: ['📄', 'Depuis le dossier professionnel', null],
-  flamme: ['🔥', 'En réponse à sa flamme', null]
+  flamme: ['🔥', 'En réponse à sa flamme', null],
+  page: ['📩', 'Message reçu sur votre page', null],
+  reponse_page: ['💬', 'Réponse à votre message', null]
 };
 async function lireContexteMessage() {
   const [, , type, id] = location.hash.replace(/^#\//, '').split('/');
@@ -5936,12 +5955,14 @@ async function vueConversation(autre) {
   const { data: p, error } = await sb.from('profils').select('id, nom_complet, photo_path').eq('id', autre).maybeSingle();
   if (error) throw error;
   if (!p) { vue.innerHTML = '<div class="vide">Membre introuvable.</div>'; return; }
+  const versPage = !contactDirectPermis(autre);   // un membre face à une page : pas d'appel, pas de message direct
+  const jeSuisPage = !!pagesSpeciales.get(uid);
   vue.innerHTML = `
     <div class="conv-entete">
       <a href="#/messages" class="lien-bouton" style="font-size:22px" title="Retour">‹</a>
       <a href="#/membre/${p.id}" class="conv-qui">${avatar(p.nom_complet, p.photo_path)}<b>${esc(p.nom_complet || 'Membre')}</b></a>
-      <button class="lien-bouton conv-appel" id="btn-appel-audio" title="Appel audio" aria-label="Appel audio">📞</button>
-      <button class="lien-bouton conv-appel" id="btn-appel-video" title="Appel vidéo" aria-label="Appel vidéo">🎥</button>
+      ${versPage ? '' : `<button class="lien-bouton conv-appel" id="btn-appel-audio" title="Appel audio" aria-label="Appel audio">📞</button>
+      <button class="lien-bouton conv-appel" id="btn-appel-video" title="Appel vidéo" aria-label="Appel vidéo">🎥</button>`}
       <button class="lien-bouton conv-suppr" id="btn-suppr-conv" title="Supprimer la conversation" aria-label="Supprimer la conversation">🗑</button>
     </div>
     <div id="bandeau-blocage" class="bandeau-priorite cache"></div>
@@ -5961,7 +5982,12 @@ async function vueConversation(autre) {
       <button class="btn bouton-rond" type="submit" title="Envoyer">➤</button>
     </form>
     <div class="progression cache" id="prog-msg"><div></div></div>
+    ${versPage ? `<div class="carte page-pas-direct"><p style="margin:0 0 8px">${badgePage(pagesSpeciales.get(autre))} <b>${esc(p.nom_complet || 'Cette page')}</b> est une page ${NOM_PAGE[pagesSpeciales.get(autre)]} : pas de message direct ni d'appel. Laissez-lui un message sur sa page ; sa réponse arrivera ici.</p><button class="btn plein" id="ecrire-page">✉️ Laisser un message à ${esc(p.nom_complet || 'la page')}</button></div>` : ''}
     <p class="doux petit" style="text-align:center;margin-top:6px">🔒 Conversation privée : visible seulement par vous deux.</p>`;
+  if (versPage) {
+    $('#form-msg').classList.add('cache');
+    $('#ecrire-page').onclick = () => laisserMessagePage(autre, p.nom_complet, () => vueConversation(autre));
+  }
 
   let messages = [];
   const liensAudio = {};   // chemin → lien temporaire d'écoute
@@ -5995,8 +6021,10 @@ async function vueConversation(autre) {
     let q = sb.from('messages').select('*')
       .or(`and(expediteur_id.eq.${uid},destinataire_id.eq.${autre}),and(expediteur_id.eq.${autre},destinataire_id.eq.${uid})`);
     if (effaceLe) q = q.gt('cree_le', effaceLe);
-    const { data, error: e2 } = await q.order('cree_le', { ascending: false }).limit(200);
+    const { data: brut, error: e2 } = await q.order('cree_le', { ascending: false }).limit(200);
     if (e2) return erreur(e2);
+    // Mes « messages à une page » ne s'affichent pas chez moi : seules les réponses de la page arrivent
+    const data = (brut || []).filter((m) => !(m.expediteur_id === uid && m.contexte_type === 'page'));
     let qa = sb.from('appels').select('id, appelant_id, appele_id, type, statut, cree_le, duree_sec')
       .or(`and(appelant_id.eq.${uid},appele_id.eq.${autre}),and(appelant_id.eq.${autre},appele_id.eq.${uid})`);
     if (effaceLe) qa = qa.gt('cree_le', effaceLe);
@@ -6025,8 +6053,8 @@ async function vueConversation(autre) {
   };
   await charger(true);
   window.__rafraichirConversation = () => { if ($('#fil-messages')) charger(true); };
-  $('#btn-appel-audio').onclick = () => lancerAppel(autre, p.nom_complet, 'audio');
-  $('#btn-appel-video').onclick = () => lancerAppel(autre, p.nom_complet, 'video');
+  $('#btn-appel-audio')?.addEventListener('click', () => lancerAppel(autre, p.nom_complet, 'audio'));
+  $('#btn-appel-video')?.addEventListener('click', () => lancerAppel(autre, p.nom_complet, 'video'));
   clearInterval(minuterieConversation);
   minuterieConversation = setInterval(() => { if (document.visibilityState === 'visible' && $('#fil-messages')) charger(false); }, 8000);
 
@@ -6035,6 +6063,10 @@ async function vueConversation(autre) {
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); $('#form-msg').requestSubmit(); } });
   // ---------- Origine du message (annonce, candidature, artiste…) ----------
   let contexte = await lireContexteMessage();
+  if (!contexte && jeSuisPage) {
+    const derniere = [...messages].reverse().find((m) => !m.estAppel && m.expediteur_id === autre);
+    if (derniere?.contexte_type === 'page') contexte = { contexte_type: 'reponse_page', contexte_id: null, contexte_libelle: (derniere.contenu || '').trim().slice(0, 160) || '🎤 Message vocal' };
+  }
   const afficherContexte = () => {
     $('#barre-contexte').classList.toggle('cache', !contexte);
     $('#texte-contexte').innerHTML = contexte ? `<b>${CONTEXTES_MSG[contexte.contexte_type][0]} ${CONTEXTES_MSG[contexte.contexte_type][1]}</b><span>${esc(contexte.contexte_libelle || '')}</span>` : '';
@@ -6543,6 +6575,7 @@ async function finAppel(raison = 'Appel terminé.', prevenir = true) {
 
 // ---------- Appeler ----------
 async function lancerAppel(autreId, nom, type = 'audio') {
+  if (!contactDirectPermis(autreId)) return toast(`${nom || 'Cette page'} ne reçoit pas d'appel. Laissez-lui un message sur sa page.`, true);
   if (appelEnCours) return toast('Un appel est déjà en cours.', true);
   if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return toast('Les appels ne sont pas possibles sur ce navigateur.', true);
   const c = { role: 'appelant', autreId, nom, type };
@@ -7455,10 +7488,72 @@ async function vueModeration() {
     vueModeration(); majAlertesAdmin();
   };
 }
+// ---------- Page Artiste / Dirigeant : laisser un message, photos de scène ----------
+function laisserMessagePage(cible, nom, apres) {
+  ouvrirModale(`<h2 style="margin-top:0">✉️ Message à ${esc(nom || 'la page')}</h2>
+    <p class="doux petit" style="margin-top:0">Votre message arrive dans la messagerie de ${esc(nom || 'la page')}. Il ne s'affiche pas dans la vôtre ; si ${esc(nom || 'la page')} répond, la réponse arrivera dans vos messages, avec le rappel de votre message.</p>
+    <textarea id="msg-page" maxlength="2000" rows="5" placeholder="Votre message, votre préoccupation…"></textarea>
+    <div class="actions-modale"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn" id="envoyer-page">Envoyer</button></div>`);
+  $('#msg-page').focus();
+  $('#envoyer-page').onclick = async (e) => {
+    const contenu = $('#msg-page').value.trim(); if (!contenu) return toast('Écrivez votre message.', true);
+    e.currentTarget.disabled = true;
+    const { error } = await sb.from('messages').insert({ expediteur_id: etat.session.user.id, destinataire_id: cible, contenu, contexte_type: 'page', contexte_id: null, contexte_libelle: null });
+    if (error) { e.currentTarget.disabled = false; return erreur(error); }
+    fermerModale(); toast(`✉️ Message envoyé à ${nom || 'la page'}. Sa réponse arrivera dans vos messages.`);
+    apres?.();
+  };
+}
+const urlScene = (c) => sb.storage.from('scene').getPublicUrl(c).data.publicUrl;
+async function zonePageSpeciale(zone, p, genre, moi) {
+  if (!zone) return;
+  const { data: photos } = await sb.from('photos_scene').select('id, chemin, legende').eq('profil_id', p.id).order('cree_le', { ascending: false });
+  const liste = photos || [];
+  const peutRetirer = moi || estAdmin() || estModerateur();
+  zone.innerHTML = `
+    ${moi ? '' : `<div class="carte page-message"><b>✉️ Laisser un message à ${esc(p.nom_complet || 'la page')}</b>
+      <p class="doux petit" style="margin:4px 0 8px">Une question, un témoignage, une invitation ? ${esc(p.nom_complet || 'La page')} vous répondra dans vos messages.</p>
+      <button class="btn plein" id="btn-message-page">✉️ Écrire un message</button></div>`}
+    ${liste.length || moi ? `<h2 style="margin-bottom:8px">📸 ${genre === 'artiste' ? 'Photos de scène' : 'Photos'} ${liste.length ? `<span class="doux petit">(${liste.length})</span>` : ''}</h2>
+    <div class="galerie-scene">
+      ${moi ? `<label class="scene-ajout"><input type="file" id="ajout-scene" accept="image/*" multiple hidden><span>＋</span><small>Ajouter</small></label>` : ''}
+      ${liste.map((x, k) => `<div class="scene-photo"><img src="${esc(urlScene(x.chemin))}" alt="" loading="lazy" data-scene="${k}">${peutRetirer ? `<button class="scene-suppr" data-scene-suppr="${x.id}" aria-label="Retirer la photo">✕</button>` : ''}</div>`).join('')}
+    </div>` : ''}`;
+  $('#btn-message-page')?.addEventListener('click', () => laisserMessagePage(p.id, p.nom_complet));
+  zone.querySelectorAll('[data-scene]').forEach((im) => im.onclick = () => visionneuse(liste.map((x) => urlScene(x.chemin)), Number(im.dataset.scene)));
+  zone.querySelectorAll('[data-scene-suppr]').forEach((b) => b.onclick = async () => {
+    if (!confirm('Retirer cette photo ? Elle sera supprimée définitivement.')) return;
+    const { error } = await sb.from('photos_scene').delete().eq('id', b.dataset.sceneSuppr);
+    if (error) return erreur(error);
+    toast('Photo retirée.'); zonePageSpeciale(zone, p, genre, moi);
+  });
+  $('#ajout-scene')?.addEventListener('change', async (e) => {
+    const fichiers = [...e.target.files].slice(0, 10); e.target.value = '';
+    if (!fichiers.length) return;
+    toast(`Envoi de ${fichiers.length} photo${fichiers.length > 1 ? 's' : ''}…`);
+    let ok = 0;
+    for (const f of fichiers) {
+      try {
+        const img = await reduireImage(f);
+        if (img.size > 5 * 1024 * 1024) { toast('Une photo est trop lourde (5 Mo max.).', true); continue; }
+        const chemin = `${p.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${img.type === 'image/png' ? 'png' : img.type === 'image/webp' ? 'webp' : 'jpg'}`;
+        const up = await sb.storage.from('scene').upload(chemin, img, { contentType: img.type || 'image/jpeg' });
+        if (up.error) throw up.error;
+        const { error } = await sb.from('photos_scene').insert({ chemin });
+        if (error) { sb.storage.from('scene').remove([chemin]); throw error; }
+        ok++;
+      } catch (err) { erreur(err); }
+    }
+    if (ok) toast(`📸 ${ok} photo${ok > 1 ? 's' : ''} ajoutée${ok > 1 ? 's' : ''}.`);
+    zonePageSpeciale(zone, p, genre, moi);
+  });
+}
+
 async function vueMembre(id) {
   chargement();
   const uid = etat.session.user.id;
-  await chargerMesBlocages();
+  await Promise.all([chargerMesBlocages(), chargerPagesSpeciales().catch(() => pagesSpeciales)]);
+  const genrePage = pagesSpeciales.get(id);
   const moi = id === uid;
   const [{ data: p, error }, { data: art }, { data: pro }, { data: cpt }, { data: liens }, { data: pubs }, { data: directs }, { data: mesJaimes }] = await Promise.all([
     sb.from('profils').select('id, nom_complet, role, cree_le, photo_path').eq('id', id).maybeSingle(),
@@ -7493,12 +7588,16 @@ async function vueMembre(id) {
   const lieuMembre = estAdmin() || moi ? (await sb.from('localisations').select('pays, ville').eq('profil_id', p.id).maybeSingle()).data : null;
   const estModB = estAdmin() && !moi ? !!(await sb.from('moderateurs').select('profil_id').eq('profil_id', p.id).maybeSingle()).data : false;
   vue.innerHTML = `
-    <div class="profil-tete membre-tete">
-      <button class="photo-membre" id="photo-membre" ${urlPhoto ? '' : 'disabled'} title="${urlPhoto ? 'Afficher en grand' : ''}">${avatar(p.nom_complet, p.photo_path, 'avatar')}</button>
+    <div class="profil-tete membre-tete ${genrePage ? 'tete-page ' + genrePage : ''}">
+      <button class="photo-membre" id="photo-membre" ${urlPhoto ? '' : 'disabled'} title="${urlPhoto ? 'Afficher en grand' : ''}"><span class="avec-badge-page grand">${avatar(p.nom_complet, p.photo_path, 'avatar')}${badgePage(genrePage)}</span></button>
       <div style="min-width:0"><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
-        <div class="doux">${p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div>
+        <div class="doux">${genrePage ? `<span class="etiquette-page ${genrePage}">${genrePage === 'artiste' ? '★ Page Artiste' : '👑 Dirigeant'}</span>` : p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div>
         ${pro?.titre ? `<div class="doux petit">💼 ${esc(pro.titre)}</div>` : ''}
         ${estAdmin() || moi ? `<div class="petit" title="Visible seulement par ${moi && !estAdmin() ? 'vous et ' : ''}l'administration">📍 ${lieuMembre ? esc(lieuMembre.ville + ', ' + lieuMembre.pays) : '<span class="doux">pays et ville non renseignés</span>'} <span class="doux">· 🔒 ${moi && !estAdmin() ? 'visible par vous et l\'administration' : 'administration seulement'}</span></div>` : ''}
+        ${(estAdmin() || estModerateur()) && !moi ? `<div class="designer-page" style="margin-top:8px"><span class="doux petit">Page spéciale :</span>
+          <button class="btn ${genrePage === 'artiste' ? '' : 'secondaire'} petit" data-page="artiste">★ Artiste</button>
+          <button class="btn ${genrePage === 'dirigeant' ? '' : 'secondaire'} petit" data-page="dirigeant">👑 Dirigeant</button>
+          ${genrePage ? '<button class="lien-bouton petit" data-page="">Retirer</button>' : ''}</div>` : ''}
         ${estAdmin() && !moi && p.role !== 'admin' ? `<div style="margin-top:8px">${estModB ? '<span class="badge publie">🛡 Administrateur B</span> <button class="lien-bouton petit" id="mod-b" data-oui="0">Retirer ce rôle</button>' : '<button class="btn secondaire petit" id="mod-b" data-oui="1">🛡 Nommer administrateur B</button>'}</div>` : ''}
         <div class="compteurs-membre"><span><b>${nb.priorites}</b> priorité${nb.priorites > 1 ? 's' : ''}</span><span><b>${nb.choisi_par}</b> l'${nb.choisi_par > 1 ? 'ont' : 'a'} choisi${moi ? '(e)' : ''}</span><span><b>${elements.length}</b> partage${elements.length > 1 ? 's' : ''}</span></div>
       </div>
@@ -7507,7 +7606,7 @@ async function vueMembre(id) {
     <div class="actions" style="justify-content:flex-start">
       ${moi ? '<a class="btn secondaire" href="#/profil">⚙ Paramètres du profil</a>'
         : `<button class="btn ${jeLaiChoisi ? 'secondaire' : ''}" id="btn-priorite">${jeLaiChoisi ? '⭐ Dans mes priorités' : ilMaChoisi ? '⭐ Choisir aussi comme priorité' : '☆ Ma priorité'}</button>
-      <a class="btn secondaire" href="#/messages/${p.id}">✉ Message</a>
+      ${genrePage && !contactDirectPermis(p.id) ? '' : `<a class="btn secondaire" href="#/messages/${p.id}">✉ Message</a>`}
       <button class="btn secondaire" id="btn-bloquer">${mesBlocages.has(p.id) ? '✓ Débloquer' : '🚫 Bloquer'}</button>
       <button class="btn secondaire" id="btn-signaler-membre">⚑ Signaler</button>`}
       ${art ? `<a class="btn secondaire" href="#/a/${art.id}">♪ Page artiste</a>` : ''}
@@ -7520,9 +7619,18 @@ async function vueMembre(id) {
       ${choisiPar.length ? `<h3>Ils vous ont choisi(e) <span class="doux petit">(${choisiPar.length})</span></h3>
       ${choisiPar.map((l) => `<div class="ligne-priorite" data-cible="${l.profil_id}">${avatar(l.choisit?.nom_complet, l.choisit?.photo_path, undefined, l.profil_id)}<a href="#/membre/${l.profil_id}" style="flex:1;min-width:0"><b>${esc(l.choisit?.nom_complet || 'Membre')}</b></a>${choisisParMoi.has(l.profil_id) ? '<span class="badge publie">⭐ Réciproque</span>' : '<button class="btn petit" data-choisir-aussi>Choisir aussi</button>'}</div>`).join('')}` : ''}
     </div>` : ''}
+    ${genrePage ? `<div id="zone-page-speciale"></div>` : ''}
     <h2>${moi ? 'Mes publications, événements et directs' : 'Publications, événements et directs'}</h2>
     <div id="fil-membre">${timeline || `<div class="vide"><span class="grand">✦</span>${moi ? 'Vous n\'avez encore rien partagé.' : 'Rien de partagé pour le moment.'}</div>`}</div>`;
   $('#photo-membre')?.addEventListener('click', () => { if (urlPhoto) visionneuse([urlPhoto]); });
+  if (genrePage) zonePageSpeciale($('#zone-page-speciale'), p, genrePage, moi);
+  vue.querySelectorAll('[data-page]').forEach((b) => b.onclick = async () => {
+    const g = b.dataset.page || null;
+    const { error: e2 } = await sb.rpc('definir_page', { p_profil: p.id, p_genre: g });
+    if (e2) return erreur(e2);
+    toast(g ? `${p.nom_complet || 'Ce compte'} est maintenant une page ${NOM_PAGE[g]}.` : 'Page spéciale retirée : compte ordinaire.');
+    vueMembre(id);
+  });
   $('#btn-bloquer')?.addEventListener('click', () => basculerBlocage(id, p.nom_complet, () => vueMembre(id)));
   $('#btn-signaler-membre')?.addEventListener('click', () => signaler({ cible_profil_id: id }, 'ce membre'));
   const recharger = () => { chargerMesPriorites(); vueMembre(id); };
