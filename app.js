@@ -1081,7 +1081,7 @@ async function bandeFlammes(zone) {
     <button class="flamme-rond ajout" id="allumer-flamme" aria-label="Allumer une flamme">
       <span class="fr-cercle">${avatar(etat.profil?.nom_complet, etat.profil?.photo_path, 'avatar')}<span class="fr-plus">＋</span></span>
       <span class="fr-nom">🔥 Allumer</span></button>
-    ${groupes.map((g, k) => `<button class="flamme-rond ${g.profil_id === uid ? 'mienne' : g.nonVues ? 'non-vue' : 'vue'}" data-groupe="${k}">
+    ${groupes.map((g, k) => `<button class="flamme-rond ${g.profil_id === uid ? 'mienne' : g.nonVues ? 'non-vue' : 'deja-vue'}" data-groupe="${k}">
       <span class="fr-cercle">${avatar(g.nom, g.photo, 'avatar')}${g.liste.length > 1 ? `<span class="fr-nb">${g.liste.length}</span>` : ''}</span>
       <span class="fr-nom">${g.profil_id === uid ? 'Moi' : prenom(g.nom)}</span></button>`).join('')}
     ${groupes.length ? '' : '<span class="doux petit fr-vide">🔥 Allumez la première flamme : une photo ou une courte vidéo, visible 24 h.</span>'}
