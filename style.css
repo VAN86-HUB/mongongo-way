@@ -921,6 +921,18 @@ a.carte.lien-enseignements > span:last-child { font-size: 1.5em; flex: none; }
 .vj-ref { color: var(--or); font-weight: 600; }
 .meditation { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ligne); line-height: 1.55; }
 .meditation p { margin: 6px 0 0; }
+/* Verset du jour : fenêtre d'ouverture, lecteurs, j'aime, commentaires */
+.vj-fenetre .vj-texte { margin: 10px 0 6px; font-size: 1.2em; line-height: 1.5; font-style: italic; }
+.vj-fenetre details.meditation summary { cursor: pointer; }
+.vj-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--ligne); }
+.vj-actions .jaime-com { font-size: 22px; }
+.vj-actions .jaime-com span { font-size: 14px; }
+.vj-coms { max-height: 34vh; overflow-y: auto; margin-top: 8px; }
+.vj-coms-titre { margin-bottom: 4px; }
+.vj-com .com-tete { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vj-ok { width: 100%; margin-top: 14px; }
+.vj-barre { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; margin-top: 12px; padding: 8px 0 0; background: none; border: 0; border-top: 1px solid var(--ligne); color: var(--texte); font: inherit; cursor: pointer; text-align: left; }
+.vj-barre-action { color: var(--or); font-size: .9em; white-space: nowrap; }
 .programme-jour .pj-ref { font-size: 1.3em; font-weight: 700; margin: 6px 0 2px; }
 .programme-jour .pj-actions { margin-top: 12px; }
 .programme-jour.fait { border-color: color-mix(in srgb, var(--vert, #3aa76d) 60%, transparent); }

@@ -9144,7 +9144,7 @@ sb.auth.onAuthStateChange((evenement, session) => {
       }
       await router();
       if (session) { try { ecouterAppelsEntrants(); } catch (e) { console.warn(e); } }
-      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(rappelEvenements, 1500); setTimeout(proposerDateNaissance, 6000); setTimeout(proposerLocalisation, 2500); setTimeout(verifierNotifications, 4000); }
+      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(() => verifierVersetDuJour(rappelEvenements), 1500); setTimeout(proposerDateNaissance, 6000); setTimeout(proposerLocalisation, 2500); setTimeout(verifierNotifications, 4000); }
     }, 0);
   }
 });
@@ -9656,10 +9656,7 @@ async function vueBible(sous) {
   const auj = dateKin();
   const [p, lectures, medRes] = await Promise.all([programmeDuJour(auj), mesLecturesBible(), sb.from('bible_meditations').select('*').eq('date_jour', auj).maybeSingle()]);
   const med = medRes.data;
-  // Verset du jour : celui de la méditation de l'administrateur, sinon un verset choisi d'après la date
-  let refVj = med ? lireReference(med.reference) : null;
-  if (!refVj) { const n = Math.floor(new Date(auj + 'T12:00:00Z') / 864e5) % VERSETS_DU_JOUR.length; const [l, c, a, b] = VERSETS_DU_JOUR[n]; refVj = { debut_livre: l, debut_chap: c, debut_vers: a, fin_livre: l, fin_chap: c, fin_vers: b }; }
-  const vj = await versetsPassage(refVj);
+  const { refVj, vj } = await versetDuJourDonnees(auj, med);
   const luAuj = lectures.find((l) => l.date_prevue === auj);
   const serie = serieBible(lectures, auj);
   vue.innerHTML = `
@@ -9670,6 +9667,7 @@ async function vueBible(sous) {
       <blockquote>${vj.map((v) => esc(v.texte)).join(' ')}</blockquote>
       <div class="vj-ref">${esc(refPassage({ ...refVj, fin_vers: Math.min(refVj.fin_vers, vj.at(-1)?.verset || refVj.fin_vers) }))}</div>
       ${med?.meditation ? `<div class="meditation"><b>Méditation</b><p>${esc(med.meditation).replace(/\n/g, '<br>')}</p></div>` : ''}
+      <button class="vj-barre" id="vj-ouvrir" type="button"><span id="vj-stats-bible" class="doux petit">…</span><span class="vj-barre-action">♡ J'aime · 💬 Commenter</span></button>
       ${estAdmin() ? `<button class="lien-bouton petit" id="ecrire-meditation">✏️ ${med ? 'Modifier' : 'Écrire'} la méditation du jour</button>` : ''}
     </section>
     <section class="carte programme-jour ${luAuj ? 'fait' : ''}">
@@ -9699,6 +9697,8 @@ async function vueBible(sous) {
     </div>`;
   brancherTraduction(() => vueBible()); brancherMarque();
   dessinerMesPlans();
+  $('#vj-ouvrir').onclick = () => ouvrirVersetDuJour(false);
+  statsVerset(auj).then((s) => { const z = $('#vj-stats-bible'); if (z) z.textContent = texteStatsVerset(s); });
   (async () => {
     const [{ data: mr }, { data: rg }] = await Promise.all([sb.from('bible_rappels').select('actif, heure').eq('profil_id', etat.session.user.id).maybeSingle(), sb.from('bible_reglages').select('heure_rappel').eq('id', 1).maybeSingle()]);
     const sel = $('#rappel-bible'); if (!sel) return;
@@ -9872,6 +9872,155 @@ async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-a
     if (!p || p.avant || !zone.isConnected) return;
     zone.innerHTML = `<div class="rangee-bible-accueil">${raccourci}<a class="ligne-ens-accueil ligne-bible ${lu ? 'fait' : ''}" href="#/bible${lu ? '' : '/jour/' + auj}"><span class="lea-texte"><b>${lu ? '✓ Lecture du jour faite' : 'Lecture du jour'} :</b> ${esc(refPassage(p))}</span><span class="lea-fleche">›</span></a></div>`;
   } catch (_) {}
+}
+
+// ───────────── Verset du jour : fenêtre à la 1re ouverture de la journée, bouton OK (lecteurs), j'aime, commentaires ─────────────
+// Verset du jour : celui de la méditation de l'administrateur, sinon un verset choisi d'après la date
+async function versetDuJourDonnees(auj, med) {
+  let refVj = med ? lireReference(med.reference) : null;
+  if (!refVj) { const n = Math.floor(new Date(auj + 'T12:00:00Z') / 864e5) % VERSETS_DU_JOUR.length; const [l, c, a, b] = VERSETS_DU_JOUR[n]; refVj = { debut_livre: l, debut_chap: c, debut_vers: a, fin_livre: l, fin_chap: c, fin_vers: b }; }
+  const vj = await versetsPassage(refVj);
+  return { refVj, vj };
+}
+async function statsVerset(d) {
+  const { data, error } = await sb.rpc('verset_jour_stats', { p_date: d });
+  if (error) { console.warn(error); return null; }
+  const s = data?.[0]; if (!s) return null;
+  return { lecteurs: +s.lecteurs || 0, jaimes: +s.jaimes || 0, commentaires: +s.commentaires || 0, moi_lu: !!s.moi_lu, moi_aime: !!s.moi_aime };
+}
+const pluriel = (n, un, plus) => `${n} ${n > 1 ? plus : un}`;
+const texteStatsVerset = (s) => s ? `👁 ${pluriel(s.lecteurs, 'lecteur', 'lecteurs')} · ♥ ${s.jaimes} · 💬 ${s.commentaires}` : '';
+const cleVerset = () => 'mw-vj-' + (etat.session?.user.id || '');
+const versetMarque = (auj) => { try { return localStorage.getItem(cleVerset()) === auj; } catch (_) { return false; } };
+const marquerVerset = (auj) => { try { localStorage.setItem(cleVerset(), auj); } catch (_) {} };
+let vjChargement = false;
+
+// À l'ouverture de l'app (et au retour dans l'app un nouveau jour) : le verset s'affiche tant qu'on n'a pas appuyé sur OK aujourd'hui
+async function verifierVersetDuJour(apres = null, essai = 0) {
+  const suite = () => { if (apres) setTimeout(apres, 800); };
+  try {
+    if (!etat.session || location.hash.startsWith('#/connexion')) return suite();
+    const auj = dateKin();
+    if (versetMarque(auj)) return suite();
+    // Logo d'ouverture ou autre fenêtre à l'écran : on attend qu'ils se ferment
+    if (document.getElementById('ouverture') || !$('#modale').classList.contains('cache')) {
+      if (essai < 40) setTimeout(() => verifierVersetDuJour(apres, essai + 1), 1000); else suite();
+      return;
+    }
+    const s = await statsVerset(auj);
+    if (!s) return suite();                          // pas de réseau : on réessaiera à la prochaine ouverture
+    if (s.moi_lu) { marquerVerset(auj); return suite(); }   // déjà lu sur un autre téléphone
+    await ouvrirVersetDuJour(true, apres);
+  } catch (e) { console.warn(e); suite(); }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && etat.session) setTimeout(() => verifierVersetDuJour(), 1200); });
+
+async function ouvrirVersetDuJour(auto = false, apres = null) {
+  if (vjChargement || ($('#vj-ok') && !$('#modale').classList.contains('cache'))) return;   // déjà affiché
+  vjChargement = true;
+  const uid = etat.session.user.id, auj = dateKin();
+  let med, refVj, vj, s;
+  try {
+    await livresBible();
+    ({ data: med } = await sb.from('bible_meditations').select('*').eq('date_jour', auj).maybeSingle());
+    ({ refVj, vj } = await versetDuJourDonnees(auj, med));
+    s = (await statsVerset(auj)) || { lecteurs: 0, jaimes: 0, commentaires: 0, moi_lu: false, moi_aime: false };
+  } catch (e) { console.warn(e); } finally { vjChargement = false; }
+  if (!vj?.length) { if (auto && apres) apres(); return; }
+  ouvrirModale(`<div class="vj-fenetre">
+    <div class="doux petit">📖 VERSET DU JOUR · ${esc(dateLongue(auj))}</div>
+    <blockquote class="vj-texte">${vj.map((v) => esc(v.texte)).join(' ')}</blockquote>
+    <div class="vj-ref">${esc(refPassage({ ...refVj, fin_vers: Math.min(refVj.fin_vers, vj.at(-1)?.verset || refVj.fin_vers) }))}</div>
+    ${med?.meditation ? `<details class="meditation"><summary><b>Méditation</b></summary><p>${esc(med.meditation).replace(/\n/g, '<br>')}</p></details>` : ''}
+    <div class="vj-actions"><button class="jaime-com" id="vj-jaime" type="button"></button><span id="vj-lecteurs" class="doux petit"></span></div>
+    <div id="vj-coms" class="vj-coms"><div class="doux petit">Chargement des commentaires…</div></div>
+    <form class="form-commentaire" id="vj-form"><textarea class="zone-ecrire" rows="1" maxlength="500" placeholder="Commenter le verset…"></textarea><button class="btn petit" type="submit">Envoyer</button></form>
+    <button class="btn plein vj-ok" id="vj-ok" type="button">OK</button>
+  </div>`);
+  if (auto) $('#modale').classList.add('obligatoire');   // ouverture automatique : on ferme avec OK
+
+  const majStats = () => {
+    const b = $('#vj-jaime'); if (!b) return;
+    b.classList.toggle('aime', s.moi_aime); b.setAttribute('aria-pressed', s.moi_aime);
+    b.title = s.moi_aime ? 'Je n\'aime plus' : 'J\'aime ce verset';
+    b.innerHTML = `${s.moi_aime ? '♥' : '♡'}<span>${s.jaimes || ''}</span>`;
+    $('#vj-lecteurs').textContent = `👁 ${pluriel(s.lecteurs, 'lecteur', 'lecteurs')} aujourd'hui${s.moi_lu ? ' · ✓ vous l\'avez lu' : ''}`;
+    $('#vj-ok').textContent = s.moi_lu ? 'Fermer' : '✓ OK, j\'ai lu';
+  };
+  majStats();
+
+  $('#vj-jaime').onclick = async () => {
+    const b = $('#vj-jaime'); b.disabled = true;
+    const { error } = s.moi_aime
+      ? await sb.from('verset_jour_jaimes').delete().eq('date_jour', auj).eq('profil_id', uid)
+      : await sb.from('verset_jour_jaimes').insert({ date_jour: auj, profil_id: uid });
+    b.disabled = false;
+    if (error && error.code !== '23505') return erreur(error);
+    s.moi_aime = !s.moi_aime; s.jaimes = Math.max(0, s.jaimes + (s.moi_aime ? 1 : -1)); majStats();
+  };
+
+  const chargerComs = async () => {
+    const z = $('#vj-coms'); if (!z) return;
+    const { data, error } = await sb.from('verset_jour_commentaires').select('id, contenu, cree_le, modifie_le, profil_id, profils!profil_id(nom_complet, photo_path)')
+      .eq('date_jour', auj).order('cree_le', { ascending: true }).limit(300);
+    if (error) { z.innerHTML = ''; return erreur(error); }
+    const coms = data || []; s.commentaires = coms.length;
+    z.innerHTML = coms.length ? `<div class="doux petit vj-coms-titre">💬 ${pluriel(coms.length, 'commentaire', 'commentaires')}</div>` + coms.map((c) => {
+      const aMoi = c.profil_id === uid;
+      return `<div class="commentaire vj-com" data-c="${c.id}">
+        <div class="com-tete">${avatar(c.profils?.nom_complet, c.profils?.photo_path)}<span class="auteur">${esc(c.profils?.nom_complet || 'Membre')}</span>
+          <span class="date">${momentPrecis(c.cree_le)}${c.modifie_le ? ' · modifié' : ''}</span></div>
+        <p class="com-texte">${texteRiche(c.contenu)}</p>
+        ${aMoi || estAdmin() || estModerateur() ? `<div class="com-actions">
+          ${aMoi && modifiable(c.cree_le) ? `<button class="lien-bouton petit" type="button" data-vj-modif="${c.id}" title="Modifiable pendant 10 minutes">Modifier</button>` : ''}
+          <button class="lien-bouton petit" type="button" style="color:var(--doux)" data-vj-suppr="${c.id}">Supprimer</button></div>` : ''}
+      </div>`;
+    }).join('') : '<div class="doux petit">Soyez le premier à commenter ce verset.</div>';
+    z.querySelectorAll('[data-vj-modif]').forEach((b) => b.onclick = async () => {
+      const c = coms.find((x) => x.id === b.dataset.vjModif); if (!c) return;
+      if (!modifiable(c.cree_le)) return toast('Le délai de 10 minutes est passé.', true);
+      const t = prompt(`Modifier votre commentaire (encore ${minutesRestantes(c.cree_le)} min)`, c.contenu);
+      if (t == null || !t.trim() || t.trim() === c.contenu) return;
+      const { error: e2 } = await sb.from('verset_jour_commentaires').update({ contenu: t.trim().slice(0, 500), modifie_le: new Date().toISOString() }).eq('id', c.id);
+      if (e2) return erreur(e2);
+      chargerComs();
+    });
+    z.querySelectorAll('[data-vj-suppr]').forEach((b) => b.onclick = async () => {
+      if (!confirm('Supprimer ce commentaire ?')) return;
+      const { error: e2 } = await sb.from('verset_jour_commentaires').delete().eq('id', b.dataset.vjSuppr);
+      if (e2) return erreur(e2);
+      chargerComs();
+    });
+  };
+  chargerComs();
+
+  // Envoie le commentaire écrit (renvoie false en cas d'échec)
+  const envoyer = async () => {
+    const t = $('#vj-form textarea'), contenu = t?.value.trim();
+    if (!contenu) return true;
+    const btn = $('#vj-form button'); btn.disabled = true;
+    const { error } = await sb.from('verset_jour_commentaires').insert({ date_jour: auj, profil_id: uid, contenu: contenu.slice(0, 500) });
+    btn.disabled = false;
+    if (error) { erreur(error); return false; }
+    t.value = ''; await chargerComs(); return true;
+  };
+  $('#vj-form').onsubmit = async (e) => { e.preventDefault(); await envoyer(); };
+
+  $('#vj-ok').onclick = async () => {
+    if (!(await envoyer())) return;   // un commentaire écrit mais pas envoyé part avec le OK
+    const b = $('#vj-ok'); b.disabled = true;
+    let rang = 0;
+    if (!s.moi_lu) {
+      const { error } = await sb.from('verset_jour_lecteurs').insert({ date_jour: auj, profil_id: uid });
+      if (error && error.code !== '23505') { b.disabled = false; return erreur(error); }
+      rang = (await statsVerset(auj))?.lecteurs || 0;
+    }
+    marquerVerset(auj);
+    fermerModale();
+    if (rang) toast(`✓ Merci ! Vous êtes le ${rang === 1 ? '1er' : rang + 'ᵉ'} lecteur du verset aujourd'hui.`);
+    const zb = $('#vj-stats-bible'); if (zb) statsVerset(auj).then((x) => { if (x && zb.isConnected) zb.textContent = texteStatsVerset(x); });
+    if (auto && apres) setTimeout(apres, 800);
+  };
 }
 
 // ───────────── Courtes vidéos dans Actualités et Événements ─────────────
