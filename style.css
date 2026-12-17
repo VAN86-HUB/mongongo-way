@@ -1486,3 +1486,10 @@ html[data-theme=jour] .pc-points span.actif { background: var(--or-fonce); }
 .lp-corps { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 18px 14px max(24px, env(safe-area-inset-bottom)); }
 .lp-texte { line-height: 1.65; overflow-wrap: anywhere; max-width: 900px; margin: 0 auto; }
 .lp-fin { margin: 28px auto 0; max-width: 900px; }
+
+/* Admin : programmes de lecture */
+.pg-carte { padding: 12px 14px; margin-bottom: 10px; }
+.pg-tete { display: flex; align-items: center; gap: 10px; }
+.pg-etat { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 12px; background: var(--fond); white-space: nowrap; }
+.pg-etat.ok { color: #2e9e5b; } .pg-etat.retard { color: #d9822b; }
+.pg-details { display: flex; flex-wrap: wrap; gap: 4px 14px; }

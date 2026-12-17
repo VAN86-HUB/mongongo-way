@@ -3784,6 +3784,43 @@ function statutPartenaire(p) {
   if (p.fin < auj) return { txt: 'Terminé', cls: 'brouillon' };
   return { txt: 'En ligne', cls: 'publie' };
 }
+// 📖 Programmes personnels de lecture biblique des membres : qui en a un, et le suit-il ?
+async function ongletProgrammesAdmin(zone) {
+  zone.innerHTML = '<p class="doux">Chargement…</p>';
+  const [{ data, error }, { count: total }] = await Promise.all([
+    sb.rpc('programmes_lecture_admin'),
+    sb.from('profils').select('id', { count: 'exact', head: true })]);
+  if (error) { zone.innerHTML = `<p class="doux">${esc(error.message)}</p>`; return; }
+  const l = (data || []).map((x) => {
+    const attendus = Math.max(0, x.jours_ecoules - 1);   // le jour en cours n'est pas encore « en retard »
+    const retard = x.termine ? 0 : Math.max(0, attendus - x.lus_a_temps);
+    const regularite = attendus ? Math.min(100, Math.round(x.lus_a_temps / attendus * 100)) : 100;
+    return { ...x, retard, regularite };
+  });
+  const membres = new Set(l.map((x) => x.profil_id)).size;
+  const aJour = l.filter((x) => x.termine || x.retard === 0).length;
+  const etat = (x) => x.termine ? '<span class="pg-etat ok">🏁 Terminé</span>'
+    : x.date_debut > dateKin() ? '<span class="pg-etat">⏳ Commence le ' + new Date(x.date_debut + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + '</span>'
+    : x.retard === 0 ? '<span class="pg-etat ok">✅ À jour</span>'
+    : `<span class="pg-etat retard">⚠️ ${x.retard} jour${x.retard > 1 ? 's' : ''} de retard</span>`;
+  zone.innerHTML = `
+    <div class="grille-act" style="margin-bottom:12px">
+      <div class="tuile-act"><b>${membres}</b><span>membre${membres > 1 ? 's' : ''} avec un programme</span></div>
+      <div class="tuile-act"><b>${Math.max(0, (total || 0) - membres)}</b><span>sans programme</span></div>
+      <div class="tuile-act"><b>${aJour}/${l.length}</b><span>programme${l.length > 1 ? 's' : ''} suivi${l.length > 1 ? 's' : ''} à jour</span></div>
+    </div>
+    ${l.map((x) => `<div class="carte pg-carte">
+      <div class="pg-tete">${avatar(x.nom, x.photo_path, 'avatar petit-avatar')}<div style="flex:1;min-width:0"><b>${esc(x.nom || 'Membre')}</b><div class="doux petit">📖 ${esc(x.titre)}</div></div>${etat(x)}</div>
+      <div class="progression" style="margin:10px 0 4px"><div style="width:${Math.round(x.jours_lus / x.nb_jours * 100)}%"></div></div>
+      <div class="pg-details petit doux">
+        <span><b>${x.jours_lus}</b>/${x.nb_jours} jours lus</span>
+        <span>jour ${Math.max(0, x.jours_ecoules)} du programme</span>
+        <span>régularité <b>${x.regularite} %</b></span>
+        <span>dernière lecture : ${x.derniere_lecture ? depuisLe(x.derniere_lecture) : 'aucune'}</span>
+        <span>🔔 ${x.rappels?.length ? x.rappels.map((h) => h + ' h').join(', ') : 'sans rappel'}</span>
+      </div></div>`).join('') || '<div class="vide"><span class="grand">📖</span>Aucun membre n\'a encore de programme de lecture.</div>'}
+    <p class="doux petit" style="margin-top:10px">« À jour » : toutes les lectures jusqu'à hier sont faites (la lecture du jour peut encore se faire aujourd'hui). La régularité compte les jours lus à temps.</p>`;
+}
 async function ongletPartenairesAdmin(zone) {
   const debut30 = dateKin(new Date(Date.now() - 29 * 864e5));
   const debutMois = dateKin().slice(0, 8) + '01';
@@ -3943,6 +3980,7 @@ async function vueAdmin(onglet = 'artistes') {
       <button data-o="tarifs" class="${onglet === 'tarifs' ? 'actif' : ''}">Tarifs</button>
       <button data-o="partenaires" class="${onglet === 'partenaires' ? 'actif' : ''}">🤝 Partenaires</button>
       <button data-o="activites" class="${onglet === 'activites' ? 'actif' : ''}">📋 Activités</button>
+      <button data-o="programmes" class="${onglet === 'programmes' ? 'actif' : ''}">📖 Programmes</button>
     </div>
     <div id="admin-contenu" style="margin-top:14px"></div>`;
   $$('.onglets button').forEach((b) => b.onclick = () => vueAdmin(b.dataset.o));
@@ -3972,6 +4010,7 @@ async function vueAdmin(onglet = 'artistes') {
   }
   if (onglet === 'partenaires') return ongletPartenairesAdmin(zone);
   if (onglet === 'activites') return ongletActivitesAdmin(zone);
+  if (onglet === 'programmes') return ongletProgrammesAdmin(zone);
   if (onglet === 'signalements') {
     const { data: sig, error: errSig } = await sb.from('signalements')
       .select('*, auteur:profils!auteur_id(nom_complet), cible:profils!cible_profil_id(nom_complet), publications(id, texte, evt_titre, statut), annonces(id, titre, statut)')
