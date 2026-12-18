@@ -3798,6 +3798,108 @@ function statutPartenaire(p) {
   if (p.fin < auj) return { txt: 'Terminé', cls: 'brouillon' };
   return { txt: 'En ligne', cls: 'publie' };
 }
+// 🖥 Surveillance des outils : capacités Supabase, appels, santé des tâches, échéances et alertes
+const octets = (n) => { n = Number(n) || 0; return n >= 1073741824 ? (n / 1073741824).toFixed(2).replace('.', ',') + ' Go' : n >= 1048576 ? Math.round(n / 1048576) + ' Mo' : Math.round(n / 1024) + ' Ko'; };
+const NOMS_BUCKETS = { videos: '🎬 Vidéos des chansons', audio: '🎵 Audio des chansons', 'videos-pub': '📹 Vidéos des publications', publications: '🖼 Photos des publications', 'messages-audio': '🎤 Messages vocaux', pochettes: '💿 Pochettes', flammes: '🔥 Flammes', scene: '📸 Photos de scène', avatars: '👤 Photos de profil', partenaires: '🤝 Partenaires', 'annonces-fichiers': '💼 Annonces' };
+function jauge(titre, val, max, detail) {
+  const pc = max ? Math.min(100, val / max * 100) : 0, niv = pc >= 80 ? 'rouge' : pc >= 60 ? 'orange' : 'vert';
+  return `<div class="carte outil-jauge"><div class="oj-tete"><b>${titre}</b><span class="oj-pc ${niv}">${pc < 1 && pc > 0 ? '< 1' : Math.round(pc)} %</span></div>
+    <div class="oj-barre"><div class="${niv}" style="width:${Math.max(pc, 1.5)}%"></div></div><div class="doux petit">${detail}</div></div>`;
+}
+async function ongletOutilsAdmin(zone) {
+  zone.innerHTML = '<p class="doux">Analyse des outils…</p>';
+  const [{ data: e, error }, { data: ech }] = await Promise.all([sb.rpc('outils_etat'), sb.from('outils_echeances').select('*').order('prochaine_echeance', { nullsFirst: false })]);
+  if (error) { zone.innerHTML = `<p class="doux">${esc(error.message)}</p>`; return; }
+  const auj = dateKin();
+  const echecsTaches = (e.taches || []).reduce((n, t) => n + (t.echecs || 0), 0);
+  const ap = e.appels_30j || {};
+  const histo = e.historique || [];
+  const courbe = histo.length > 1 ? (() => {
+    const v = histo.map((h) => Number(h.stockage) || 0), mx = Math.max(...v) * 1.05 || 1, mn = Math.min(...v) * 0.95;
+    const pts = v.map((y, i) => `${(i / (v.length - 1) * 300).toFixed(1)},${(60 - (y - mn) / (mx - mn || 1) * 56).toFixed(1)}`).join(' ');
+    return `<svg viewBox="0 0 300 62" class="oj-courbe" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="var(--or)" stroke-width="2.5"/></svg>`;
+  })() : '<p class="doux petit">La courbe se dessine au fil des jours (une mesure chaque matin).</p>';
+  const etatEch = (x) => {
+    if (!x.prochaine_echeance) return x.periodicite === 'unique' || !Number(x.montant) ? '<span class="pg-etat ok">✓ Rien à payer</span>' : '<span class="pg-etat retard">📅 Date à indiquer</span>';
+    const j = Math.round((new Date(x.prochaine_echeance + 'T12:00:00') - new Date(auj + 'T12:00:00')) / 864e5);
+    return j < 0 ? `<span class="pg-etat retard">⚠️ Dépassée de ${-j} j</span>` : j <= x.rappel_jours ? `<span class="pg-etat retard">⏰ Dans ${j} j</span>` : `<span class="pg-etat ok">Dans ${j} j</span>`;
+  };
+  zone.innerHTML = `
+    <div class="grille-act" style="margin-bottom:12px">
+      <div class="tuile-act"><b>${(e.alertes || []).length}</b><span>alerte${(e.alertes || []).length > 1 ? 's' : ''} (14 j)</span></div>
+      <div class="tuile-act"><b>${e.membres}</b><span>membres · ${e.push} avec notifications</span></div>
+      <div class="tuile-act"><b>${echecsTaches ? '⚠️ ' + echecsTaches : '✓'}</b><span>tâches automatiques (24 h)</span></div>
+    </div>
+    ${(e.alertes || []).length ? `<div class="carte" style="padding:12px 14px;margin-bottom:10px"><b>🔔 Alertes récentes</b>${e.alertes.map((a) => `<div class="oj-alerte ${a.niveau}">${a.niveau === 'urgent' ? '🔴' : a.niveau === 'attention' ? '🟠' : '🔵'} ${esc(a.message)} <span class="doux petit">· ${esc(new Date(a.jour + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }))}</span></div>`).join('')}</div>` : ''}
+    <h3 class="oj-section">🗄 Supabase (base de données et fichiers)</h3>
+    ${jauge('Base de données', e.base_octets, e.base_quota, `${octets(e.base_octets)} sur ${octets(e.base_quota)} inclus dans l'offre Pro`)}
+    ${jauge('Fichiers (chansons, photos, vidéos…)', e.stockage_octets, e.stockage_quota, `${octets(e.stockage_octets)} sur ${octets(e.stockage_quota)} inclus · ${e.nb_fichiers} fichiers`)}
+    <div class="carte outil-jauge"><b>Évolution des fichiers</b>${courbe}</div>
+    <details class="carte outil-jauge"><summary><b>Détail par type de fichier</b></summary>
+      ${(e.par_bucket || []).map((b) => `<div class="oj-ligne"><span>${esc(NOMS_BUCKETS[b.bucket] || b.bucket)}</span><span class="doux">${b.nb} · <b>${octets(b.octets)}</b></span></div>`).join('')}</details>
+    <div class="carte outil-jauge"><b>Bande passante (écoutes, vidéos, téléchargements)</b>
+      <p class="doux petit" style="margin:6px 0">Quota inclus : 250 Go par mois, puis 0,09 $ par Go. Ce chiffre n'est visible que dans Supabase.</p>
+      <a class="btn secondaire petit" href="https://supabase.com/dashboard/org/nvgmqbhecfmjattikbvx/usage" target="_blank" rel="noopener">Voir la consommation et la facture ↗</a></div>
+    <h3 class="oj-section">📞 Appels (relais Cloudflare)</h3>
+    <div class="carte outil-jauge"><div class="oj-tete"><b>Service d'appel</b><span id="oj-relais" class="pg-etat">Test…</span></div>
+      <div class="oj-ligne"><span>Appels sur 30 jours</span><b>${ap.nb || 0} <span class="doux">(${ap.aboutis || 0} décrochés)</span></b></div>
+      <div class="oj-ligne"><span>Durée totale</span><b>${ap.minutes_audio || 0} min audio · ${ap.minutes_video || 0} min vidéo</b></div>
+      <div class="oj-ligne"><span>Volume estimé (si tout passait par le relais)</span><b>≈ ${octets(((ap.minutes_audio || 0) * 60 * 64000 / 8) + ((ap.minutes_video || 0) * 60 * 800000 / 8))}</b></div>
+      <p class="doux petit" style="margin:6px 0 0">Le relais n'est utilisé que si la connexion directe échoue ; le volume réel est plus faible. Quota gratuit Cloudflare très large.</p>
+      <a class="btn secondaire petit" style="margin-top:8px" href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Ouvrir Cloudflare ↗</a></div>
+    <h3 class="oj-section">⚙️ Santé des services</h3>
+    <div class="carte outil-jauge">
+      ${(e.taches || []).map((t) => `<div class="oj-ligne"><span>${esc({ 'echeances-pro': 'Échéances des formules', anniversaires: 'Anniversaires', 'rappels-bible': 'Rappels Bible', 'rappels-plans-lecture': 'Rappels des programmes', 'eteindre-flammes': 'Extinction des Flammes', 'surveiller-outils': 'Surveillance (chaque matin)' }[t.nom] || t.nom)}</span><span>${t.echecs ? `<b style="color:#d9822b">⚠️ ${t.echecs} échec(s)</b>` : t.ok ? '✅' : '<span class="doux">—</span>'} <span class="doux petit">${t.derniere ? depuisLe(t.derniere) : ''}</span></span></div>`).join('')}
+      <div class="oj-ligne"><span>Envois (notifications, nettoyage) · 24 h</span><span>${e.envois_24h?.echecs ? `<b style="color:#d9822b">⚠️ ${e.envois_24h.echecs} échec(s)</b>` : '✅'} <span class="doux petit">${e.envois_24h?.total || 0} envois</span></span></div>
+      <div class="oj-ligne"><span>Fichiers à effacer bloqués</span><span>${e.fichiers_en_erreur ? `<b style="color:#d9822b">${e.fichiers_en_erreur}</b>` : '✅ 0'}</span></div>
+    </div>
+    <h3 class="oj-section">📅 Abonnements et échéances</h3>
+    <div id="oj-echeances">${(ech || []).map((x) => `<div class="carte pg-carte"><div class="pg-tete"><div style="flex:1;min-width:0"><b>${esc(x.nom)}</b>
+        <div class="doux petit">${Number(x.montant) ? `${Number(x.montant).toLocaleString('fr-FR')} ${esc(x.devise)}` : 'Gratuit'} · ${{ mensuelle: 'chaque mois', annuelle: 'chaque année', unique: 'une seule fois' }[x.periodicite]}${x.prochaine_echeance ? ' · prochaine : ' + new Date(x.prochaine_echeance + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : ''}</div>
+        ${x.note ? `<div class="doux petit">${esc(x.note)}</div>` : ''}</div>${etatEch(x)}</div>
+        <div class="boutons" style="margin-top:8px">${x.prochaine_echeance && x.periodicite !== 'unique' ? `<button class="btn petit" data-ech-paye="${x.id}">✓ Payé, échéance suivante</button>` : ''}<button class="btn secondaire petit" data-ech-modif="${x.id}">✏ Modifier</button></div></div>`).join('')}</div>
+    <button class="btn secondaire plein" id="oj-ajout-ech">＋ Ajouter un abonnement ou une dépense</button>
+    <div class="carte outil-jauge" style="margin-top:14px"><b>🚨 En cas de panne complète</b>
+      <p class="doux petit" style="margin:6px 0 0">Si Supabase lui-même est en panne, MongongoWay ne peut pas prévenir. Pour être alerté par e-mail, créez une surveillance gratuite (par exemple UptimeRobot) sur l'adresse du site. Les alertes ci-dessus arrivent chaque matin à 7 h 41 par notification.</p></div>`;
+  // Test du relais d'appel (Cloudflare)
+  sb.functions.invoke('identifiants-appel', { body: {} }).then(({ data, error: er }) => {
+    const b = $('#oj-relais'); if (!b) return;
+    if (er) { b.className = 'pg-etat retard'; b.textContent = '⚠️ Injoignable'; return; }
+    b.className = 'pg-etat ' + (data?.relais ? 'ok' : 'retard'); b.textContent = data?.relais ? '✅ Relais actif' : '⚠️ Sans relais (connexion directe seulement)';
+  });
+  const formulaire = (x = {}) => {
+    ouvrirModale(`<h2 style="margin-top:0">${x.id ? '✏ Modifier' : '＋ Ajouter'} une échéance</h2>
+      <label>Nom<input id="ech-nom" maxlength="80" value="${esc(x.nom || '')}" placeholder="Ex. Supabase, forfait internet…"></label>
+      <div style="display:flex;gap:8px"><label style="flex:1">Montant<input id="ech-montant" type="number" min="0" step="0.01" value="${x.montant ?? ''}"></label>
+        <label>Devise<select id="ech-devise">${['USD', 'CDF', 'EUR'].map((d) => `<option ${x.devise === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label></div>
+      <label>Fréquence<select id="ech-per">${[['mensuelle', 'Chaque mois'], ['annuelle', 'Chaque année'], ['unique', 'Une seule fois']].map(([v, l]) => `<option value="${v}" ${x.periodicite === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Prochaine échéance<input id="ech-date" type="date" value="${x.prochaine_echeance || ''}"></label>
+      <label>Me prévenir (jours avant)<input id="ech-rappel" type="number" min="0" max="60" value="${x.rappel_jours ?? 7}"></label>
+      <label>Note<input id="ech-note" maxlength="300" value="${esc(x.note || '')}"></label>
+      <div class="actions-modale">${x.id ? '<button class="btn danger" id="ech-suppr">🗑</button>' : ''}<button class="btn secondaire" data-fermer>Annuler</button><button class="btn" id="ech-ok">Enregistrer</button></div>`);
+    $('#ech-ok').onclick = async () => {
+      const v = { nom: $('#ech-nom').value.trim(), montant: Number($('#ech-montant').value) || 0, devise: $('#ech-devise').value, periodicite: $('#ech-per').value,
+        prochaine_echeance: $('#ech-date').value || null, rappel_jours: Math.max(0, Math.min(60, Number($('#ech-rappel').value) || 0)), note: $('#ech-note').value.trim() || null };
+      if (!v.nom) return toast('Indiquez un nom.', true);
+      const { error: er } = x.id ? await sb.from('outils_echeances').update(v).eq('id', x.id) : await sb.from('outils_echeances').insert(v);
+      if (er) return erreur(er); fermerModale(); ongletOutilsAdmin(zone);
+    };
+    $('#ech-suppr')?.addEventListener('click', async () => {
+      if (!confirm(`Supprimer « ${x.nom} » de la liste ?`)) return;
+      const { error: er } = await sb.from('outils_echeances').delete().eq('id', x.id);
+      if (er) return erreur(er); fermerModale(); ongletOutilsAdmin(zone);
+    });
+  };
+  $('#oj-ajout-ech').onclick = () => formulaire();
+  zone.querySelectorAll('[data-ech-modif]').forEach((b) => b.onclick = () => formulaire((ech || []).find((x) => x.id === b.dataset.echModif)));
+  zone.querySelectorAll('[data-ech-paye]').forEach((b) => b.onclick = async () => {
+    const x = (ech || []).find((y) => y.id === b.dataset.echPaye); const d = new Date(x.prochaine_echeance + 'T12:00:00');
+    if (x.periodicite === 'annuelle') d.setFullYear(d.getFullYear() + 1); else d.setMonth(d.getMonth() + 1);
+    const nd = d.toISOString().slice(0, 10);
+    const { error: er } = await sb.from('outils_echeances').update({ prochaine_echeance: nd }).eq('id', x.id);
+    if (er) return erreur(er); toast(`✓ Prochaine échéance : ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}.`); ongletOutilsAdmin(zone);
+  });
+}
 // 📖 Programmes personnels de lecture biblique des membres : qui en a un, et le suit-il ?
 async function ongletProgrammesAdmin(zone) {
   zone.innerHTML = '<p class="doux">Chargement…</p>';
@@ -3995,6 +4097,7 @@ async function vueAdmin(onglet = 'artistes') {
       <button data-o="partenaires" class="${onglet === 'partenaires' ? 'actif' : ''}">🤝 Partenaires</button>
       <button data-o="activites" class="${onglet === 'activites' ? 'actif' : ''}">📋 Activités</button>
       <button data-o="programmes" class="${onglet === 'programmes' ? 'actif' : ''}">📖 Programmes</button>
+      <button data-o="outils" class="${onglet === 'outils' ? 'actif' : ''}">🖥 Outils</button>
     </div>
     <div id="admin-contenu" style="margin-top:14px"></div>`;
   $$('.onglets button').forEach((b) => b.onclick = () => vueAdmin(b.dataset.o));
@@ -4025,6 +4128,7 @@ async function vueAdmin(onglet = 'artistes') {
   if (onglet === 'partenaires') return ongletPartenairesAdmin(zone);
   if (onglet === 'activites') return ongletActivitesAdmin(zone);
   if (onglet === 'programmes') return ongletProgrammesAdmin(zone);
+  if (onglet === 'outils') return ongletOutilsAdmin(zone);
   if (onglet === 'signalements') {
     const { data: sig, error: errSig } = await sb.from('signalements')
       .select('*, auteur:profils!auteur_id(nom_complet), cible:profils!cible_profil_id(nom_complet), publications(id, texte, evt_titre, statut), annonces(id, titre, statut)')
