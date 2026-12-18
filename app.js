@@ -9668,6 +9668,7 @@ async function vueBible(sous) {
       <div class="vj-ref">${esc(refPassage({ ...refVj, fin_vers: Math.min(refVj.fin_vers, vj.at(-1)?.verset || refVj.fin_vers) }))}</div>
       ${med?.meditation ? `<div class="meditation"><b>Méditation</b><p>${esc(med.meditation).replace(/\n/g, '<br>')}</p></div>` : ''}
       <button class="vj-barre" id="vj-ouvrir" type="button"><span id="vj-stats-bible" class="doux petit">…</span><span class="vj-barre-action">♡ J'aime · 💬 Commenter</span></button>
+      <button class="btn secondaire petit vj-partager-bible" id="vj-partager-bible" type="button">📤 Partager le verset du jour</button>
       ${estAdmin() ? `<button class="lien-bouton petit" id="ecrire-meditation">✏️ ${med ? 'Modifier' : 'Écrire'} la méditation du jour</button>` : ''}
     </section>
     <section class="carte programme-jour ${luAuj ? 'fait' : ''}">
@@ -9698,6 +9699,11 @@ async function vueBible(sous) {
   brancherTraduction(() => vueBible()); brancherMarque();
   dessinerMesPlans();
   $('#vj-ouvrir').onclick = () => ouvrirVersetDuJour(false);
+  $('#vj-partager-bible').onclick = () => {
+    const t = vj.map((v) => v.texte).join(' '), r = refPassage({ ...refVj, fin_vers: Math.min(refVj.fin_vers, vj.at(-1)?.verset || refVj.fin_vers) });
+    ouvrirModale(`<div class="verset-partage"><p>« ${esc(t)} »</p><b>${esc(r)}</b></div><div class="titre-partage">Partager le verset du jour</div>${grillePartageVerset(t, r)}<button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
+    brancherPartageVerset($('#modale'), t, r);
+  };
   statsVerset(auj).then((s) => { const z = $('#vj-stats-bible'); if (z) z.textContent = texteStatsVerset(s); });
   (async () => {
     const [{ data: mr }, { data: rg }] = await Promise.all([sb.from('bible_rappels').select('actif, heure').eq('profil_id', etat.session.user.id).maybeSingle(), sb.from('bible_reglages').select('heure_rappel').eq('id', 1).maybeSingle()]);
@@ -9932,7 +9938,8 @@ async function ouvrirVersetDuJour(auto = false, apres = null) {
     <blockquote class="vj-texte">${vj.map((v) => esc(v.texte)).join(' ')}</blockquote>
     <div class="vj-ref">${esc(refPassage({ ...refVj, fin_vers: Math.min(refVj.fin_vers, vj.at(-1)?.verset || refVj.fin_vers) }))}</div>
     ${med?.meditation ? `<details class="meditation"><summary><b>Méditation</b></summary><p>${esc(med.meditation).replace(/\n/g, '<br>')}</p></details>` : ''}
-    <div class="vj-actions"><button class="jaime-com" id="vj-jaime" type="button"></button><span id="vj-lecteurs" class="doux petit"></span></div>
+    <div class="vj-actions"><button class="jaime-com" id="vj-jaime" type="button"></button><button class="btn secondaire petit" id="vj-partager" type="button">📤 Partager</button><span id="vj-lecteurs" class="doux petit"></span></div>
+    <div id="vj-zone-partage" class="cache"></div>
     <div id="vj-coms" class="vj-coms"><div class="doux petit">Chargement des commentaires…</div></div>
     <form class="form-commentaire" id="vj-form"><textarea class="zone-ecrire" rows="1" maxlength="500" placeholder="Commenter le verset…"></textarea><button class="btn petit" type="submit">Envoyer</button></form>
     <button class="btn plein vj-ok" id="vj-ok" type="button">OK</button>
@@ -9948,6 +9955,15 @@ async function ouvrirVersetDuJour(auto = false, apres = null) {
     $('#vj-ok').textContent = s.moi_lu ? 'Fermer' : '✓ OK, j\'ai lu';
   };
   majStats();
+  const texteVj = vj.map((v) => v.texte).join(' ');
+  const refVjTxt = refPassage({ ...refVj, fin_vers: Math.min(refVj.fin_vers, vj.at(-1)?.verset || refVj.fin_vers) });
+  $('#vj-partager').onclick = () => {
+    const z = $('#vj-zone-partage');
+    if (!z.classList.contains('cache')) { z.classList.add('cache'); return; }
+    z.innerHTML = grillePartageVerset(texteVj, refVjTxt);
+    z.classList.remove('cache');
+    brancherPartageVerset(z, texteVj, refVjTxt);
+  };
 
   $('#vj-jaime').onclick = async () => {
     const b = $('#vj-jaime'); b.disabled = true;
@@ -10490,6 +10506,83 @@ document.addEventListener('click', (e) => {
     <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
   $('#retirer-reac')?.addEventListener('click', async () => { const mienne = l.find((r) => r.profil_id === uid); fermerModale(); if (mienne) await reagir(type, id, mienne.emoji); });
 }, true);
+
+// ---------- Partager le verset du jour : texte (WhatsApp, Facebook, autres, copier) ou belle image ----------
+const messageVerset = (texte, ref) => `📖 Verset du jour\n\n« ${texte} »\n— ${ref}\n\nLu sur MongongoWay : ${URL_APPLI}`;
+function grillePartageVerset(texte, ref) {
+  const m = messageVerset(texte, ref);
+  return `<div class="grille-partage">
+    <a class="partage-btn whatsapp" href="https://wa.me/?text=${encodeURIComponent(m)}" target="_blank" rel="noopener"><span>💬</span>WhatsApp</a>
+    <a class="partage-btn facebook" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(URL_APPLI)}&quote=${encodeURIComponent(m)}" target="_blank" rel="noopener"><span>📘</span>Facebook</a>
+    <button class="partage-btn" type="button" data-pv="image"><span>🖼</span>En image</button>
+    <button class="partage-btn" type="button" data-pv="autres"><span>📤</span>Autres…</button>
+    <button class="partage-btn" type="button" data-pv="copier"><span>📋</span>Copier</button>
+  </div>`;
+}
+function brancherPartageVerset(zone, texte, ref) {
+  const m = messageVerset(texte, ref);
+  zone.querySelectorAll('[data-pv]').forEach((b) => b.onclick = async () => {
+    const quoi = b.dataset.pv;
+    if (quoi === 'copier') { try { await navigator.clipboard.writeText(m); toast('✓ Verset copié avec sa référence.'); } catch (_) { toast('Copie impossible sur cet appareil.', true); } return; }
+    if (quoi === 'autres') {
+      if (navigator.share) { try { await navigator.share({ title: 'Verset du jour · ' + ref, text: m }); } catch (_) {} }
+      else { try { await navigator.clipboard.writeText(m); toast('Partage direct indisponible : verset copié, collez-le où vous voulez.'); } catch (_) {} }
+      return;
+    }
+    // En image : carte carrée prête pour WhatsApp, les statuts, Facebook…
+    b.disabled = true;
+    try {
+      const blob = await imageVerset(texte, ref);
+      const nom = `MongongoWay-verset-du-jour-${dateKin()}.jpg`;
+      const fichier = new File([blob], nom, { type: 'image/jpeg' });
+      if (navigator.canShare?.({ files: [fichier] })) {
+        try { await navigator.share({ files: [fichier], title: 'Verset du jour', text: `📖 ${ref} — MongongoWay ${URL_APPLI}` }); } catch (_) {}
+      } else {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nom;
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        toast('🖼 Image enregistrée dans Téléchargements : partagez-la où vous voulez.');
+      }
+    } catch (e) { erreur(e); } finally { b.disabled = false; }
+  });
+}
+async function imageVerset(texte, ref) {
+  const L = 1080, H = 1080, c = document.createElement('canvas'); c.width = L; c.height = H;
+  const x = c.getContext('2d');
+  const fond = x.createLinearGradient(0, 0, L, H);
+  fond.addColorStop(0, '#2a1f4a'); fond.addColorStop(0.55, '#1d1830'); fond.addColorStop(1, '#3a2a12');
+  x.fillStyle = fond; x.fillRect(0, 0, L, H);
+  const halo = x.createRadialGradient(L * 0.78, H * 0.18, 10, L * 0.78, H * 0.18, 520);
+  halo.addColorStop(0, 'rgba(232,184,64,.35)'); halo.addColorStop(1, 'rgba(232,184,64,0)');
+  x.fillStyle = halo; x.fillRect(0, 0, L, H);
+  x.strokeStyle = 'rgba(232,184,64,.55)'; x.lineWidth = 3; x.strokeRect(46, 46, L - 92, H - 92);
+  x.fillStyle = '#e8b840'; x.textAlign = 'center';
+  x.font = '600 34px system-ui, sans-serif'; x.fillText('📖  VERSET DU JOUR', L / 2, 140);
+  x.fillStyle = 'rgba(255,255,255,.7)'; x.font = '28px system-ui, sans-serif'; x.fillText(dateLongue(dateKin()), L / 2, 188);
+  // Texte du verset : taille adaptée à sa longueur
+  const mots = `« ${texte} »`.split(/\s+/);
+  let taille = 58, lignes = [];
+  for (; taille >= 30; taille -= 4) {
+    x.font = `italic ${taille}px Georgia, 'Times New Roman', serif`;
+    lignes = []; let l = '';
+    for (const m of mots) { const t = l ? l + ' ' + m : m; if (x.measureText(t).width > L - 200 && l) { lignes.push(l); l = m; } else l = t; }
+    if (l) lignes.push(l);
+    if (lignes.length * taille * 1.35 <= 560) break;
+  }
+  const hauteur = lignes.length * taille * 1.35;
+  let y = 250 + (560 - hauteur) / 2 + taille;
+  x.fillStyle = '#ffffff'; x.font = `italic ${taille}px Georgia, 'Times New Roman', serif`;
+  lignes.forEach((ln) => { x.fillText(ln, L / 2, y); y += taille * 1.35; });
+  x.fillStyle = '#e8b840'; x.font = '700 44px system-ui, sans-serif'; x.fillText('— ' + ref, L / 2, Math.min(H - 190, y + 40));
+  // Signature MongongoWay, centrée (« Mongongo » blanc + « Way » doré)
+  x.textAlign = 'left';
+  x.font = '700 40px system-ui, sans-serif'; const l1 = x.measureText('Mongongo').width;
+  x.font = '400 40px system-ui, sans-serif'; const l2 = x.measureText('Way').width;
+  const x0 = (L - l1 - l2) / 2;
+  x.fillStyle = 'rgba(255,255,255,.9)'; x.font = '700 40px system-ui, sans-serif'; x.fillText('Mongongo', x0, H - 100);
+  x.fillStyle = '#e8b840'; x.font = '400 40px system-ui, sans-serif'; x.fillText('Way', x0 + l1, H - 100);
+  x.textAlign = 'center'; x.fillStyle = 'rgba(255,255,255,.55)'; x.font = '24px system-ui, sans-serif'; x.fillText('van86-hub.github.io/mongongo-way', L / 2, H - 62);
+  return await new Promise((ok, ko) => c.toBlob((b) => b ? ok(b) : ko(new Error('Image impossible')), 'image/jpeg', 0.92));
+}
 
 // ---------- Toucher un verset : écouter à partir de lui, le partager ou le copier ----------
 const NOM_TRAD = { ls1910: 'Louis Segond', kjv: 'King James' };
