@@ -5386,6 +5386,13 @@ async function vueEnseignements(artisteId) {
   rafraichirLignes();
 
   // Pochette de l'espace : reprise par tous les enseignements
+  // Thème proposé par défaut : le nom du fichier audio (modifiable)
+  let themeAuto = '';
+  $('#ens-audio')?.addEventListener('change', (e) => {
+    const f = e.target.files[0], champ = $('#ens-theme'); if (!f || !champ) return;
+    const nom = (f.name || '').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (nom && (!champ.value.trim() || champ.value.trim() === themeAuto)) { champ.value = nom; themeAuto = nom; }
+  });
   $('#ens-pochette')?.addEventListener('click', () => $('#ens-fichier-pochette').click());
   $('#ens-fichier-pochette')?.addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
