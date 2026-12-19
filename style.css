@@ -1600,3 +1600,6 @@ details.outil-jauge summary { cursor: pointer; }
 .composeur.replie .composeur-moi .avatar { width: 36px !important; height: 36px !important; font-size: 15px !important; }
 .composeur.replie > div:first-child { gap: 8px !important; }
 .composeur.replie #pub-texte { padding-left: 8px; padding-right: 4px; }
+
+.lire-bible-haut { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin-bottom: 12px; text-decoration: none; color: inherit; background: linear-gradient(135deg, #6a5acd, #4b3fa0); color: #fff; }
+.lire-bible-haut .doux { color: rgba(255,255,255,.8); } .lbh-ico { font-size: 28px; } .lbh-fleche { margin-left: auto; font-size: 22px; }

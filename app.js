@@ -10299,6 +10299,7 @@ async function vueBible(sous) {
   vue.innerHTML = `
     <div class="tete-bible"><h1>📖 Bible</h1>${choixTraduction()}</div>
     ${bandeauMarque()}
+    <a class="carte lire-bible-haut" href="#/bible/lire"><span class="lbh-ico">📚</span><span><b>Lire la Bible</b><br><span class="doux petit">Genèse → Apocalypse, chapitre par chapitre</span></span><span class="lbh-fleche">›</span></a>
     <section class="carte verset-jour">
       <div class="doux petit">VERSET DU JOUR · ${esc(dateLongue(auj))}</div>
       <blockquote>${vj.map((v) => esc(v.texte)).join(' ')}</blockquote>
@@ -10329,7 +10330,6 @@ async function vueBible(sous) {
     <div class="carte rappel-bible"><label>🔔 Rappel quotidien si je n'ai pas encore lu
       <select id="rappel-bible"><option value="off">Désactivé</option>${Array.from({ length: 18 }, (_, i) => i + 5).map((h) => `<option value="${h}">à ${h} h</option>`).join('')}</select></label></div>
     <div class="liens-bible">
-      <a class="carte" href="#/bible/lire">📚 Lire la Bible<br><span class="doux petit">Genèse → Apocalypse, chapitre par chapitre</span></a>
       <a class="carte" href="#/bible/programme">🗓 Le programme<br><span class="doux petit">les 365 lectures et ce que j'ai lu</span></a>
       ${estAdmin() || estModerateur() ? '<a class="carte" href="#/bible/suivi">👥 Suivi des lecteurs<br><span class="doux petit">qui a lu, qui n\'a pas lu</span></a>' : ''}
     </div>`;
