@@ -1715,9 +1715,11 @@ async function vueUneCommunion(id) {
   if (error) throw error;
   if (!c) { vue.innerHTML = '<div class="vide"><span class="grand">🏠</span>Communion introuvable.<br><a href="#/communions">← Toutes les communions</a></div>'; return; }
   const ch = cheminComm(h, c.rameau_id), hote = c.hote_id === uid;
-  const [{ data: inscr }, { data: lieu }] = await Promise.all([
+  const [{ data: inscr }, { data: lieu }, { data: telCoord }] = await Promise.all([
     sb.from('communion_membres').select('profil_id, inscrit_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).order('inscrit_le'),
-    sb.from('communions_lieux').select('*').eq('communion_id', id).maybeSingle()]);
+    sb.from('communions_lieux').select('*').eq('communion_id', id).maybeSingle(),
+    sb.rpc('telephone_coordonnateur', { p_communion: id })]);
+  const telC = (telCoord || '').replace(/[^\d+]/g, '');
   const inscrits = inscr || [], moiInscrit = inscrits.some((x) => x.profil_id === uid);
   const { data: demandes } = await sb.from('demandes_coordination').select('id, profil_id, message, statut, cree_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).eq('statut', 'en_attente').order('cree_le');
   const maDemande = (demandes || []).find((x) => x.profil_id === uid);
@@ -1734,6 +1736,8 @@ async function vueUneCommunion(id) {
       <div class="oj-ligne"><span>📍 Zone</span><b>${esc([c.quartier, c.commune].filter(Boolean).join(', ') || 'Kinshasa')}</b></div>
       ${c.langue ? `<div class="oj-ligne"><span>🗣 Langue</span><b>${esc(c.langue)}</b></div>` : ''}
       <div class="oj-ligne"><span>👤 Coordonnateur</span><a href="#/membre/${c.hote_id}"><b>${esc(c.profils?.nom_complet || 'Membre')}</b></a></div>
+      ${telC ? `<div class="oj-ligne"><span>📞 Téléphone</span><a href="tel:${esc(telC)}"><b>${esc(telCoord)}</b></a></div>` : ''}
+      ${!hote ? `<div class="boutons" style="margin-top:10px">${telC ? `<a class="btn petit" href="tel:${esc(telC)}">📞 Appeler</a><a class="btn secondaire petit" href="https://wa.me/${telC.replace(/\D/g, '')}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}<button class="btn secondaire petit" id="comm-ecrire">✉️ Écrire au coordonnateur</button></div>` : ''}
       <div class="oj-ligne"><span>👥 Inscrits</span><b>${nbInscrits}</b></div>
       ${c.description ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(c.description)}</p>` : ''}
     </div>
@@ -1744,7 +1748,6 @@ async function vueUneCommunion(id) {
       : c.statut === 'validee' && !hote ? '<p class="doux petit">🔒 L\'adresse exacte s\'affiche dès que vous êtes inscrit.</p>' : ''}
     <div class="boutons" style="margin:12px 0">
       ${!hote && c.statut === 'validee' ? (moiInscrit ? '<button class="btn secondaire" id="comm-quitter">Se désinscrire</button>' : '<button class="btn" id="comm-rejoindre">✅ M\'inscrire à cette communion</button>') : ''}
-      ${!hote ? '<button class="btn secondaire" id="comm-ecrire">✉️ Écrire au coordonnateur</button>' : ''}
       ${hote || gestion ? `<a class="btn secondaire" href="#/communions/modifier-${c.id}">✏ Modifier</a>` : ''}
       ${!hote && c.statut === 'validee' ? (maDemande ? '<button class="btn secondaire" id="comm-annuler-demande">⏳ Demande de coordination envoyée · annuler</button>' : '<button class="btn secondaire" id="comm-coordonner">🙋 Devenir coordonnateur</button>') : ''}
       ${hote || gestion ? '<button class="btn danger" id="comm-suppr">🗑</button>' : ''}
