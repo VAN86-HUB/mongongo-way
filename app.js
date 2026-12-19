@@ -1564,15 +1564,35 @@ function chargerLeaflet() {
   });
   return leafletPret;
 }
-function fondCarte(L, carte) {
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(carte);
+function fondCarte(L, carte, satellite = false) {
+  const plan = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
+  const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Images © Esri' });
+  (satellite ? sat : plan).addTo(carte);
+  L.control.layers({ '🗺 Plan': plan, '🛰 Satellite': sat }, null, { position: 'topright' }).addTo(carte);
+}
+// Position précise : le premier relevé vient souvent du réseau (centaines de mètres d'erreur) ;
+// on écoute le GPS jusqu'à 20 s et on garde la mesure la plus précise (arrêt dès ± 20 m).
+function maPositionPrecise(suivi) {
+  return new Promise((ok, ko) => {
+    if (!navigator.geolocation) return ko(new Error('Localisation indisponible sur cet appareil.'));
+    let meilleure = null, fini = false;
+    const finir = () => { if (fini) return; fini = true; navigator.geolocation.clearWatch(id); clearTimeout(t);
+      meilleure ? ok(meilleure) : ko(new Error('Position introuvable. Activez la localisation (GPS) en mode précis, ou touchez la carte à l\'endroit exact.')); };
+    const id = navigator.geolocation.watchPosition((p) => {
+      const m = { pt: [p.coords.latitude, p.coords.longitude], precision: Math.round(p.coords.accuracy || 9999) };
+      if (!meilleure || m.precision < meilleure.precision) { meilleure = m; suivi?.(m); }
+      if (m.precision <= 20) finir();
+    }, (e) => { if (e.code === 1) { fini = true; navigator.geolocation.clearWatch(id); clearTimeout(t); ko(new Error('Autorisez la localisation pour MongongoWay dans les réglages du téléphone.')); } },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    const t = setTimeout(finir, 20000);
+  });
 }
 function maPosition() {
   return new Promise((ok, ko) => {
     if (!navigator.geolocation) return ko(new Error('Localisation indisponible sur cet appareil.'));
     navigator.geolocation.getCurrentPosition((p) => ok([p.coords.latitude, p.coords.longitude]),
       (e) => ko(new Error(e.code === 1 ? 'Autorisez la localisation pour MongongoWay dans les réglages du téléphone.' : 'Position introuvable pour le moment. Réessayez dehors ou près d\'une fenêtre.')),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   });
 }
 async function chargerHierarchie() {
@@ -1813,6 +1833,7 @@ async function formulaireCommunion(id = null) {
     <h3 style="margin:14px 0 4px">📍 Lieu exact</h3>
     <p class="doux petit" style="margin:0 0 6px">🔒 Le point exact et l'adresse ne sont montrés qu'aux inscrits. Sur la carte publique, seule une zone approximative (à quelques centaines de mètres) apparaît.</p>
     <button class="btn secondaire petit" id="cf-ma-pos" type="button">📍 Utiliser ma position actuelle (sur place)</button>
+    <p class="doux petit" style="margin:6px 0">💡 Si le point n'est pas exactement sur la maison : <b>touchez la carte</b> au bon endroit ou <b>faites glisser le point</b>. La vue <b>🛰 Satellite</b> (en haut à droite de la carte) aide à reconnaître les toits.</p>
     <div id="cf-carte" class="carte-comm petite"><p class="doux petit" style="padding:12px">Chargement de la carte… Touchez la carte pour placer le point.</p></div>
     <p class="doux petit" id="cf-point">${point ? '✓ Point placé.' : 'Touchez la carte pour placer le point, ou utilisez votre position.'}</p>
     <label>Adresse précise (visible des inscrits)<input id="cf-adresse" maxlength="200" value="${esc(lieu?.adresse || '')}" placeholder="Ex. Av. … n° …, près de …"></label>
@@ -1833,22 +1854,34 @@ async function formulaireCommunion(id = null) {
   remplir('#cf-secteur', ch.section ? h.secteurs.filter((x) => x.section_id === ch.section.id) : [], ch.secteur?.id, 'Nouveau secteur');
   remplir('#cf-rameau', ch.secteur ? h.rameaux.filter((x) => x.secteur_id === ch.secteur.id) : [], c?.rameau_id, 'Nouveau rameau');
   ['#cf-section', '#cf-secteur', '#cf-rameau'].forEach((q) => $(q).onchange = majNiveaux);
-  let L = null, carte = null, marque = null;
-  const placer = (pt, centrer = true) => {
-    point = pt; $('#cf-point').textContent = `✓ Point placé (${pt[0].toFixed(5)}, ${pt[1].toFixed(5)}).`;
+  let L = null, carte = null, marque = null, cerclePrecision = null;
+  const placer = (pt, centrer = true, precision = null) => {
+    point = pt;
+    $('#cf-point').innerHTML = `✓ Point placé (${pt[0].toFixed(5)}, ${pt[1].toFixed(5)})${precision ? ` · précision ± ${precision} m${precision > 60 ? ' <b style="color:#d9822b">— faible : ajustez le point à la main</b>' : ''}` : ' · placé à la main'}.`;
     if (!carte) return;
-    if (marque) marque.setLatLng(pt); else marque = L.circleMarker(pt, { radius: 10, color: '#fff', weight: 3, fillColor: '#d0393e', fillOpacity: 1 }).addTo(carte);
-    if (centrer) carte.setView(pt, 17);
+    const icone = L.divIcon({ className: 'point-communion', html: '<span></span>', iconSize: [26, 26], iconAnchor: [13, 13] });
+    if (marque) marque.setLatLng(pt);
+    else {
+      marque = L.marker(pt, { draggable: true, icon: icone, autoPan: true }).addTo(carte);
+      marque.on('dragend', () => { const ll = marque.getLatLng(); cerclePrecision?.remove(); cerclePrecision = null; placer([ll.lat, ll.lng], false); });
+    }
+    cerclePrecision?.remove(); cerclePrecision = null;
+    if (precision && precision > 10) cerclePrecision = L.circle(pt, { radius: precision, color: '#1e88c7', weight: 1, fillOpacity: 0.12, interactive: false }).addTo(carte);
+    if (centrer) carte.setView(pt, precision && precision > 150 ? 16 : 18);
   };
   $('#cf-ma-pos').onclick = async (e) => {
-    const b = e.currentTarget; b.disabled = true; b.textContent = '📍 Localisation…';
-    try { placer(await maPosition()); } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = '📍 Utiliser ma position actuelle (sur place)'; }
+    const b = e.currentTarget; b.disabled = true; b.textContent = '📍 Recherche du GPS… (jusqu\'à 20 s)';
+    try {
+      const m = await maPositionPrecise((x) => { placer(x.pt, true, x.precision); b.textContent = `📍 Précision ± ${x.precision} m… on affine`; });
+      placer(m.pt, true, m.precision);
+      toast(m.precision <= 30 ? `📍 Position trouvée (± ${m.precision} m).` : `📍 Précision ± ${m.precision} m : vérifiez et ajustez le point.`, m.precision > 60);
+    } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = '📍 Utiliser ma position actuelle (sur place)'; }
   };
   try {
     L = await chargerLeaflet();
     if ($('#cf-carte')) {
       $('#cf-carte').innerHTML = '';
-      carte = L.map('cf-carte').setView(point || KINSHASA, point ? 17 : 11); fondCarte(L, carte);
+      carte = L.map('cf-carte').setView(point || KINSHASA, point ? 18 : 11); fondCarte(L, carte);
       carte.on('click', (ev) => placer([ev.latlng.lat, ev.latlng.lng], false));
       if (point) placer(point);
     }
