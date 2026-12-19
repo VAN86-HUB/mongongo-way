@@ -367,6 +367,7 @@ const routes = {
   partenaires: vuePartenaires,
   soutenir: vueSoutenir,
   sonnerie: vueSonnerie,
+  communions: vueCommunions,
   playlists: vuePlaylists,
   playlist: vuePlaylist,
   chants: vueChants
@@ -1534,6 +1535,321 @@ async function vueSonnerie() {
   dessinerActuelle(); dessinerListe();
   const quitter = () => { couperEssai(); window.removeEventListener('hashchange', quitter); };
   window.addEventListener('hashchange', quitter);
+}
+
+// =========================================================
+// 🏠 COMMUNIONS DE MAISONNÉE : Section → Secteur → Rameau → Communion, carte et « près de moi »
+// =========================================================
+const JOURS_SEM = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+const LANGUES_COMM = ['lingala', 'français', 'lingala et français', 'kikongo', 'swahili', 'tshiluba', 'autre'];
+const COULEURS_SECTION = ['#e8b840', '#6a5acd', '#2e9e5b', '#d0393e', '#1e88c7', '#d9822b', '#b04fb0', '#4aa3a3'];
+const KINSHASA = [-4.3317, 15.3139];
+const comm = { position: null, carte: null };
+const quandComm = (c) => [c.jour != null ? JOURS_SEM[c.jour] : null, c.heure ? c.heure.slice(0, 5).replace(':', ' h ') : null].filter(Boolean).join(' à ') || 'Jour à préciser';
+function distanceKm(a, b) {
+  const R = 6371, r = Math.PI / 180, dl = (b[0] - a[0]) * r, dg = (b[1] - a[1]) * r;
+  const x = Math.sin(dl / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dg / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+const fmtKm = (d) => d < 1 ? Math.round(d * 1000 / 50) * 50 + ' m' : d.toFixed(1).replace('.', ',') + ' km';
+let leafletPret = null;
+function chargerLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (leafletPret) return leafletPret;
+  leafletPret = new Promise((ok, ko) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+    const js = document.createElement('script'); js.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+    js.onload = () => ok(window.L); js.onerror = () => { leafletPret = null; ko(new Error('Carte indisponible (connexion ?)')); };
+    document.head.appendChild(js);
+  });
+  return leafletPret;
+}
+function fondCarte(L, carte) {
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(carte);
+}
+function maPosition() {
+  return new Promise((ok, ko) => {
+    if (!navigator.geolocation) return ko(new Error('Localisation indisponible sur cet appareil.'));
+    navigator.geolocation.getCurrentPosition((p) => ok([p.coords.latitude, p.coords.longitude]),
+      (e) => ko(new Error(e.code === 1 ? 'Autorisez la localisation pour MongongoWay dans les réglages du téléphone.' : 'Position introuvable pour le moment. Réessayez dehors ou près d\'une fenêtre.')),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
+}
+async function chargerHierarchie() {
+  const [{ data: sections }, { data: secteurs }, { data: rameaux }] = await Promise.all([
+    sb.from('sections').select('id, nom').order('nom'), sb.from('secteurs').select('id, nom, section_id').order('nom'), sb.from('rameaux').select('id, nom, secteur_id').order('nom')]);
+  return { sections: sections || [], secteurs: secteurs || [], rameaux: rameaux || [] };
+}
+function cheminComm(h, rameauId) {
+  const r = h.rameaux.find((x) => x.id === rameauId), se = r && h.secteurs.find((x) => x.id === r.secteur_id), sc = se && h.sections.find((x) => x.id === se.section_id);
+  return { rameau: r, secteur: se, section: sc };
+}
+async function vueCommunions(sous) {
+  if (sous === 'nouvelle') return formulaireCommunion();
+  if (sous && sous.startsWith('modifier-')) return formulaireCommunion(sous.slice(9));
+  if (sous) return vueUneCommunion(sous);
+  chargement();
+  const uid = etat.session.user.id, gestion = estAdmin() || estModerateur();
+  const [h, { data: liste, error }, { data: comptes }, { data: mesInscr }] = await Promise.all([
+    chargerHierarchie(),
+    sb.from('communions').select('*, profils!hote_id(nom_complet, photo_path)').order('nom'),
+    sb.rpc('compte_communions'),
+    sb.from('communion_membres').select('communion_id').eq('profil_id', uid)]);
+  if (error) throw error;
+  const nb = new Map((comptes || []).map((x) => [x.communion_id, x.inscrits]));
+  const miennes = new Set((mesInscr || []).map((x) => x.communion_id));
+  const toutes = (liste || []).map((c) => ({ ...c, ...cheminComm(h, c.rameau_id), inscrits: nb.get(c.id) || 0, inscrit: miennes.has(c.id) }));
+  const validees = toutes.filter((c) => c.statut === 'validee');
+  const enAttente = toutes.filter((c) => c.statut === 'en_attente' && gestion);
+  const moiHote = toutes.filter((c) => c.hote_id === uid);
+  const couleurSection = (id) => COULEURS_SECTION[Math.max(0, h.sections.findIndex((x) => x.id === id)) % COULEURS_SECTION.length];
+  const filtre = { section: '', secteur: '', rameau: '', jour: '' };
+  vue.innerHTML = `
+    <h1 style="margin-bottom:4px">🏠 Communions de maisonnée</h1>
+    <p class="doux petit" style="margin-top:0">Trouvez une communion près de chez vous et rejoignez-la. Sur la carte, chaque cercle montre une <b>zone approximative</b> : l'adresse exacte est donnée aux inscrits.</p>
+    <div class="boutons" style="margin-bottom:10px">
+      <button class="btn petit" id="pres-de-moi">📍 Près de moi</button>
+      ${moiHote.length ? `<a class="btn secondaire petit" href="#/communions/${moiHote[0].id}">🏡 Ma communion${moiHote[0].statut !== 'validee' ? ' (en attente)' : ''}</a>` : '<a class="btn secondaire petit" href="#/communions/nouvelle">＋ J\'accueille une communion</a>'}
+    </div>
+    ${enAttente.length ? `<div class="carte comm-attente"><b>🛡 À valider (${enAttente.length})</b>${enAttente.map((c) => `<a class="comm-ligne" href="#/communions/${c.id}"><span>⏳ <b>${esc(c.nom)}</b> <span class="doux petit">· ${esc(c.profils?.nom_complet || '')} · ${esc([c.section?.nom, c.secteur?.nom, c.rameau?.nom].filter(Boolean).join(' › '))}</span></span><span>›</span></a>`).join('')}</div>` : ''}
+    <div class="comm-filtres">
+      <select id="f-section"><option value="">Toutes les sections</option>${h.sections.map((x) => `<option value="${x.id}">${esc(x.nom)}</option>`).join('')}</select>
+      <select id="f-secteur"><option value="">Tous les secteurs</option></select>
+      <select id="f-rameau"><option value="">Tous les rameaux</option></select>
+      <select id="f-jour"><option value="">Tous les jours</option>${JOURS_SEM.map((j, i) => `<option value="${i}">${j}</option>`).join('')}</select>
+    </div>
+    <div id="carte-comm" class="carte-comm"><p class="doux petit" style="padding:12px">Chargement de la carte…</p></div>
+    <div id="liste-comm"></div>
+    ${gestion ? '<div id="stats-comm"></div>' : ''}`;
+  const majSelects = () => {
+    $('#f-secteur').innerHTML = '<option value="">Tous les secteurs</option>' + h.secteurs.filter((x) => !filtre.section || x.section_id === filtre.section).map((x) => `<option value="${x.id}" ${filtre.secteur === x.id ? 'selected' : ''}>${esc(x.nom)}</option>`).join('');
+    $('#f-rameau').innerHTML = '<option value="">Tous les rameaux</option>' + h.rameaux.filter((x) => (!filtre.secteur || x.secteur_id === filtre.secteur) && (!filtre.section || h.secteurs.find((s) => s.id === x.secteur_id)?.section_id === filtre.section)).map((x) => `<option value="${x.id}" ${filtre.rameau === x.id ? 'selected' : ''}>${esc(x.nom)}</option>`).join('');
+  };
+  const visibles = () => validees.filter((c) => (!filtre.section || c.section?.id === filtre.section) && (!filtre.secteur || c.secteur?.id === filtre.secteur)
+    && (!filtre.rameau || c.rameau_id === filtre.rameau) && (filtre.jour === '' || String(c.jour) === filtre.jour));
+  let couche = null, L = null;
+  const dessiner = () => {
+    const l = visibles().map((c) => ({ ...c, dist: comm.position && c.lat_zone != null ? distanceKm(comm.position, [c.lat_zone, c.lng_zone]) : null }));
+    l.sort((a, b) => (b.inscrit - a.inscrit) || ((a.dist ?? 1e9) - (b.dist ?? 1e9)) || a.nom.localeCompare(b.nom, 'fr'));
+    $('#liste-comm').innerHTML = `<h3 style="margin:14px 0 8px">${l.length} communion${l.length > 1 ? 's' : ''}${comm.position ? ' · de la plus proche à la plus éloignée' : ''}</h3>` +
+      (l.map((c) => `<a class="carte comm-carte ${c.inscrit ? 'inscrit' : ''}" href="#/communions/${c.id}">
+        <span class="comm-pastille" style="background:${couleurSection(c.section?.id)}"></span>
+        <div style="flex:1;min-width:0"><b>${esc(c.nom)}</b>${c.inscrit ? ' <span class="pg-etat ok">✓ Ma communion</span>' : ''}
+          <div class="doux petit">🗓 ${esc(quandComm(c))} · 📍 ${esc([c.quartier, c.commune].filter(Boolean).join(', ') || 'Kinshasa')}</div>
+          <div class="doux petit">${esc([c.section?.nom, c.secteur?.nom, c.rameau?.nom].filter(Boolean).join(' › '))} · 👥 ${c.inscrits}</div></div>
+        ${c.dist != null ? `<span class="comm-dist">${fmtKm(c.dist)}</span>` : '<span class="lea-fleche">›</span>'}</a>`).join('') || '<div class="vide"><span class="grand">🏠</span>Aucune communion ne correspond.<br><span class="petit">Vous accueillez des croyants chez vous ? Touchez « J\'accueille une communion ».</span></div>');
+    if (!L || !comm.carte) return;
+    couche?.remove(); couche = L.layerGroup().addTo(comm.carte);
+    const pts = [];
+    l.filter((c) => c.lat_zone != null).forEach((c) => {
+      const col = couleurSection(c.section?.id); pts.push([c.lat_zone, c.lng_zone]);
+      L.circle([c.lat_zone, c.lng_zone], { radius: 350, color: col, weight: 2, fillColor: col, fillOpacity: c.inscrit ? 0.45 : 0.25 }).addTo(couche)
+        .bindPopup(`<b>${esc(c.nom)}</b><br>${esc(quandComm(c))}<br>${esc([c.quartier, c.commune].filter(Boolean).join(', '))}${c.dist != null ? '<br>≈ ' + fmtKm(c.dist) : ''}<br><a href="#/communions/${c.id}">Voir la communion ›</a>`);
+    });
+    if (comm.position) { L.circleMarker(comm.position, { radius: 8, color: '#fff', weight: 3, fillColor: '#1e88c7', fillOpacity: 1 }).addTo(couche).bindPopup('Vous êtes ici'); pts.push(comm.position); }
+    if (pts.length) comm.carte.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 15 }); else comm.carte.setView(KINSHASA, 11);
+  };
+  $('#f-section').onchange = (e) => { filtre.section = e.target.value; filtre.secteur = ''; filtre.rameau = ''; majSelects(); dessiner(); };
+  $('#f-secteur').onchange = (e) => { filtre.secteur = e.target.value; filtre.rameau = ''; majSelects(); dessiner(); };
+  $('#f-rameau').onchange = (e) => { filtre.rameau = e.target.value; dessiner(); };
+  $('#f-jour').onchange = (e) => { filtre.jour = e.target.value; dessiner(); };
+  $('#pres-de-moi').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = '📍 Localisation…';
+    try { comm.position = await maPosition(); toast('📍 Communions classées de la plus proche à la plus éloignée.'); dessiner(); }
+    catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = '📍 Près de moi'; }
+  };
+  majSelects(); dessiner();
+  try {
+    L = await chargerLeaflet();
+    if (!$('#carte-comm')) return;
+    $('#carte-comm').innerHTML = '';
+    comm.carte = L.map('carte-comm', { zoomControl: true, attributionControl: true }).setView(KINSHASA, 11);
+    fondCarte(L, comm.carte); dessiner();
+  } catch (err) { if ($('#carte-comm')) { $('#carte-comm').style.height = 'auto'; $('#carte-comm').style.minHeight = '0'; $('#carte-comm').innerHTML = `<p class="doux petit" style="padding:12px">🗺 ${esc(err.message)} La liste reste disponible ci-dessous.</p>`; } }
+  if (gestion) statsCommunions($('#stats-comm'), h, toutes);
+}
+function statsCommunions(zone, h, toutes) {
+  if (!zone) return;
+  const v = toutes.filter((c) => c.statut === 'validee');
+  const ligne = (nom, l, niv) => `<div class="oj-ligne niv-${niv}"><span>${nom}</span><span class="doux"><b>${l.length}</b> communion${l.length > 1 ? 's' : ''} · 👥 <b>${l.reduce((n, c) => n + c.inscrits, 0)}</b></span></div>`;
+  zone.innerHTML = `<h3 style="margin:18px 0 8px">📊 Cartographie (administration)</h3><div class="carte outil-jauge">
+    ${ligne('<b>Total</b>', v, 0)}
+    ${h.sections.map((sc) => ligne('🔷 ' + esc(sc.nom), v.filter((c) => c.section?.id === sc.id), 1) +
+      h.secteurs.filter((se) => se.section_id === sc.id).map((se) => ligne('— ' + esc(se.nom), v.filter((c) => c.secteur?.id === se.id), 2) +
+        h.rameaux.filter((r) => r.secteur_id === se.id).map((r) => ligne('· ' + esc(r.nom), v.filter((c) => c.rameau_id === r.id), 3)).join('')).join('')).join('')}
+    </div>`;
+}
+async function vueUneCommunion(id) {
+  chargement();
+  const uid = etat.session.user.id, gestion = estAdmin() || estModerateur();
+  const [h, { data: c, error }, { data: comptes }] = await Promise.all([
+    chargerHierarchie(), sb.from('communions').select('*, profils!hote_id(id, nom_complet, photo_path)').eq('id', id).maybeSingle(), sb.rpc('compte_communions')]);
+  if (error) throw error;
+  if (!c) { vue.innerHTML = '<div class="vide"><span class="grand">🏠</span>Communion introuvable.<br><a href="#/communions">← Toutes les communions</a></div>'; return; }
+  const ch = cheminComm(h, c.rameau_id), hote = c.hote_id === uid;
+  const [{ data: inscr }, { data: lieu }] = await Promise.all([
+    sb.from('communion_membres').select('profil_id, inscrit_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).order('inscrit_le'),
+    sb.from('communions_lieux').select('*').eq('communion_id', id).maybeSingle()]);
+  const inscrits = inscr || [], moiInscrit = inscrits.some((x) => x.profil_id === uid);
+  const nbInscrits = (comptes || []).find((x) => x.communion_id === id)?.inscrits ?? inscrits.length;
+  const voitListe = hote || gestion || moiInscrit;
+  vue.innerHTML = `
+    <p style="margin:0 0 6px"><a href="#/communions">← Toutes les communions</a></p>
+    <h1 style="margin:0 0 4px">🏠 ${esc(c.nom)}</h1>
+    <p class="doux" style="margin:0 0 10px">${esc([ch.section?.nom, ch.secteur?.nom, ch.rameau?.nom].filter(Boolean).join(' › '))}</p>
+    ${c.statut !== 'validee' ? `<div class="carte comm-attente"><b>${c.statut === 'en_attente' ? '⏳ En attente de validation' : '✕ Non validée'}</b><p class="doux petit" style="margin:4px 0 0">${c.statut === 'en_attente' ? 'Elle apparaîtra sur la carte une fois validée par l\'administration.' : 'Modifiez-la puis elle repassera en validation.'}</p>
+      ${gestion ? '<div class="boutons" style="margin-top:8px"><button class="btn petit" id="comm-valider">✓ Valider</button><button class="btn secondaire petit" id="comm-refuser">✕ Refuser</button></div>' : ''}</div>` : ''}
+    <div class="carte comm-infos">
+      <div class="oj-ligne"><span>🗓 Rencontre</span><b>${esc(quandComm(c))}</b></div>
+      <div class="oj-ligne"><span>📍 Zone</span><b>${esc([c.quartier, c.commune].filter(Boolean).join(', ') || 'Kinshasa')}</b></div>
+      ${c.langue ? `<div class="oj-ligne"><span>🗣 Langue</span><b>${esc(c.langue)}</b></div>` : ''}
+      <div class="oj-ligne"><span>👤 Hôte</span><a href="#/membre/${c.hote_id}"><b>${esc(c.profils?.nom_complet || 'Membre')}</b></a></div>
+      <div class="oj-ligne"><span>👥 Inscrits</span><b>${nbInscrits}</b></div>
+      ${c.description ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(c.description)}</p>` : ''}
+    </div>
+    ${lieu ? `<div class="carte comm-infos"><b>🔒 Adresse exacte</b> <span class="doux petit">(visible par les inscrits)</span>
+      ${lieu.adresse ? `<p style="margin:6px 0">${esc(lieu.adresse)}</p>` : ''}
+      <div class="boutons"><a class="btn petit" href="https://www.google.com/maps/dir/?api=1&destination=${lieu.lat},${lieu.lng}" target="_blank" rel="noopener">🧭 Itinéraire</a>
+      <a class="btn secondaire petit" href="https://www.openstreetmap.org/?mlat=${lieu.lat}&mlon=${lieu.lng}#map=18/${lieu.lat}/${lieu.lng}" target="_blank" rel="noopener">🗺 Voir le point</a></div></div>`
+      : c.statut === 'validee' && !hote ? '<p class="doux petit">🔒 L\'adresse exacte s\'affiche dès que vous êtes inscrit.</p>' : ''}
+    <div class="boutons" style="margin:12px 0">
+      ${!hote && c.statut === 'validee' ? (moiInscrit ? '<button class="btn secondaire" id="comm-quitter">Se désinscrire</button>' : '<button class="btn" id="comm-rejoindre">✅ M\'inscrire à cette communion</button>') : ''}
+      ${hote || gestion ? `<a class="btn secondaire" href="#/communions/modifier-${c.id}">✏ Modifier</a>` : ''}
+      ${hote || gestion ? '<button class="btn danger" id="comm-suppr">🗑</button>' : ''}
+    </div>
+    ${voitListe ? `<h3>👥 Inscrits (${inscrits.length})</h3>${inscrits.map((x) => `<div class="comm-membre">${avatar(x.profils?.nom_complet, x.profils?.photo_path, 'avatar petit-avatar', x.profil_id)}<a href="#/membre/${x.profil_id}" style="flex:1">${esc(x.profils?.nom_complet || 'Membre')}</a><span class="doux petit">${dateCourte(x.inscrit_le)}</span>${(hote || gestion) && x.profil_id !== uid ? `<button class="lien-bouton petit" data-retirer-membre="${x.profil_id}" style="color:var(--rouge)">Retirer</button>` : ''}</div>`).join('') || '<p class="doux">Personne pour le moment.</p>'}` : ''}`;
+  $('#comm-rejoindre')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    const { error: er } = await sb.from('communion_membres').insert({ communion_id: id, profil_id: uid });
+    if (er) { e.currentTarget.disabled = false; return erreur(er); }
+    toast('✅ Vous êtes inscrit : l\'adresse exacte est maintenant visible.'); vueUneCommunion(id);
+  });
+  $('#comm-quitter')?.addEventListener('click', async () => {
+    if (!confirm('Vous désinscrire de cette communion ?')) return;
+    const { error: er } = await sb.from('communion_membres').delete().eq('communion_id', id).eq('profil_id', uid);
+    if (er) return erreur(er); toast('Désinscription faite.'); vueUneCommunion(id);
+  });
+  vue.querySelectorAll('[data-retirer-membre]').forEach((b) => b.onclick = async () => {
+    if (!confirm('Retirer ce croyant de la communion ?')) return;
+    const { error: er } = await sb.from('communion_membres').delete().eq('communion_id', id).eq('profil_id', b.dataset.retirerMembre);
+    if (er) return erreur(er); vueUneCommunion(id);
+  });
+  const statut = async (s) => { const { error: er } = await sb.from('communions').update({ statut: s }).eq('id', id); if (er) return erreur(er); toast(s === 'validee' ? '✓ Communion validée : elle apparaît sur la carte.' : 'Communion refusée.'); vueUneCommunion(id); };
+  $('#comm-valider')?.addEventListener('click', () => statut('validee'));
+  $('#comm-refuser')?.addEventListener('click', () => statut('refusee'));
+  $('#comm-suppr')?.addEventListener('click', async () => {
+    if (!confirm(`Supprimer définitivement la communion « ${c.nom} » et ses inscriptions ?`)) return;
+    const { error: er } = await sb.from('communions').delete().eq('id', id);
+    if (er) return erreur(er); toast('Communion supprimée.'); location.hash = '#/communions';
+  });
+}
+async function formulaireCommunion(id = null) {
+  chargement();
+  const uid = etat.session.user.id;
+  const h = await chargerHierarchie();
+  let c = null, lieu = null;
+  if (id) {
+    ({ data: c } = await sb.from('communions').select('*').eq('id', id).maybeSingle());
+    ({ data: lieu } = await sb.from('communions_lieux').select('*').eq('communion_id', id).maybeSingle());
+    if (!c) { vue.innerHTML = '<div class="vide">Communion introuvable.</div>'; return; }
+  }
+  const ch = c ? cheminComm(h, c.rameau_id) : {};
+  let point = lieu ? [lieu.lat, lieu.lng] : null;
+  const choix = (liste, sel, nouveau) => `${liste.map((x) => `<option value="${x.id}" ${sel === x.id ? 'selected' : ''}>${esc(x.nom)}</option>`).join('')}<option value="+">＋ ${nouveau}</option>`;
+  vue.innerHTML = `
+    <p style="margin:0 0 6px"><a href="${id ? '#/communions/' + id : '#/communions'}">← Retour</a></p>
+    <h1 style="margin:0 0 4px">${id ? '✏ Modifier la communion' : '🏡 J\'accueille une communion'}</h1>
+    <p class="doux petit" style="margin-top:0">${id ? '' : 'Votre communion sera vérifiée par l\'administration avant d\'apparaître sur la carte.'}</p>
+    <label>Nom de la communion<input id="cf-nom" maxlength="80" value="${esc(c?.nom || '')}" placeholder="Ex. Communion de Kinsuka Pêcheur"></label>
+    <label>Section<select id="cf-section"><option value="">— Choisir —</option>${choix(h.sections, ch.section?.id, 'Nouvelle section')}</select></label>
+    <input id="cf-section-nouv" class="cache" maxlength="60" placeholder="Nom de la nouvelle section">
+    <label>Secteur<select id="cf-secteur"></select></label><input id="cf-secteur-nouv" class="cache" maxlength="60" placeholder="Nom du nouveau secteur">
+    <label>Rameau<select id="cf-rameau"></select></label><input id="cf-rameau-nouv" class="cache" maxlength="60" placeholder="Nom du nouveau rameau">
+    <div style="display:flex;gap:8px"><label style="flex:1">Commune<input id="cf-commune" maxlength="60" value="${esc(c?.commune || '')}" placeholder="Ex. Ngaliema"></label>
+      <label style="flex:1">Quartier<input id="cf-quartier" maxlength="80" value="${esc(c?.quartier || '')}" placeholder="Ex. Kinsuka"></label></div>
+    <div style="display:flex;gap:8px"><label style="flex:1">Jour<select id="cf-jour"><option value="">—</option>${JOURS_SEM.map((j, i) => `<option value="${i}" ${c?.jour === i ? 'selected' : ''}>${j}</option>`).join('')}</select></label>
+      <label style="flex:1">Heure<input id="cf-heure" type="time" value="${c?.heure ? c.heure.slice(0, 5) : ''}"></label></div>
+    <label>Langue<select id="cf-langue"><option value="">—</option>${LANGUES_COMM.map((l) => `<option ${c?.langue === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label>Présentation (facultatif)<textarea id="cf-desc" maxlength="500" rows="3" placeholder="Ce qu'on vit ensemble, qui est le bienvenu…">${esc(c?.description || '')}</textarea></label>
+    <h3 style="margin:14px 0 4px">📍 Lieu exact</h3>
+    <p class="doux petit" style="margin:0 0 6px">🔒 Le point exact et l'adresse ne sont montrés qu'aux inscrits. Sur la carte publique, seule une zone approximative (à quelques centaines de mètres) apparaît.</p>
+    <button class="btn secondaire petit" id="cf-ma-pos" type="button">📍 Utiliser ma position actuelle (sur place)</button>
+    <div id="cf-carte" class="carte-comm petite"><p class="doux petit" style="padding:12px">Chargement de la carte… Touchez la carte pour placer le point.</p></div>
+    <p class="doux petit" id="cf-point">${point ? '✓ Point placé.' : 'Touchez la carte pour placer le point, ou utilisez votre position.'}</p>
+    <label>Adresse précise (visible des inscrits)<input id="cf-adresse" maxlength="200" value="${esc(lieu?.adresse || '')}" placeholder="Ex. Av. … n° …, près de …"></label>
+    <button class="btn plein" id="cf-ok" style="margin-top:12px">${id ? 'Enregistrer' : 'Envoyer pour validation'}</button>`;
+  const remplir = (sel, liste, valeur, nouveau) => { $(sel).innerHTML = '<option value="">— Choisir —</option>' + choix(liste, valeur, nouveau); };
+  const majNiveaux = () => {
+    const sc = $('#cf-section').value, se = $('#cf-secteur').value;
+    $('#cf-section-nouv').classList.toggle('cache', sc !== '+');
+    remplir('#cf-secteur', sc && sc !== '+' ? h.secteurs.filter((x) => x.section_id === sc) : [], se, 'Nouveau secteur');
+    if (se && [...$('#cf-secteur').options].some((o) => o.value === se)) $('#cf-secteur').value = se;
+    const se2 = $('#cf-secteur').value;
+    $('#cf-secteur-nouv').classList.toggle('cache', se2 !== '+');
+    const ra = $('#cf-rameau').value;
+    remplir('#cf-rameau', se2 && se2 !== '+' ? h.rameaux.filter((x) => x.secteur_id === se2) : [], ra, 'Nouveau rameau');
+    if (ra && [...$('#cf-rameau').options].some((o) => o.value === ra)) $('#cf-rameau').value = ra;
+    $('#cf-rameau-nouv').classList.toggle('cache', $('#cf-rameau').value !== '+');
+  };
+  remplir('#cf-secteur', ch.section ? h.secteurs.filter((x) => x.section_id === ch.section.id) : [], ch.secteur?.id, 'Nouveau secteur');
+  remplir('#cf-rameau', ch.secteur ? h.rameaux.filter((x) => x.secteur_id === ch.secteur.id) : [], c?.rameau_id, 'Nouveau rameau');
+  ['#cf-section', '#cf-secteur', '#cf-rameau'].forEach((q) => $(q).onchange = majNiveaux);
+  let L = null, carte = null, marque = null;
+  const placer = (pt, centrer = true) => {
+    point = pt; $('#cf-point').textContent = `✓ Point placé (${pt[0].toFixed(5)}, ${pt[1].toFixed(5)}).`;
+    if (!carte) return;
+    if (marque) marque.setLatLng(pt); else marque = L.circleMarker(pt, { radius: 10, color: '#fff', weight: 3, fillColor: '#d0393e', fillOpacity: 1 }).addTo(carte);
+    if (centrer) carte.setView(pt, 17);
+  };
+  $('#cf-ma-pos').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = '📍 Localisation…';
+    try { placer(await maPosition()); } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = '📍 Utiliser ma position actuelle (sur place)'; }
+  };
+  try {
+    L = await chargerLeaflet();
+    if ($('#cf-carte')) {
+      $('#cf-carte').innerHTML = '';
+      carte = L.map('cf-carte').setView(point || KINSHASA, point ? 17 : 11); fondCarte(L, carte);
+      carte.on('click', (ev) => placer([ev.latlng.lat, ev.latlng.lng], false));
+      if (point) placer(point);
+    }
+  } catch (err) { if ($('#cf-carte')) $('#cf-carte').innerHTML = `<p class="doux petit" style="padding:12px">🗺 ${esc(err.message)} Utilisez « Ma position actuelle ».</p>`; }
+  const creerNiveau = async (table, champs) => {
+    const { data, error } = await sb.from(table).insert(champs).select('id').single();
+    if (!error) return data.id;
+    if (/duplicate|unique/i.test(error.message)) {   // existe déjà : on le reprend
+      const q = sb.from(table).select('id').ilike('nom', champs.nom.trim());
+      const { data: d2 } = await (champs.section_id ? q.eq('section_id', champs.section_id) : champs.secteur_id ? q.eq('secteur_id', champs.secteur_id) : q).limit(1);
+      if (d2?.[0]) return d2[0].id;
+    }
+    throw error;
+  };
+  $('#cf-ok').onclick = async (e) => {
+    const b = e.currentTarget, nom = $('#cf-nom').value.trim();
+    if (!nom) return toast('Donnez un nom à la communion.', true);
+    if (!point) return toast('Placez le lieu sur la carte ou utilisez votre position.', true);
+    b.disabled = true;
+    try {
+      let sc = $('#cf-section').value, se = $('#cf-secteur').value, ra = $('#cf-rameau').value;
+      if (!sc) throw new Error('Choisissez la section.');
+      if (sc === '+') { const n = $('#cf-section-nouv').value.trim(); if (!n) throw new Error('Nom de la nouvelle section ?'); sc = await creerNiveau('sections', { nom: n }); se = '+'; ra = '+'; }
+      if (!se) throw new Error('Choisissez le secteur.');
+      if (se === '+') { const n = $('#cf-secteur-nouv').value.trim(); if (!n) throw new Error('Nom du nouveau secteur ?'); se = await creerNiveau('secteurs', { section_id: sc, nom: n }); ra = '+'; }
+      if (!ra) throw new Error('Choisissez le rameau.');
+      if (ra === '+') { const n = $('#cf-rameau-nouv').value.trim(); if (!n) throw new Error('Nom du nouveau rameau ?'); ra = await creerNiveau('rameaux', { secteur_id: se, nom: n }); }
+      const v = { nom, rameau_id: ra, commune: $('#cf-commune').value.trim() || null, quartier: $('#cf-quartier').value.trim() || null,
+        jour: $('#cf-jour').value === '' ? null : Number($('#cf-jour').value), heure: $('#cf-heure').value || null,
+        langue: $('#cf-langue').value || null, description: $('#cf-desc').value.trim() || null };
+      let cid = id;
+      if (id) { const { error } = await sb.from('communions').update(v).eq('id', id); if (error) throw error; }
+      else { const { data, error } = await sb.from('communions').insert({ ...v, hote_id: uid, statut: 'en_attente' }).select('id').single(); if (error) throw error; cid = data.id; }
+      const { error: el } = await sb.from('communions_lieux').upsert({ communion_id: cid, lat: point[0], lng: point[1], adresse: $('#cf-adresse').value.trim() || null, modifie_le: new Date().toISOString() });
+      if (el) throw el;
+      if (!id) await sb.from('communion_membres').insert({ communion_id: cid, profil_id: uid }).then(() => {}, () => {});
+      toast(id ? '✓ Communion enregistrée.' : '🙏 Merci ! Votre communion est envoyée pour validation.');
+      location.hash = '#/communions/' + cid;
+    } catch (err) { erreur(err); b.disabled = false; }
+  };
 }
 
 // =========================================================
@@ -3357,6 +3673,7 @@ async function vueProfil() {
       <a href="#/recruteur">Espace recruteur <span class="doux petit">· trouver des candidats</span></a>
       ${estAdmin() ? '<a href="#/admin"><span>Administration <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
       ${estModerateur() ? '<a href="#/moderation"><span>🛡 Administration B <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
+      <a href="#/communions">🏠 Communions de maisonnée <span class="doux petit">· trouver, rejoindre, ouvrir</span></a>
       <a href="#/sonnerie">🔔 Ma sonnerie d'appel <span class="doux petit">· ${esc(lireSonnerie()?.titre || 'sonnerie par défaut')}</span></a>
       ${MODE_PLAY ? '' : '<a href="#/soutenir">💝 Soutenir les développeurs <span class="doux petit">· don volontaire</span></a>'}
       <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
@@ -8741,7 +9058,7 @@ async function vueNotifications() {
   const { data, error } = await sb.from('notifications').select('*, publications(type)').neq('genre', 'message').order('cree_le', { ascending: false }).limit(100);
   if (error) throw error;
   const liste = data || [];
-  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', priorite_activite: '⭐', nouveaute: '✦', paiement: '💰', moderation: '🛡', plan_lecture: '📖', profil: '👤', playlist: '🎶' };
+  const icone = { reponse_commentaire: '↪', commentaire_publication: '💬', jaime_commentaire: '♥', direct: '📺', appel: '📞', abonnement: '✓', echeance: '⏳', annonce: '💼', candidature: '📨', priorite: '⭐', priorite_activite: '⭐', nouveaute: '✦', paiement: '💰', moderation: '🛡', plan_lecture: '📖', profil: '👤', playlist: '🎶', outils: '🖥', communion: '🏠' };
   vue.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <h1 style="margin:0">Notifications</h1>
@@ -8767,6 +9084,7 @@ async function vueNotifications() {
     if (n.genre === 'moderation') { location.hash = '#/moderation'; return; }
     if (n.genre === 'profil') { location.hash = '#/profil'; return; }
     if (n.genre === 'playlist') { location.hash = '#/playlists'; return; }
+    if (n.genre === 'communion') { location.hash = '#/communions/' + (n.communion_id || ''); return; }
     if (n.genre === 'plan_lecture' && n.plan_lecture_id) { location.hash = '#/bible/plan/' + n.plan_lecture_id; return; }
     if (n.genre === 'priorite_activite' && n.enseignement_id) { location.hash = '#/enseignements/partage/' + n.enseignement_id; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
@@ -9973,7 +10291,7 @@ async function vueBibleSuivi(date) {
 async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-accueil')) {
   if (!zone || !etat.session) return;
   // Raccourci 📖 Bible toujours présent (il ouvre la Bible directement), suivi de la lecture du jour
-  const raccourci = '<a class="raccourci-bible" href="#/bible" aria-label="Ouvrir la Bible">📖 Bible</a>';
+  const raccourci = '<a class="raccourci-bible" href="#/bible" aria-label="Ouvrir la Bible">📖 Bible</a><a class="raccourci-bible raccourci-communions" href="#/communions" aria-label="Trouver une communion de maisonnée">🏠 Communions</a>';
   if (!zone.querySelector('.raccourci-bible')) zone.innerHTML = `<div class="rangee-bible-accueil">${raccourci}</div>`;
   try {
     await livresBible();
