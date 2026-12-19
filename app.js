@@ -1623,6 +1623,12 @@ async function vueCommunions(sous) {
     sb.from('communion_membres').select('communion_id').eq('profil_id', uid),
     gestion ? sb.from('demandes_coordination').select('id, communion_id, profils!profil_id(nom_complet)').eq('statut', 'en_attente') : Promise.resolve({ data: [] })]);
   if (error) throw error;
+  const telsCoord = new Map((((await sb.rpc('telephones_coordonnateurs')).data) || []).map((x) => [x.communion_id, (x.telephone || '').replace(/[^\d+]/g, '')]));
+  const contactsComm = (c, petit = true) => {
+    const t = telsCoord.get(c.id), cl = petit ? 'btn petit' : 'btn';
+    const ecrire = contactDirectPermis(c.hote_id) ? `#/messages/${c.hote_id}/communion/${c.id}` : `#/membre/${c.hote_id}`;
+    return `${t ? `<a class="${cl}" href="tel:${esc(t)}">📞 Appeler</a><a class="${cl} secondaire" href="https://wa.me/${t.replace(/\D/g, '')}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}<a class="${cl} secondaire" href="${ecrire}">✉️ Écrire</a>`;
+  };
   const nb = new Map((comptes || []).map((x) => [x.communion_id, x.inscrits]));
   const miennes = new Set((mesInscr || []).map((x) => x.communion_id));
   const toutes = (liste || []).map((c) => ({ ...c, ...cheminComm(h, c.rameau_id), inscrits: nb.get(c.id) || 0, inscrit: miennes.has(c.id) }));
@@ -1646,6 +1652,7 @@ async function vueCommunions(sous) {
       <select id="f-rameau"><option value="">Tous les rameaux</option></select>
       <select id="f-jour"><option value="">Tous les jours</option>${JOURS_SEM.map((j, i) => `<option value="${i}">${j}</option>`).join('')}</select>
     </div>
+    <div id="plus-proche"></div>
     <div id="carte-comm" class="carte-comm"><p class="doux petit" style="padding:12px">Chargement de la carte…</p></div>
     <div id="liste-comm"></div>
     ${gestion ? '<div id="stats-comm"></div>' : ''}`;
@@ -1658,7 +1665,15 @@ async function vueCommunions(sous) {
   let couche = null, L = null;
   const dessiner = () => {
     const l = visibles().map((c) => ({ ...c, dist: comm.position && c.lat_zone != null ? distanceKm(comm.position, [c.lat_zone, c.lng_zone]) : null }));
-    l.sort((a, b) => (b.inscrit - a.inscrit) || ((a.dist ?? 1e9) - (b.dist ?? 1e9)) || a.nom.localeCompare(b.nom, 'fr'));
+    l.sort((a, b) => comm.position ? ((a.dist ?? 1e9) - (b.dist ?? 1e9)) : ((b.inscrit - a.inscrit) || a.nom.localeCompare(b.nom, 'fr')));
+    // La communion la plus proche de l'endroit où l'on se trouve, avec le contact du coordonnateur
+    const proche = comm.position ? l.find((c) => c.dist != null) : null;
+    $('#plus-proche').innerHTML = proche ? `<div class="carte comm-proche">
+      <div class="doux petit">📍 La plus proche de vous · <b>${fmtKm(proche.dist)}</b></div>
+      <a href="#/communions/${proche.id}" style="color:inherit;text-decoration:none"><b class="comm-proche-nom">🏠 ${esc(proche.nom)}</b></a>
+      <div class="doux petit">🗓 ${esc(quandComm(proche))} · 📍 ${esc([proche.quartier, proche.commune].filter(Boolean).join(', ') || 'Kinshasa')}</div>
+      <div class="petit" style="margin-top:4px">👤 Coordonnateur : <b>${esc(proche.profils?.nom_complet || 'Membre')}</b>${telsCoord.get(proche.id) ? ` · ${esc(telsCoord.get(proche.id))}` : ''}</div>
+      <div class="boutons" style="margin-top:8px">${contactsComm(proche)}<a class="btn secondaire petit" href="#/communions/${proche.id}">Voir ›</a></div></div>` : '';
     $('#liste-comm').innerHTML = `<h3 style="margin:14px 0 8px">${l.length} communion${l.length > 1 ? 's' : ''}${comm.position ? ' · de la plus proche à la plus éloignée' : ''}</h3>` +
       (l.map((c) => `<a class="carte comm-carte ${c.inscrit ? 'inscrit' : ''}" href="#/communions/${c.id}">
         <span class="comm-pastille" style="background:${couleurSection(c.section?.id)}"></span>
@@ -1672,7 +1687,7 @@ async function vueCommunions(sous) {
     l.filter((c) => c.lat_zone != null).forEach((c) => {
       const col = couleurSection(c.section?.id); pts.push([c.lat_zone, c.lng_zone]);
       L.circle([c.lat_zone, c.lng_zone], { radius: 350, color: col, weight: 2, fillColor: col, fillOpacity: c.inscrit ? 0.45 : 0.25 }).addTo(couche)
-        .bindPopup(`<b>${esc(c.nom)}</b><br>${esc(quandComm(c))}<br>${esc([c.quartier, c.commune].filter(Boolean).join(', '))}${c.dist != null ? '<br>≈ ' + fmtKm(c.dist) : ''}<br><a href="#/communions/${c.id}">Voir la communion ›</a>`);
+        .bindPopup(`<b>${esc(c.nom)}</b><br>${esc(quandComm(c))}<br>${esc([c.quartier, c.commune].filter(Boolean).join(', '))}${c.dist != null ? '<br>≈ ' + fmtKm(c.dist) : ''}<br>👤 ${esc(c.profils?.nom_complet || '')}${telsCoord.get(c.id) ? `<br><a href="tel:${esc(telsCoord.get(c.id))}">📞 ${esc(telsCoord.get(c.id))}</a> · <a href="https://wa.me/${telsCoord.get(c.id).replace(/\D/g, '')}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<br><a href="#/communions/${c.id}">Voir la communion ›</a>`);
     });
     if (comm.position) { L.circleMarker(comm.position, { radius: 8, color: '#fff', weight: 3, fillColor: '#1e88c7', fillOpacity: 1 }).addTo(couche).bindPopup('Vous êtes ici'); pts.push(comm.position); }
     if (pts.length) comm.carte.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 15 }); else comm.carte.setView(KINSHASA, 11);
@@ -1687,6 +1702,11 @@ async function vueCommunions(sous) {
     catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = '📍 Près de moi'; }
   };
   majSelects(); dessiner();
+  // Localisation automatique si le croyant l'a déjà autorisée : on montre tout de suite la communion la plus proche
+  try {
+    const perm = await navigator.permissions?.query?.({ name: 'geolocation' });
+    if (perm?.state === 'granted' && !comm.position) maPosition().then((pt) => { comm.position = pt; if ($('#liste-comm')) dessiner(); }).catch(() => {});
+  } catch (_) {}
   try {
     L = await chargerLeaflet();
     if (!$('#carte-comm')) return;
