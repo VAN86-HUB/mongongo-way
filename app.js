@@ -1551,7 +1551,7 @@ const LANGUES_COMM = ['lingala', 'français', 'lingala et français', 'kikongo',
 const COULEURS_SECTION = ['#e8b840', '#6a5acd', '#2e9e5b', '#d0393e', '#1e88c7', '#d9822b', '#b04fb0', '#4aa3a3'];
 const KINSHASA = [-4.3317, 15.3139];
 const comm = { position: null, carte: null };
-const quandComm = (c) => [c.jour != null ? JOURS_SEM[c.jour] : null, c.heure ? c.heure.slice(0, 5).replace(':', ' h ') : null].filter(Boolean).join(' à ') || 'Jour à préciser';
+const quandComm = (c) => [c.jour != null ? JOURS_SEM[c.jour] : null, c.heure ? `${Number(c.heure.slice(0, 2))} h ${c.heure.slice(3, 5)}` : null].filter(Boolean).join(' à ') || 'Jour à préciser';
 function distanceKm(a, b) {
   const R = 6371, r = Math.PI / 180, dl = (b[0] - a[0]) * r, dg = (b[1] - a[1]) * r;
   const x = Math.sin(dl / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dg / 2) ** 2;
@@ -1753,7 +1753,7 @@ async function vueUneCommunion(id) {
     sb.from('communion_membres').select('profil_id, inscrit_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).order('inscrit_le'),
     sb.from('communions_lieux').select('*').eq('communion_id', id).maybeSingle(),
     sb.rpc('telephone_coordonnateur', { p_communion: id })]);
-  const telC = (telCoord || '').replace(/[^\d+]/g, '');
+  const telC = (typeof telCoord === 'string' ? telCoord : '').replace(/[^\d+]/g, '');
   const inscrits = inscr || [], moiInscrit = inscrits.some((x) => x.profil_id === uid);
   const { data: demandes } = await sb.from('demandes_coordination').select('id, profil_id, message, statut, cree_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).eq('statut', 'en_attente').order('cree_le');
   const maDemande = (demandes || []).find((x) => x.profil_id === uid);
@@ -1875,7 +1875,9 @@ async function formulaireCommunion(id = null) {
     <div style="display:flex;gap:8px"><label style="flex:1">Commune<input id="cf-commune" maxlength="60" value="${esc(c?.commune || '')}" placeholder="Ex. Ngaliema"></label>
       <label style="flex:1">Quartier<input id="cf-quartier" maxlength="80" value="${esc(c?.quartier || '')}" placeholder="Ex. Kinsuka"></label></div>
     <div style="display:flex;gap:8px"><label style="flex:1">Jour<select id="cf-jour"><option value="">—</option>${JOURS_SEM.map((j, i) => `<option value="${i}" ${c?.jour === i ? 'selected' : ''}>${j}</option>`).join('')}</select></label>
-      <label style="flex:1">Heure<input id="cf-heure" type="time" value="${c?.heure ? c.heure.slice(0, 5) : ''}"></label></div>
+      <label style="flex:1">Heure<span class="choix-heure"><select id="cf-h"><option value="">—</option>${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${c?.heure && Number(c.heure.slice(0, 2)) === h ? 'selected' : ''}>${String(h).padStart(2, '0')} h</option>`).join('')}</select>
+        <select id="cf-m">${['00', '15', '30', '45'].map((m) => `<option ${c?.heure?.slice(3, 5) === m ? 'selected' : ''}>${m}</option>`).join('')}</select></span></label></div>
+    <p class="doux petit" style="margin:2px 0 0">Heure sur 24 h : 18 h = 6 heures du soir.</p>
     <label>Langue<select id="cf-langue"><option value="">—</option>${LANGUES_COMM.map((l) => `<option ${c?.langue === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label>Présentation (facultatif)<textarea id="cf-desc" maxlength="500" rows="3" placeholder="Ce qu'on vit ensemble, qui est le bienvenu…">${esc(c?.description || '')}</textarea></label>
     <h3 style="margin:14px 0 4px">📍 Lieu exact</h3>
@@ -1958,7 +1960,7 @@ async function formulaireCommunion(id = null) {
       if (!ra) throw new Error('Choisissez le rameau.');
       if (ra === '+') { const n = $('#cf-rameau-nouv').value.trim(); if (!n) throw new Error('Nom du nouveau rameau ?'); ra = await creerNiveau('rameaux', { secteur_id: se, nom: n }); }
       const v = { nom, rameau_id: ra, commune: $('#cf-commune').value.trim() || null, quartier: $('#cf-quartier').value.trim() || null,
-        jour: $('#cf-jour').value === '' ? null : Number($('#cf-jour').value), heure: $('#cf-heure').value || null,
+        jour: $('#cf-jour').value === '' ? null : Number($('#cf-jour').value), heure: $('#cf-h').value === '' ? null : `${String($('#cf-h').value).padStart(2, '0')}:${$('#cf-m').value}`,
         langue: $('#cf-langue').value || null, description: $('#cf-desc').value.trim() || null };
       let cid = id;
       if (id) { const { error } = await sb.from('communions').update(v).eq('id', id); if (error) throw error; }

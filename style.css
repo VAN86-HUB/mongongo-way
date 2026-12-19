@@ -1569,3 +1569,5 @@ details.outil-jauge summary { cursor: pointer; }
 
 .comm-proche { padding: 12px 14px; margin: 8px 0; box-shadow: 0 0 0 2px #6a5acd inset; display: block; }
 .comm-proche-nom { font-size: 17px; display: block; margin: 2px 0; }
+
+.choix-heure { display: flex; gap: 6px; } .choix-heure select { flex: 1; margin: 0; }
