@@ -5316,10 +5316,10 @@ async function vueEnseignements(artisteId) {
     </div>
     ${peutPublier ? `<details class="carte" id="ens-ajout" ${pistes.length && !fichierPret ? '' : 'open'}>
       <summary><b>＋ Publier un nouvel enseignement</b></summary>
-      <label for="ens-audio">Fichier audio</label>
+      <label for="ens-audio">Fichier audio ou vidéo</label>
       ${fichierPret ? `<div class="note-paiement" id="ens-pret">✓ Fichier réduit et prêt : <b>${(fichierPret.size / 1048576).toFixed(1).replace('.', ',')} Mo</b>. Vérifiez le thème et les dates, puis publiez.</div>` : ''}
-      <input type="file" id="ens-audio" accept="audio/*,video/mpeg,.mp3,.m4a,.aac,.ogg,.wav,.mpeg,.wma,.amr,.opus,.flac">
-      <p class="doux petit" style="margin:4px 0 0">Tout format accepté. Un fichier trop lourd (plus de 25 Mo) ou dans un format non lu est <b>réduit automatiquement</b> en MP3 voix avant l'envoi (environ 1 h 45 pour 50 Mo).</p>
+      <input type="file" id="ens-audio" accept="audio/*,video/*,.mp3,.m4a,.aac,.ogg,.wav,.mpeg,.wma,.amr,.opus,.flac,.mp4,.mov,.3gp,.webm,.mkv">
+      <p class="doux petit" style="margin:4px 0 0">Tout format accepté, <b>vidéo MP4 comprise : seul le son est gardé</b>. Un fichier trop lourd (plus de 25 Mo) ou dans un format non lu est <b>réduit automatiquement</b> en MP3 voix avant l'envoi (environ 1 h 45 pour 50 Mo).</p>
       <label for="ens-theme">Thème *</label>
       <input id="ens-theme" maxlength="200" placeholder="Ex. : La foi qui agit" value="${esc(formulairePret?.theme || '')}">
       <div class="deux-colonnes">
@@ -5412,7 +5412,7 @@ async function vueEnseignements(artisteId) {
   // Publication d'un enseignement
   $('#ens-publier')?.addEventListener('click', async () => {
     const f = $('#ens-audio').files[0] || fichierPret, theme = $('#ens-theme').value.trim();
-    if (!f) return toast('Choisissez le fichier audio.', true);
+    if (!f) return toast('Choisissez le fichier audio ou vidéo.', true);
     if (!theme) { $('#ens-theme').focus(); return toast('Indiquez le thème de l\'enseignement.', true); }
     const extF = ((f.name || 'audio.mp3').split('.').pop() || '').toLowerCase();
     // Trop lourd ou format non accepté par le serveur → réduction automatique en MP3 voix, puis retour ici
