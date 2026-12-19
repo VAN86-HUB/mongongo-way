@@ -1624,6 +1624,8 @@ async function vueCommunions(sous) {
     gestion ? sb.from('demandes_coordination').select('id, communion_id, profils!profil_id(nom_complet)').eq('statut', 'en_attente') : Promise.resolve({ data: [] })]);
   if (error) throw error;
   const telsCoord = new Map((((await sb.rpc('telephones_coordonnateurs')).data) || []).map((x) => [x.communion_id, (x.telephone || '').replace(/[^\d+]/g, '')]));
+  // Points exacts que ce membre a le droit de voir (coordonnateur, inscrit, administration) : distance juste
+  const exacts = new Map((((await sb.from('communions_lieux').select('communion_id, lat, lng')).data) || []).map((x) => [x.communion_id, [x.lat, x.lng]]));
   const contactsComm = (c, petit = true) => {
     const t = telsCoord.get(c.id), cl = petit ? 'btn petit' : 'btn';
     const ecrire = contactDirectPermis(c.hote_id) ? `#/messages/${c.hote_id}/communion/${c.id}` : `#/membre/${c.hote_id}`;
@@ -1664,12 +1666,15 @@ async function vueCommunions(sous) {
     && (!filtre.rameau || c.rameau_id === filtre.rameau) && (filtre.jour === '' || String(c.jour) === filtre.jour));
   let couche = null, L = null;
   const dessiner = () => {
-    const l = visibles().map((c) => ({ ...c, dist: comm.position && c.lat_zone != null ? distanceKm(comm.position, [c.lat_zone, c.lng_zone]) : null }));
+    const l = visibles().map((c) => {
+      const ref = exacts.get(c.id) || (c.lat_zone != null ? [c.lat_zone, c.lng_zone] : null);
+      return { ...c, exact: exacts.has(c.id), dist: comm.position && ref ? distanceKm(comm.position, ref) : null };
+    });
     l.sort((a, b) => comm.position ? ((a.dist ?? 1e9) - (b.dist ?? 1e9)) : ((b.inscrit - a.inscrit) || a.nom.localeCompare(b.nom, 'fr')));
     // La communion la plus proche de l'endroit où l'on se trouve, avec le contact du coordonnateur
     const proche = comm.position ? l.find((c) => c.dist != null) : null;
     $('#plus-proche').innerHTML = proche ? `<div class="carte comm-proche">
-      <div class="doux petit">📍 La plus proche de vous · <b>${fmtKm(proche.dist)}</b></div>
+      <div class="doux petit">📍 La plus proche de vous · <b>${proche.dist < 0.03 ? 'vous y êtes' : fmtKm(proche.dist)}</b>${proche.exact ? '' : ' <span title="Distance jusqu\'à la zone approximative">(environ)</span>'}${comm.precision ? ` · votre position ± ${comm.precision} m` : ''}</div>
       <a href="#/communions/${proche.id}" style="color:inherit;text-decoration:none"><b class="comm-proche-nom">🏠 ${esc(proche.nom)}</b></a>
       <div class="doux petit">🗓 ${esc(quandComm(proche))} · 📍 ${esc([proche.quartier, proche.commune].filter(Boolean).join(', ') || 'Kinshasa')}</div>
       <div class="petit" style="margin-top:4px">👤 Coordonnateur : <b>${esc(proche.profils?.nom_complet || 'Membre')}</b>${telsCoord.get(proche.id) ? ` · ${esc(telsCoord.get(proche.id))}` : ''}</div>
@@ -1696,16 +1701,25 @@ async function vueCommunions(sous) {
   $('#f-secteur').onchange = (e) => { filtre.secteur = e.target.value; filtre.rameau = ''; majSelects(); dessiner(); };
   $('#f-rameau').onchange = (e) => { filtre.rameau = e.target.value; dessiner(); };
   $('#f-jour').onchange = (e) => { filtre.jour = e.target.value; dessiner(); };
-  $('#pres-de-moi').onclick = async (e) => {
-    const b = e.currentTarget; b.disabled = true; b.textContent = '📍 Localisation…';
-    try { comm.position = await maPosition(); toast('📍 Communions classées de la plus proche à la plus éloignée.'); dessiner(); }
-    catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = '📍 Près de moi'; }
+  const localiser = async (b) => {
+    if (b) { b.disabled = true; b.textContent = '📍 Recherche du GPS…'; }
+    try {
+      const m = await maPositionPrecise((x) => {
+        comm.position = x.pt; comm.precision = x.precision;
+        if (b) b.textContent = `📍 ± ${x.precision} m… on affine`;
+        if ($('#liste-comm')) dessiner();
+      });
+      comm.position = m.pt; comm.precision = m.precision; if ($('#liste-comm')) dessiner();
+      if (b) toast(`📍 Position trouvée (± ${m.precision} m) : communions classées de la plus proche à la plus éloignée.`);
+    } catch (err) { if (b) toast(err.message, true); }
+    finally { if (b && document.body.contains(b)) { b.disabled = false; b.textContent = '📍 Près de moi'; } }
   };
+  $('#pres-de-moi').onclick = (e) => localiser(e.currentTarget);
   majSelects(); dessiner();
   // Localisation automatique si le croyant l'a déjà autorisée : on montre tout de suite la communion la plus proche
   try {
     const perm = await navigator.permissions?.query?.({ name: 'geolocation' });
-    if (perm?.state === 'granted' && !comm.position) maPosition().then((pt) => { comm.position = pt; if ($('#liste-comm')) dessiner(); }).catch(() => {});
+    if (perm?.state === 'granted' && !comm.position) localiser($('#pres-de-moi'));
   } catch (_) {}
   try {
     L = await chargerLeaflet();
