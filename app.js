@@ -1590,11 +1590,12 @@ async function vueCommunions(sous) {
   if (sous) return vueUneCommunion(sous);
   chargement();
   const uid = etat.session.user.id, gestion = estAdmin() || estModerateur();
-  const [h, { data: liste, error }, { data: comptes }, { data: mesInscr }] = await Promise.all([
+  const [h, { data: liste, error }, { data: comptes }, { data: mesInscr }, { data: demandesGestion }] = await Promise.all([
     chargerHierarchie(),
     sb.from('communions').select('*, profils!hote_id(nom_complet, photo_path)').order('nom'),
     sb.rpc('compte_communions'),
-    sb.from('communion_membres').select('communion_id').eq('profil_id', uid)]);
+    sb.from('communion_membres').select('communion_id').eq('profil_id', uid),
+    gestion ? sb.from('demandes_coordination').select('id, communion_id, profils!profil_id(nom_complet)').eq('statut', 'en_attente') : Promise.resolve({ data: [] })]);
   if (error) throw error;
   const nb = new Map((comptes || []).map((x) => [x.communion_id, x.inscrits]));
   const miennes = new Set((mesInscr || []).map((x) => x.communion_id));
@@ -1609,8 +1610,9 @@ async function vueCommunions(sous) {
     <p class="doux petit" style="margin-top:0">Trouvez une communion près de chez vous et rejoignez-la. Sur la carte, chaque cercle montre une <b>zone approximative</b> : l'adresse exacte est donnée aux inscrits.</p>
     <div class="boutons" style="margin-bottom:10px">
       <button class="btn petit" id="pres-de-moi">📍 Près de moi</button>
-      ${moiHote.length ? `<a class="btn secondaire petit" href="#/communions/${moiHote[0].id}">🏡 Ma communion${moiHote[0].statut !== 'validee' ? ' (en attente)' : ''}</a>` : '<a class="btn secondaire petit" href="#/communions/nouvelle">＋ J\'accueille une communion</a>'}
+      ${moiHote.length ? `<a class="btn secondaire petit" href="#/communions/${moiHote[0].id}">🏡 Ma communion${moiHote[0].statut !== 'validee' ? ' (en attente)' : ''}</a>` : '<a class="btn secondaire petit" href="#/communions/nouvelle">＋ Je suis coordonnateur : créer ma communion</a>'}
     </div>
+    ${(demandesGestion || []).length ? `<div class="carte comm-attente"><b>🙋 Demandes de coordination (${demandesGestion.length})</b>${demandesGestion.map((d) => `<a class="comm-ligne" href="#/communions/${d.communion_id}"><span><b>${esc(d.profils?.nom_complet || 'Membre')}</b> <span class="doux petit">· ${esc(toutes.find((c) => c.id === d.communion_id)?.nom || '')}</span></span><span>›</span></a>`).join('')}</div>` : ''}
     ${enAttente.length ? `<div class="carte comm-attente"><b>🛡 À valider (${enAttente.length})</b>${enAttente.map((c) => `<a class="comm-ligne" href="#/communions/${c.id}"><span>⏳ <b>${esc(c.nom)}</b> <span class="doux petit">· ${esc(c.profils?.nom_complet || '')} · ${esc([c.section?.nom, c.secteur?.nom, c.rameau?.nom].filter(Boolean).join(' › '))}</span></span><span>›</span></a>`).join('')}</div>` : ''}
     <div class="comm-filtres">
       <select id="f-section"><option value="">Toutes les sections</option>${h.sections.map((x) => `<option value="${x.id}">${esc(x.nom)}</option>`).join('')}</select>
@@ -1637,7 +1639,7 @@ async function vueCommunions(sous) {
         <div style="flex:1;min-width:0"><b>${esc(c.nom)}</b>${c.inscrit ? ' <span class="pg-etat ok">✓ Ma communion</span>' : ''}
           <div class="doux petit">🗓 ${esc(quandComm(c))} · 📍 ${esc([c.quartier, c.commune].filter(Boolean).join(', ') || 'Kinshasa')}</div>
           <div class="doux petit">${esc([c.section?.nom, c.secteur?.nom, c.rameau?.nom].filter(Boolean).join(' › '))} · 👥 ${c.inscrits}</div></div>
-        ${c.dist != null ? `<span class="comm-dist">${fmtKm(c.dist)}</span>` : '<span class="lea-fleche">›</span>'}</a>`).join('') || '<div class="vide"><span class="grand">🏠</span>Aucune communion ne correspond.<br><span class="petit">Vous accueillez des croyants chez vous ? Touchez « J\'accueille une communion ».</span></div>');
+        ${c.dist != null ? `<span class="comm-dist">${fmtKm(c.dist)}</span>` : '<span class="lea-fleche">›</span>'}</a>`).join('') || '<div class="vide"><span class="grand">🏠</span>Aucune communion ne correspond.<br><span class="petit">Vous coordonnez une communion ? Touchez « Je suis coordonnateur : créer ma communion ».</span></div>');
     if (!L || !comm.carte) return;
     couche?.remove(); couche = L.layerGroup().addTo(comm.carte);
     const pts = [];
@@ -1691,6 +1693,8 @@ async function vueUneCommunion(id) {
     sb.from('communion_membres').select('profil_id, inscrit_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).order('inscrit_le'),
     sb.from('communions_lieux').select('*').eq('communion_id', id).maybeSingle()]);
   const inscrits = inscr || [], moiInscrit = inscrits.some((x) => x.profil_id === uid);
+  const { data: demandes } = await sb.from('demandes_coordination').select('id, profil_id, message, statut, cree_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).eq('statut', 'en_attente').order('cree_le');
+  const maDemande = (demandes || []).find((x) => x.profil_id === uid);
   const nbInscrits = (comptes || []).find((x) => x.communion_id === id)?.inscrits ?? inscrits.length;
   const voitListe = hote || gestion || moiInscrit;
   vue.innerHTML = `
@@ -1703,7 +1707,7 @@ async function vueUneCommunion(id) {
       <div class="oj-ligne"><span>🗓 Rencontre</span><b>${esc(quandComm(c))}</b></div>
       <div class="oj-ligne"><span>📍 Zone</span><b>${esc([c.quartier, c.commune].filter(Boolean).join(', ') || 'Kinshasa')}</b></div>
       ${c.langue ? `<div class="oj-ligne"><span>🗣 Langue</span><b>${esc(c.langue)}</b></div>` : ''}
-      <div class="oj-ligne"><span>👤 Hôte</span><a href="#/membre/${c.hote_id}"><b>${esc(c.profils?.nom_complet || 'Membre')}</b></a></div>
+      <div class="oj-ligne"><span>👤 Coordonnateur</span><a href="#/membre/${c.hote_id}"><b>${esc(c.profils?.nom_complet || 'Membre')}</b></a></div>
       <div class="oj-ligne"><span>👥 Inscrits</span><b>${nbInscrits}</b></div>
       ${c.description ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(c.description)}</p>` : ''}
     </div>
@@ -1715,14 +1719,41 @@ async function vueUneCommunion(id) {
     <div class="boutons" style="margin:12px 0">
       ${!hote && c.statut === 'validee' ? (moiInscrit ? '<button class="btn secondaire" id="comm-quitter">Se désinscrire</button>' : '<button class="btn" id="comm-rejoindre">✅ M\'inscrire à cette communion</button>') : ''}
       ${hote || gestion ? `<a class="btn secondaire" href="#/communions/modifier-${c.id}">✏ Modifier</a>` : ''}
+      ${!hote && c.statut === 'validee' ? (maDemande ? '<button class="btn secondaire" id="comm-annuler-demande">⏳ Demande de coordination envoyée · annuler</button>' : '<button class="btn secondaire" id="comm-coordonner">🙋 Devenir coordonnateur</button>') : ''}
       ${hote || gestion ? '<button class="btn danger" id="comm-suppr">🗑</button>' : ''}
     </div>
+    ${gestion && (demandes || []).length ? `<div class="carte comm-attente"><b>🙋 Demandes pour devenir coordonnateur (${demandes.length})</b>
+      <p class="doux petit" style="margin:4px 0 6px">Si vous acceptez, l'actuel coordonnateur (${esc(c.profils?.nom_complet || '')}) est remplacé et prévenu.</p>
+      ${demandes.map((d) => `<div class="comm-membre">${avatar(d.profils?.nom_complet, d.profils?.photo_path, 'avatar petit-avatar', d.profil_id)}<div style="flex:1;min-width:0"><a href="#/membre/${d.profil_id}"><b>${esc(d.profils?.nom_complet || 'Membre')}</b></a>${d.message ? `<div class="doux petit">« ${esc(d.message)} »</div>` : ''}</div>
+        <button class="btn petit" data-demande-ok="${d.id}">Accepter</button><button class="lien-bouton petit" data-demande-non="${d.id}">Refuser</button></div>`).join('')}</div>` : ''}
     ${voitListe ? `<h3>👥 Inscrits (${inscrits.length})</h3>${inscrits.map((x) => `<div class="comm-membre">${avatar(x.profils?.nom_complet, x.profils?.photo_path, 'avatar petit-avatar', x.profil_id)}<a href="#/membre/${x.profil_id}" style="flex:1">${esc(x.profils?.nom_complet || 'Membre')}</a><span class="doux petit">${dateCourte(x.inscrit_le)}</span>${(hote || gestion) && x.profil_id !== uid ? `<button class="lien-bouton petit" data-retirer-membre="${x.profil_id}" style="color:var(--rouge)">Retirer</button>` : ''}</div>`).join('') || '<p class="doux">Personne pour le moment.</p>'}` : ''}`;
   $('#comm-rejoindre')?.addEventListener('click', async (e) => {
     e.currentTarget.disabled = true;
     const { error: er } = await sb.from('communion_membres').insert({ communion_id: id, profil_id: uid });
     if (er) { e.currentTarget.disabled = false; return erreur(er); }
     toast('✅ Vous êtes inscrit : l\'adresse exacte est maintenant visible.'); vueUneCommunion(id);
+  });
+  $('#comm-coordonner')?.addEventListener('click', () => {
+    ouvrirModale(`<h2 style="margin-top:0">🙋 Devenir coordonnateur</h2>
+      <p>Vous demandez à coordonner « <b>${esc(c.nom)}</b> ». Si l'administration accepte, vous remplacerez l'actuel coordonnateur.</p>
+      <textarea id="dc-message" maxlength="500" rows="3" placeholder="Expliquez en quelques mots (ex. : l'ancien coordonnateur a déménagé, le rameau m'a désigné…)"></textarea>
+      <div class="actions-modale"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn" id="dc-envoyer">Envoyer la demande</button></div>`);
+    $('#dc-envoyer').onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      const { error: er } = await sb.from('demandes_coordination').insert({ communion_id: id, profil_id: uid, message: $('#dc-message').value.trim() || null });
+      if (er) { e.currentTarget.disabled = false; return erreur(/duplicate|unique/i.test(er.message) ? new Error('Vous avez déjà une demande en attente.') : er); }
+      fermerModale(); toast('🙋 Demande envoyée à l\'administration.'); vueUneCommunion(id);
+    };
+  });
+  $('#comm-annuler-demande')?.addEventListener('click', async () => {
+    const { error: er } = await sb.from('demandes_coordination').delete().eq('id', maDemande.id);
+    if (er) return erreur(er); toast('Demande annulée.'); vueUneCommunion(id);
+  });
+  vue.querySelectorAll('[data-demande-ok], [data-demande-non]').forEach((b) => b.onclick = async () => {
+    const ok = !!b.dataset.demandeOk;
+    if (ok && !confirm('Confier la coordination à ce croyant ? L\'actuel coordonnateur sera remplacé.')) return;
+    const { error: er } = await sb.rpc('traiter_demande_coordination', { p_demande: b.dataset.demandeOk || b.dataset.demandeNon, p_accepter: ok });
+    if (er) return erreur(er); toast(ok ? '✓ Nouveau coordonnateur nommé.' : 'Demande refusée.'); vueUneCommunion(id);
   });
   $('#comm-quitter')?.addEventListener('click', async () => {
     if (!confirm('Vous désinscrire de cette communion ?')) return;
@@ -1743,6 +1774,14 @@ async function vueUneCommunion(id) {
     if (er) return erreur(er); toast('Communion supprimée.'); location.hash = '#/communions';
   });
 }
+function communionExisteDeja(id, nom, bouton) {
+  if (bouton) bouton.disabled = false;
+  ouvrirModale(`<h2 style="margin-top:0">🏠 Cette communion existe déjà</h2>
+    <p>« <b>${esc(nom || 'Communion')}</b> » est déjà enregistrée dans ce rameau (même nom, même lieu ou même adresse). La création est refusée pour éviter les doublons.</p>
+    <p class="doux petit">Si c'est vous qui la coordonnez maintenant, ouvrez-la et touchez <b>« 🙋 Devenir coordonnateur »</b> : l'administration validera le changement.</p>
+    ${id ? `<a class="btn plein" href="#/communions/${id}" data-fermer>Ouvrir cette communion</a>` : ''}
+    <button class="btn secondaire plein" style="margin-top:8px" data-fermer>Fermer</button>`);
+}
 async function formulaireCommunion(id = null) {
   chargement();
   const uid = etat.session.user.id;
@@ -1758,8 +1797,8 @@ async function formulaireCommunion(id = null) {
   const choix = (liste, sel, nouveau) => `${liste.map((x) => `<option value="${x.id}" ${sel === x.id ? 'selected' : ''}>${esc(x.nom)}</option>`).join('')}<option value="+">＋ ${nouveau}</option>`;
   vue.innerHTML = `
     <p style="margin:0 0 6px"><a href="${id ? '#/communions/' + id : '#/communions'}">← Retour</a></p>
-    <h1 style="margin:0 0 4px">${id ? '✏ Modifier la communion' : '🏡 J\'accueille une communion'}</h1>
-    <p class="doux petit" style="margin-top:0">${id ? '' : 'Votre communion sera vérifiée par l\'administration avant d\'apparaître sur la carte.'}</p>
+    <h1 style="margin:0 0 4px">${id ? '✏ Modifier la communion' : '🏡 Créer ma communion'}</h1>
+    <p class="doux petit" style="margin-top:0">${id ? '' : 'Vous êtes le coordonnateur de cette communion. Elle sera vérifiée par l\'administration avant d\'apparaître sur la carte. Si elle existe déjà dans l\'application, ouvrez-la et demandez à en devenir coordonnateur.'}</p>
     <label>Nom de la communion<input id="cf-nom" maxlength="80" value="${esc(c?.nom || '')}" placeholder="Ex. Communion de Kinsuka Pêcheur"></label>
     <label>Section<select id="cf-section"><option value="">— Choisir —</option>${choix(h.sections, ch.section?.id, 'Nouvelle section')}</select></label>
     <input id="cf-section-nouv" class="cache" maxlength="60" placeholder="Nom de la nouvelle section">
@@ -1842,9 +1881,24 @@ async function formulaireCommunion(id = null) {
         langue: $('#cf-langue').value || null, description: $('#cf-desc').value.trim() || null };
       let cid = id;
       if (id) { const { error } = await sb.from('communions').update(v).eq('id', id); if (error) throw error; }
-      else { const { data, error } = await sb.from('communions').insert({ ...v, hote_id: uid, statut: 'en_attente' }).select('id').single(); if (error) throw error; cid = data.id; }
+      else {
+        const { data, error } = await sb.from('communions').insert({ ...v, hote_id: uid, statut: 'en_attente' }).select('id').single();
+        if (error) {
+          if (/duplicate|unique|communions_nom_unique/i.test(error.message)) {
+            const { data: ex } = await sb.from('communions').select('id, nom').eq('rameau_id', ra).ilike('nom', nom).limit(1);
+            return communionExisteDeja(ex?.[0]?.id, ex?.[0]?.nom || nom, b);
+          }
+          throw error;
+        }
+        cid = data.id;
+      }
       const { error: el } = await sb.from('communions_lieux').upsert({ communion_id: cid, lat: point[0], lng: point[1], adresse: $('#cf-adresse').value.trim() || null, modifie_le: new Date().toISOString() });
-      if (el) throw el;
+      if (el) {
+        const m = /COMMUNION_EXISTE:([0-9a-f-]{36}):(.*)/.exec(el.message || '');
+        if (m) { if (!id) await sb.from('communions').delete().eq('id', cid); return communionExisteDeja(m[1], m[2], b); }
+        if (!id) await sb.from('communions').delete().eq('id', cid);
+        throw el;
+      }
       if (!id) await sb.from('communion_membres').insert({ communion_id: cid, profil_id: uid }).then(() => {}, () => {});
       toast(id ? '✓ Communion enregistrée.' : '🙏 Merci ! Votre communion est envoyée pour validation.');
       location.hash = '#/communions/' + cid;
