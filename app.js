@@ -322,6 +322,7 @@ async function chargerProfil() {
   etat.artiste = artiste;
   etat.moderateur = !!(await sb.rpc('est_moderateur')).data;
   try { await chargerPagesSpeciales(); } catch (_) {}
+  verifierMotDePasseAChanger();
   majModeLecture();
   // administrateur (A et B) : bulles « vient de se connecter » (lancées après le chargement complet du fichier)
   setTimeout(() => { try { if ((estAdmin() || estModerateur()) && !arrivees.minuteur) demarrerSurveillanceArrivees(); } catch (_) {} }, 1500);
@@ -656,9 +657,14 @@ function vueConnexion() {
           <label for="mdp">Mot de passe</label>
           <input id="mdp" type="password" required minlength="6" autocomplete="${mode === 'inscription' ? 'new-password' : 'current-password'}" placeholder="6 caractères minimum">
           <button class="btn plein" type="submit">${mode === 'inscription' ? 'Créer mon compte' : 'Se connecter'}</button>
+          ${mode === 'inscription' ? '' : '<button type="button" class="lien-bouton petit" id="mdp-oublie" style="margin-top:10px">Mot de passe oublié ?</button>'}
         </form>
       </div>`;
     $$('.onglets button').forEach((b) => b.onclick = () => { mode = b.dataset.mode; dessiner(); });
+    $('#mdp-oublie')?.addEventListener('click', () => ouvrirModale(`<h2 style="margin-top:0">🔑 Mot de passe oublié</h2>
+      <p>Contactez l'<b>administrateur de MongongoWay</b> (ou demandez à un responsable de le prévenir) en donnant votre <b>nom</b> et votre <b>numéro de téléphone</b>.</p>
+      <p>Il vous transmettra un <b>mot de passe provisoire</b>. Connectez-vous avec : l'application vous demandera alors de choisir votre nouveau mot de passe.</p>
+      <button class="btn plein" data-fermer>J'ai compris</button>`));
     $('#indicatif').onchange = (e) => { $('#tel').placeholder = e.target.value === '243' ? 'Ex. 0812345678' : 'Votre numéro'; };
     $('#form-auth').onsubmit = async (e) => {
       e.preventDefault();
@@ -3766,6 +3772,7 @@ async function vueProfil() {
       ${estAdmin() ? '<a href="#/admin"><span>Administration <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
       ${estModerateur() ? '<a href="#/moderation"><span>🛡 Administration B <span class="pastille cache" data-nb-admin></span></span></a>' : ''}
       <a href="#/communions">🏠 Communions de maisonnée <span class="doux petit">· trouver, rejoindre, ouvrir</span></a>
+      <a href="#" id="changer-mdp">🔑 Changer mon mot de passe</a>
       <a href="#/sonnerie">🔔 Ma sonnerie d'appel <span class="doux petit">· ${esc(lireSonnerie()?.titre || 'sonnerie par défaut')}</span></a>
       ${MODE_PLAY ? '' : '<a href="#/soutenir">💝 Soutenir les développeurs <span class="doux petit">· don volontaire</span></a>'}
       <a href="#/affaires/mes">Mes annonces <span class="doux petit">· espace Affaires</span></a>
@@ -8015,6 +8022,62 @@ async function vueModeration() {
     vueModeration(); majAlertesAdmin();
   };
 }
+// ---------- 🔑 Mot de passe oublié : réinitialisation par l'administrateur, puis nouveau mot de passe choisi par le membre ----------
+function reinitialiserMotDePasse(p) {
+  ouvrirModale(`<h2 style="margin-top:0">🔑 Réinitialiser le mot de passe</h2>
+    <p>Un <b>mot de passe provisoire</b> sera créé pour <b>${esc(p.nom_complet || 'ce membre')}</b>. À sa prochaine connexion, il devra choisir lui-même un nouveau mot de passe.</p>
+    <p class="doux petit">Faites-le seulement si la personne vous l'a demandé (mot de passe oublié). Son ancien mot de passe ne fonctionnera plus.</p>
+    <div class="actions-modale"><button class="btn secondaire" data-fermer>Annuler</button><button class="btn" id="rm-ok">Réinitialiser</button></div>`);
+  $('#rm-ok').onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    const { data, error } = await sb.functions.invoke('reinitialiser-mdp', { body: { profil_id: p.id } });
+    let msg = data?.erreur;
+    if (error) { try { msg = (await error.context?.json?.())?.erreur || error.message; } catch (_) { msg = error.message; } }
+    if (msg || !data?.mot_de_passe) { fermerModale(); return toast(msg || 'Réinitialisation impossible.', true); }
+    const mdp = data.mot_de_passe;
+    let tel = '';
+    try { tel = ((await sb.rpc('telephones_membres', { p_ids: [p.id] })).data || [])[0]?.telephone || ''; } catch (_) {}
+    const prenom = (p.nom_complet || '').trim().split(/\s+/)[0] || '';
+    const texte = `Bonjour ${prenom}, votre mot de passe MongongoWay a été réinitialisé.\nMot de passe provisoire : ${mdp}\nConnectez-vous avec votre numéro et ce mot de passe : l'application vous demandera d'en choisir un nouveau. 🙏\n${URL_APPLI}`;
+    const wa = tel ? `https://wa.me/${tel.replace(/\D/g, '')}?text=${encodeURIComponent(texte)}` : `https://wa.me/?text=${encodeURIComponent(texte)}`;
+    ouvrirModale(`<h2 style="margin-top:0">✅ Mot de passe réinitialisé</h2>
+      <p>Mot de passe provisoire de <b>${esc(p.nom_complet || 'ce membre')}</b> :</p>
+      <div class="mdp-provisoire">${esc(mdp)}</div>
+      <p class="doux petit">Il ne sera plus affiché après fermeture. Transmettez-le à la personne : elle choisira son propre mot de passe à la connexion.</p>
+      <div class="boutons" style="margin-top:8px"><a class="btn" href="${wa}" target="_blank" rel="noopener">💬 Envoyer par WhatsApp${tel ? '' : ' (choisir le contact)'}</a><button class="btn secondaire" id="rm-copier">📋 Copier</button></div>
+      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Fermer</button>`);
+    $('#rm-copier').onclick = async () => { try { await navigator.clipboard.writeText(texte); toast('✓ Message copié.'); } catch (_) { toast('Copie impossible : notez le mot de passe.', true); } };
+  };
+}
+document.addEventListener('click', (e) => { if (e.target.closest('#changer-mdp')) { e.preventDefault(); choisirNouveauMotDePasse(false); } });
+// À la connexion : si l'administrateur a réinitialisé le mot de passe, le membre doit en choisir un nouveau
+async function verifierMotDePasseAChanger() {
+  try {
+    const { data } = await sb.from('mdp_a_changer').select('profil_id').eq('profil_id', etat.session.user.id).maybeSingle();
+    if (data) choisirNouveauMotDePasse(true);
+  } catch (_) {}
+}
+function choisirNouveauMotDePasse(oblige = false) {
+  ouvrirModale(`<h2 style="margin-top:0">🔑 ${oblige ? 'Choisissez votre nouveau mot de passe' : 'Changer mon mot de passe'}</h2>
+    ${oblige ? '<p>Votre mot de passe a été réinitialisé par l\'administrateur. Choisissez maintenant un mot de passe personnel, que vous seul connaissez.</p>' : ''}
+    <label for="nmdp1">Nouveau mot de passe</label><input id="nmdp1" type="password" minlength="6" autocomplete="new-password" placeholder="6 caractères minimum">
+    <label for="nmdp2">Confirmez</label><input id="nmdp2" type="password" minlength="6" autocomplete="new-password">
+    <div class="actions-modale">${oblige ? '' : '<button class="btn secondaire" data-fermer>Annuler</button>'}<button class="btn" id="nmdp-ok">Enregistrer</button></div>`);
+  if (oblige) $('#modale').classList.add('obligatoire');   // impossible de fermer sans choisir un mot de passe
+  $('#nmdp1').focus();
+  $('#nmdp-ok').onclick = async (e) => {
+    const a = $('#nmdp1').value, b = $('#nmdp2').value;
+    if (a.length < 6) return toast('Le mot de passe doit avoir au moins 6 caractères.', true);
+    if (a !== b) return toast('Les deux mots de passe ne sont pas identiques.', true);
+    if (/^mw\d{6}$/.test(a)) return toast('Choisissez un mot de passe différent du mot de passe provisoire.', true);
+    e.currentTarget.disabled = true;
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) { e.currentTarget.disabled = false; return erreur(error); }
+    await sb.from('mdp_a_changer').delete().eq('profil_id', etat.session.user.id);
+    fermerModale(); toast('✅ Nouveau mot de passe enregistré. Retenez-le bien !');
+  };
+}
+
 // ---------- Page Artiste / Dirigeant : laisser un message, photos de scène ----------
 function laisserMessagePage(cible, nom, apres) {
   ouvrirModale(`<h2 style="margin-top:0">✉️ Message à ${esc(nom || 'la page')}</h2>
@@ -8125,6 +8188,7 @@ async function vueMembre(id) {
           <button class="btn ${genrePage === 'artiste' ? '' : 'secondaire'} petit" data-page="artiste">★ Artiste</button>
           <button class="btn ${genrePage === 'dirigeant' ? '' : 'secondaire'} petit" data-page="dirigeant">👑 Dirigeant</button>
           ${genrePage ? '<button class="lien-bouton petit" data-page="">Retirer</button>' : ''}</div>` : ''}
+        ${estAdmin() && !moi ? '<div style="margin-top:8px"><button class="btn secondaire petit" id="reinit-mdp">🔑 Réinitialiser le mot de passe</button></div>' : ''}
         ${estAdmin() && !moi && p.role !== 'admin' ? `<div style="margin-top:8px">${estModB ? '<span class="badge publie">🛡 Administrateur B</span> <button class="lien-bouton petit" id="mod-b" data-oui="0">Retirer ce rôle</button>' : '<button class="btn secondaire petit" id="mod-b" data-oui="1">🛡 Nommer administrateur B</button>'}</div>` : ''}
         <div class="compteurs-membre"><span><b>${nb.priorites}</b> priorité${nb.priorites > 1 ? 's' : ''}</span><span><b>${nb.choisi_par}</b> l'${nb.choisi_par > 1 ? 'ont' : 'a'} choisi${moi ? '(e)' : ''}</span><span><b>${elements.length}</b> partage${elements.length > 1 ? 's' : ''}</span></div>
       </div>
@@ -8152,6 +8216,7 @@ async function vueMembre(id) {
     <div id="fil-membre">${timeline || `<div class="vide"><span class="grand">✦</span>${moi ? 'Vous n\'avez encore rien partagé.' : 'Rien de partagé pour le moment.'}</div>`}</div>`;
   $('#photo-membre')?.addEventListener('click', () => { if (urlPhoto) visionneuse([urlPhoto]); });
   if (genrePage) zonePageSpeciale($('#zone-page-speciale'), p, genrePage, moi);
+  $('#reinit-mdp')?.addEventListener('click', () => reinitialiserMotDePasse(p));
   vue.querySelectorAll('[data-page]').forEach((b) => b.onclick = async () => {
     const g = b.dataset.page || null;
     const { error: e2 } = await sb.rpc('definir_page', { p_profil: p.id, p_genre: g });
