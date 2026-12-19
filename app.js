@@ -5871,18 +5871,18 @@ async function vueFil(onglet = 'actualites') {
     <div id="zone-directs"></div>
     ${type === 'message' ? '<div id="zone-anniv"></div>' : ''}
     ${ongletsFil(type === 'message' ? 'actualites' : 'evenements', nbAutreOnglet, directEnCours)}
-    ${type === 'message' ? '<div id="zone-ens-accueil"></div><div id="zone-bible-accueil"></div><div id="zone-flammes" class="zone-flammes"></div>' : ''}
+    ${type === 'message' ? '<div id="zone-bible-accueil"></div><div id="zone-flammes" class="zone-flammes"></div>' : ''}
     ${liste.filter(estNouveau).length ? `<div class="bandeau-nouveautes">✦ <b>${liste.filter(estNouveau).length}</b> ${type === 'message' ? (liste.filter(estNouveau).length > 1 ? 'nouvelles actualités' : 'nouvelle actualité') : (liste.filter(estNouveau).length > 1 ? 'nouveaux événements' : 'nouvel événement')} depuis votre dernière visite</div>` : ''}
     ${type === 'message' ? `
-    <form class="carte composeur" id="form-pub">
+    <form class="carte composeur replie" id="form-pub">
       <div style="display:flex;gap:12px">
         <div class="composeur-moi">${avatar(etat.profil?.nom_complet, etat.profil?.photo_path, undefined, uid)}<span class="composeur-nom">${esc(etat.profil?.nom_complet || '')}</span></div>
-        <textarea id="pub-texte" maxlength="3000" placeholder="Partagez une nouvelle, un témoignage, une parole…" style="min-height:70px"></textarea>
+        <textarea id="pub-texte" maxlength="3000" placeholder="Partagez quelque chose…" data-long="Partagez une nouvelle, un témoignage, une parole…"></textarea>
       </div>
       <div id="pub-apercu" class="apercu-photos"></div><div id="pub-apercu-video"></div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:10px">
-        <span style="display:flex;gap:14px;flex-wrap:wrap"><label class="lien-photo">📷 Photos<input type="file" id="pub-image" accept="image/*" multiple class="cache"></label>
-        <label class="lien-photo">🎬 Vidéo<input type="file" id="pub-video" accept="video/*" class="cache"></label></span>
+        <span style="display:flex;gap:14px;flex-wrap:wrap"><label class="lien-photo">📷<span class="mot-lien"> Photos</span><input type="file" id="pub-image" accept="image/*" multiple class="cache"></label>
+        <label class="lien-photo">🎬<span class="mot-lien"> Vidéo</span><input type="file" id="pub-video" accept="video/*" class="cache"></label></span>
         <button class="btn petit" type="submit">Publier</button>
       </div>
       ${estAdmin() || estModerateur() ? '' : '<p class="doux petit" style="margin:8px 0 0">Votre publication sera visible par tous après validation par l\'administrateur.</p>'}
@@ -5910,7 +5910,17 @@ async function vueFil(onglet = 'actualites') {
     <div id="fil">${html}</div>`;
 
   $$('[data-fil]').forEach((b) => b.onclick = () => { location.hash = `#/accueil/${b.dataset.fil}`; });
-  if (type === 'message') { bandeFlammes($('#zone-flammes')); bandeauAnniversaires($('#zone-anniv')); raccourciEnseignements($('#zone-ens-accueil'), true); majLigneBibleAccueil(); placerEncartsPartenaires($('#fil')); }
+  // Composeur replié sur une ligne : il s'ouvre dès qu'on écrit ou qu'on choisit une photo / vidéo
+  const fp = $('#form-pub');
+  if (fp) {
+    const ouvrir = () => { fp.classList.remove('replie'); $('#pub-texte').placeholder = $('#pub-texte').dataset.long; };
+    $('#pub-texte').addEventListener('focus', ouvrir);
+    fp.addEventListener('change', ouvrir);
+    $('#pub-texte').addEventListener('blur', () => setTimeout(() => {
+      if (!$('#pub-texte').value.trim() && !fp.querySelector('#pub-apercu')?.children.length && !fp.querySelector('#pub-apercu-video')?.children.length && !fp.contains(document.activeElement)) { fp.classList.add('replie'); $('#pub-texte').placeholder = 'Partagez quelque chose…'; }
+    }, 250));
+  }
+  if (type === 'message') { bandeFlammes($('#zone-flammes')); bandeauAnniversaires($('#zone-anniv')); majLigneBibleAccueil(); placerEncartsPartenaires($('#fil')); }
   else compterArchives().then((n) => { const x = $('#nb-archives'); if (x && n) { x.textContent = n; x.classList.remove('cache'); } });
   if (estAdmin()) {
     majAlertesAdmin();
@@ -10495,16 +10505,32 @@ async function vueBibleSuivi(date) {
 // Ligne fine sur l'Accueil : la lecture du jour (✓ quand elle est faite)
 async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-accueil')) {
   if (!zone || !etat.session) return;
-  // Raccourci 📖 Bible toujours présent (il ouvre la Bible directement), suivi de la lecture du jour
+  // Une seule rangée de raccourcis, qui défile sur le côté : Bible · Communions · Lecture du jour · Enseignement
   const raccourci = '<a class="raccourci-bible" href="#/bible" aria-label="Ouvrir la Bible">📖 Bible</a><a class="raccourci-bible raccourci-communions" href="#/communions" aria-label="Trouver une communion de maisonnée">🏠 Communions</a>';
   if (!zone.querySelector('.raccourci-bible')) zone.innerHTML = `<div class="rangee-bible-accueil">${raccourci}</div>`;
-  try {
-    await livresBible();
-    const auj = dateKin();
-    const [p, { data: lu }] = await Promise.all([programmeDuJour(auj), sb.from('bible_lectures').select('date_prevue').eq('profil_id', etat.session.user.id).eq('date_prevue', auj).maybeSingle()]);
-    if (!p || p.avant || !zone.isConnected) return;
-    zone.innerHTML = `<div class="rangee-bible-accueil">${raccourci}<a class="ligne-ens-accueil ligne-bible ${lu ? 'fait' : ''}" href="#/bible${lu ? '' : '/jour/' + auj}"><span class="lea-texte"><b>${lu ? '✓ Lecture du jour faite' : 'Lecture du jour'} :</b> ${esc(refPassage(p))}</span><span class="lea-fleche">›</span></a></div>`;
-  } catch (_) {}
+  let lecture = '', ens = '';
+  await Promise.all([
+    (async () => {
+      try {
+        await livresBible();
+        const auj = dateKin();
+        const [p, { data: lu }] = await Promise.all([programmeDuJour(auj), sb.from('bible_lectures').select('date_prevue').eq('profil_id', etat.session.user.id).eq('date_prevue', auj).maybeSingle()]);
+        if (p && !p.avant) lecture = `<a class="puce-accueil lecture ${lu ? 'fait' : ''}" href="#/bible${lu ? '' : '/jour/' + auj}" title="${esc(refPassage(p))}">${lu ? '✓ Lecture faite' : '📜 Lecture du jour'}</a>`;
+      } catch (_) {}
+    })(),
+    (async () => {
+      try {
+        const { data: arts } = await sb.from('artistes').select('id').eq('enseignements', true).limit(1);
+        const a = arts?.[0]; if (!a) return;
+        const { data: der } = await sb.from('enseignements_audio').select('theme, cree_le').eq('artiste_id', a.id).order('cree_le', { ascending: false }).limit(1);
+        const e = der?.[0], nouveau = e && Date.now() - new Date(e.cree_le) < 38 * 36e5;
+        ens = `<a class="puce-accueil ens ${nouveau ? 'nouveau' : ''}" href="#/enseignements/${a.id}" title="${e ? esc(e.theme) : ''}">🎓 Enseignement${nouveau ? '<small>NOUVEAU</small>' : ''}</a>`;
+      } catch (_) {}
+    })()]);
+  if (!zone.isConnected) return;
+  // Un enseignement nouveau passe juste après la Bible pour être vu tout de suite
+  const nouveauEns = ens.includes('NOUVEAU');
+  zone.innerHTML = `<div class="rangee-bible-accueil">${nouveauEns ? raccourci.replace('</a><a', '</a>' + ens + '<a') : raccourci}${lecture}${nouveauEns ? '' : ens}</div>`;
 }
 
 // ───────────── Verset du jour : fenêtre à la 1re ouverture de la journée, bouton OK (lecteurs), j'aime, commentaires ─────────────

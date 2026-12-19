@@ -1571,3 +1571,32 @@ details.outil-jauge summary { cursor: pointer; }
 .comm-proche-nom { font-size: 17px; display: block; margin: 2px 0; }
 
 .choix-heure { display: flex; gap: 6px; } .choix-heure select { flex: 1; margin: 0; }
+
+/* Accueil allégé : une rangée de raccourcis qui défile, Flammes compactes, « Partagez… » sur une ligne */
+.rangee-bible-accueil { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; margin: 2px -14px 8px !important; padding: 2px 14px; -webkit-overflow-scrolling: touch; }
+.rangee-bible-accueil::-webkit-scrollbar { display: none; }
+.puce-accueil { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: .85em; text-decoration: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.12); background: var(--carte); color: var(--texte); border: 1px solid var(--ligne); }
+.puce-accueil.lecture.fait { background: #e4f4ea; color: #2e7d4f; border-color: #bfe3cb; }
+.puce-accueil.ens.nouveau { background: #fff3d6; color: #8a6200; border-color: #f0d58a; }
+.puce-accueil small { background: #d0393e; color: #fff; border-radius: 6px; padding: 0 5px; font-size: .7em; margin-left: 3px; letter-spacing: .3px; }
+.bande-flammes { gap: 8px !important; padding: 2px 2px 6px !important; }
+.flamme-rond { width: 56px !important; }
+.fr-cercle { width: 52px !important; height: 52px !important; padding: 2.5px !important; }
+.fr-cercle .avatar { width: 47px !important; height: 47px !important; font-size: 18px !important; }
+.fr-nom { font-size: 11px !important; max-width: 56px !important; }
+.composeur.replie { padding: 8px 10px !important; }
+.composeur.replie .composeur-nom, .composeur.replie .mot-lien, .composeur.replie button[type=submit], .composeur.replie > p { display: none !important; }
+.composeur.replie > div:first-child { align-items: center; }
+.composeur.replie #pub-texte { min-height: 40px !important; height: 40px; resize: none; padding-top: 9px; }
+.composeur.replie > div:last-of-type { margin-top: 4px !important; justify-content: flex-end !important; }
+.composeur:not(.replie) #pub-texte { min-height: 70px; }
+.composeur.replie { display: flex; align-items: center; gap: 8px; }
+.composeur.replie > div:first-child { flex: 1; min-width: 0; }
+.composeur.replie > div:empty { display: none; }
+.composeur.replie > div:last-of-type { margin: 0 !important; flex: none; }
+.flamme-rond { width: 60px !important; } .fr-nom { max-width: 60px !important; font-size: 10.5px !important; }
+.composeur.replie #pub-texte { white-space: nowrap; overflow: hidden; }
+.composeur.replie .composeur-moi { width: auto !important; min-width: 0 !important; }
+.composeur.replie .composeur-moi .avatar { width: 36px !important; height: 36px !important; font-size: 15px !important; }
+.composeur.replie > div:first-child { gap: 8px !important; }
+.composeur.replie #pub-texte { padding-left: 8px; padding-right: 4px; }
