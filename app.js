@@ -1738,6 +1738,7 @@ async function vueUneCommunion(id) {
       : c.statut === 'validee' && !hote ? '<p class="doux petit">🔒 L\'adresse exacte s\'affiche dès que vous êtes inscrit.</p>' : ''}
     <div class="boutons" style="margin:12px 0">
       ${!hote && c.statut === 'validee' ? (moiInscrit ? '<button class="btn secondaire" id="comm-quitter">Se désinscrire</button>' : '<button class="btn" id="comm-rejoindre">✅ M\'inscrire à cette communion</button>') : ''}
+      ${!hote ? '<button class="btn secondaire" id="comm-ecrire">✉️ Écrire au coordonnateur</button>' : ''}
       ${hote || gestion ? `<a class="btn secondaire" href="#/communions/modifier-${c.id}">✏ Modifier</a>` : ''}
       ${!hote && c.statut === 'validee' ? (maDemande ? '<button class="btn secondaire" id="comm-annuler-demande">⏳ Demande de coordination envoyée · annuler</button>' : '<button class="btn secondaire" id="comm-coordonner">🙋 Devenir coordonnateur</button>') : ''}
       ${hote || gestion ? '<button class="btn danger" id="comm-suppr">🗑</button>' : ''}
@@ -1752,6 +1753,10 @@ async function vueUneCommunion(id) {
     const { error: er } = await sb.from('communion_membres').insert({ communion_id: id, profil_id: uid });
     if (er) { e.currentTarget.disabled = false; return erreur(er); }
     toast('✅ Vous êtes inscrit : l\'adresse exacte est maintenant visible.'); vueUneCommunion(id);
+  });
+  $('#comm-ecrire')?.addEventListener('click', () => {
+    if (contactDirectPermis(c.hote_id)) location.hash = `#/messages/${c.hote_id}/communion/${c.id}`;
+    else laisserMessagePage(c.hote_id, c.profils?.nom_complet);
   });
   $('#comm-coordonner')?.addEventListener('click', () => {
     ouvrirModale(`<h2 style="margin-top:0">🙋 Devenir coordonnateur</h2>
@@ -6440,7 +6445,8 @@ const CONTEXTES_MSG = {
   dossier: ['📄', 'Depuis le dossier professionnel', null],
   flamme: ['🔥', 'En réponse à sa flamme', null],
   page: ['📩', 'Message reçu sur votre page', null],
-  reponse_page: ['💬', 'Réponse à votre message', null]
+  reponse_page: ['💬', 'Réponse à votre message', null],
+  communion: ['🏠', 'Au sujet de la communion', (id) => `#/communions/${id}`]
 };
 async function lireContexteMessage() {
   const [, , type, id] = location.hash.replace(/^#\//, '').split('/');
@@ -6451,6 +6457,7 @@ async function lireContexteMessage() {
     if ((type === 'annonce' || type === 'candidature') && vraiId) libelle = (await sb.from('annonces').select('titre').eq('id', vraiId).maybeSingle()).data?.titre || '';
     else if (type === 'artiste' && vraiId) libelle = (await sb.from('artistes').select('nom_scene').eq('id', vraiId).maybeSingle()).data?.nom_scene || '';
     else if (type === 'carnet' && vraiId) libelle = (await sb.from('activites_pro').select('activite').eq('id', vraiId).maybeSingle()).data?.activite || '';
+    else if (type === 'communion' && vraiId) libelle = (await sb.from('communions').select('nom').eq('id', vraiId).maybeSingle()).data?.nom || '';
   } catch (_) {}
   return { contexte_type: type, contexte_id: vraiId, contexte_libelle: libelle.slice(0, 160) || null };
 }
