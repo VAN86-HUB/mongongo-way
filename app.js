@@ -5217,8 +5217,8 @@ async function raccourciEnseignements(zone, fine = false) {
     const { data: der } = await sb.from('enseignements_audio').select('theme, date_qg, date_kinshasa, cree_le').eq('artiste_id', a.id).order('cree_le', { ascending: false }).limit(1);
     const e = der?.[0];
     if (!zone.isConnected) return;
-    if (fine) { // Accueil : une ligne fine, seulement pendant 38 h après la publication
-      if (!e || Date.now() - new Date(e.cree_le) > 38 * 36e5) return;
+    if (fine) { // Accueil : une ligne fine, seulement pendant 28 h après la publication
+      if (!e || Date.now() - new Date(e.cree_le) > 28 * 36e5) return;
       zone.innerHTML = `<a class="ligne-ens-accueil" href="#/enseignements/${a.id}"><span>🎓</span><span class="lea-texte"><b>Nouvel enseignement :</b> « ${esc(e.theme)} »</span><span class="lea-fleche">›</span></a>`;
       return;
     }
@@ -10523,7 +10523,7 @@ async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-a
         const { data: arts } = await sb.from('artistes').select('id').eq('enseignements', true).limit(1);
         const a = arts?.[0]; if (!a) return;
         const { data: der } = await sb.from('enseignements_audio').select('theme, cree_le').eq('artiste_id', a.id).order('cree_le', { ascending: false }).limit(1);
-        const e = der?.[0], nouveau = e && Date.now() - new Date(e.cree_le) < 38 * 36e5;
+        const e = der?.[0], nouveau = e && Date.now() - new Date(e.cree_le) < 28 * 36e5;
         ens = `<a class="puce-accueil ens ${nouveau ? 'nouveau' : ''}" href="#/enseignements/${a.id}" title="${e ? esc(e.theme) : ''}">🎓 Enseignement${nouveau ? '<small>NOUVEAU</small>' : ''}</a>`;
       } catch (_) {}
     })()]);
