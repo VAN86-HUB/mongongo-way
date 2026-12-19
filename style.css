@@ -1603,3 +1603,8 @@ details.outil-jauge summary { cursor: pointer; }
 
 .lire-bible-haut { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin-bottom: 12px; text-decoration: none; color: inherit; background: linear-gradient(135deg, #6a5acd, #4b3fa0); color: #fff; }
 .lire-bible-haut .doux { color: rgba(255,255,255,.8); } .lbh-ico { font-size: 28px; } .lbh-fleche { margin-left: auto; font-size: 22px; }
+
+.accueil-notif { text-align: center; } .an-cloche { font-size: 54px; animation: an-sonne 1.4s ease-in-out 2; }
+@keyframes an-sonne { 0%,100% { transform: rotate(0); } 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-6deg); } }
+.an-liste { text-align: left; margin: 0 auto 14px; padding: 0; list-style: none; max-width: 300px; } .an-liste li { padding: 5px 0; border-bottom: 1px solid var(--ligne); }
+.grand-bouton { font-size: 17px; padding: 14px; }

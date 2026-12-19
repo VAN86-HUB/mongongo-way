@@ -689,6 +689,7 @@ function vueConnexion() {
             return;
           }
           toast(`Bienvenue ${nom.split(' ')[0]} !`);
+          try { localStorage.setItem('mw-accueil-notif', '1'); } catch (_) {}   // 1re étape après l'inscription : activer les notifications
         } else {
           const { error } = await sb.auth.signInWithPassword({ email, password });
           if (error) throw error;
@@ -8438,6 +8439,27 @@ async function verifierNotifications(essai = 0, sansFenetre = false) {
     };
   } catch (_) {}
 }
+// Étape de bienvenue (juste après l'inscription) : un seul bouton, qui ouvre la demande d'Android
+function accueilNotifications() {
+  if (!etat.session || !notifPossibles() || Notification.permission !== 'default') { try { localStorage.removeItem('mw-accueil-notif'); } catch (_) {} return; }
+  if (!$('#modale').classList.contains('cache')) { setTimeout(accueilNotifications, 1500); return; }
+  const prenom = (etat.profil?.nom_complet || '').trim().split(/\s+/)[0] || '';
+  ouvrirModale(`<div class="accueil-notif"><div class="an-cloche">🔔</div>
+    <h2 style="margin:6px 0 4px">Bienvenue${prenom ? ' ' + esc(prenom) : ''} ! 🙏</h2>
+    <p style="margin:0 0 10px">Dernière étape : <b>activez les notifications</b> pour ne rien manquer, même quand MongongoWay est fermée.</p>
+    <ul class="an-liste"><li>📞 les <b>appels</b> des croyants</li><li>💬 vos <b>messages</b></li><li>📖 le <b>verset du jour</b> et vos rappels de lecture</li><li>🔴 les <b>directs</b> et les nouveautés</li></ul>
+    <button class="btn plein grand-bouton" id="an-activer">🔔 Activer les notifications</button>
+    <p class="doux petit" style="margin:8px 0 0">Le téléphone va vous demander l'autorisation : touchez <b>« Autoriser »</b>.</p>
+    <button class="lien-bouton petit" id="an-plus-tard" style="margin-top:6px">Plus tard</button></div>`);
+  $('#modale').classList.add('obligatoire');
+  const fin = () => { try { localStorage.removeItem('mw-accueil-notif'); } catch (_) {} $('#modale').classList.remove('obligatoire'); fermerModale(); };
+  $('#an-plus-tard').onclick = () => { fin(); try { localStorage.setItem('mw-notif-invite', new Date().toDateString()); } catch (_) {} bandeauNotifications(true, Notification.permission); };
+  $('#an-activer').onclick = async (e) => {
+    e.currentTarget.disabled = true; e.currentTarget.textContent = '⏳ Activation…';
+    try { await activerNotifications(); fin(); toast('🔔 Notifications activées : vous recevrez vos appels et messages.'); bandeauNotifications(false); }
+    catch (err) { fin(); erreur(err); verifierNotifications(0, true); }
+  };
+}
 async function testerNotification() {
   const { data, error } = await sb.functions.invoke('notifier-admin', { body: { test: true } });
   if (error) throw error;
@@ -9781,7 +9803,18 @@ sb.auth.onAuthStateChange((evenement, session) => {
       }
       await router();
       if (session) { try { ecouterAppelsEntrants(); } catch (e) { console.warn(e); } }
-      if (session && ouvertureFraiche) { ouvertureFraiche = false; setTimeout(() => verifierVersetDuJour(rappelEvenements), 1500); setTimeout(proposerDateNaissance, 6000); setTimeout(proposerLocalisation, 2500); setTimeout(verifierNotifications, 4000); }
+      if (session && ouvertureFraiche) {
+        ouvertureFraiche = false;
+        let nouveauMembre = false; try { nouveauMembre = localStorage.getItem('mw-accueil-notif') === '1'; } catch (_) {}
+        if (nouveauMembre && notifPossibles() && Notification.permission === 'default') {
+          // Nouveau membre : l'invitation aux notifications passe en premier, le reste vient après
+          setTimeout(() => accueilNotifications(), 700);
+          setTimeout(() => verifierVersetDuJour(rappelEvenements), 9000); setTimeout(proposerDateNaissance, 14000); setTimeout(proposerLocalisation, 11000);
+        } else {
+          try { localStorage.removeItem('mw-accueil-notif'); } catch (_) {}
+          setTimeout(() => verifierVersetDuJour(rappelEvenements), 1500); setTimeout(proposerDateNaissance, 6000); setTimeout(proposerLocalisation, 2500); setTimeout(verifierNotifications, 4000);
+        }
+      }
     }, 0);
   }
 });
