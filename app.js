@@ -1621,7 +1621,7 @@ async function vueCommunions(sous) {
     chargerHierarchie(),
     sb.from('communions').select('*, profils!hote_id(nom_complet, photo_path)').order('nom'),
     sb.rpc('compte_communions'),
-    sb.from('communion_membres').select('communion_id').eq('profil_id', uid),
+    sb.from('communion_membres').select('communion_id, statut').eq('profil_id', uid),
     gestion ? sb.from('demandes_coordination').select('id, communion_id, profils!profil_id(nom_complet)').eq('statut', 'en_attente') : Promise.resolve({ data: [] })]);
   if (error) throw error;
   const telsCoord = new Map((((await sb.rpc('telephones_coordonnateurs')).data) || []).map((x) => [x.communion_id, (x.telephone || '').replace(/[^\d+]/g, '')]));
@@ -1633,7 +1633,8 @@ async function vueCommunions(sous) {
     return `${t ? `<a class="${cl}" href="tel:${esc(t)}">📞 Appeler</a><a class="${cl} secondaire" href="https://wa.me/${t.replace(/\D/g, '')}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}<a class="${cl} secondaire" href="${ecrire}">✉️ Écrire</a>`;
   };
   const nb = new Map((comptes || []).map((x) => [x.communion_id, x.inscrits]));
-  const miennes = new Set((mesInscr || []).map((x) => x.communion_id));
+  const miennes = new Set((mesInscr || []).filter((x) => x.statut === 'approuve').map((x) => x.communion_id));
+  const enAttenteMoi = new Set((mesInscr || []).filter((x) => x.statut === 'en_attente').map((x) => x.communion_id));
   const toutes = (liste || []).map((c) => ({ ...c, ...cheminComm(h, c.rameau_id), inscrits: nb.get(c.id) || 0, inscrit: miennes.has(c.id) }));
   const validees = toutes.filter((c) => c.statut === 'validee');
   const enAttente = toutes.filter((c) => c.statut === 'en_attente' && gestion);
@@ -1683,7 +1684,7 @@ async function vueCommunions(sous) {
     $('#liste-comm').innerHTML = `<h3 style="margin:14px 0 8px">${l.length} communion${l.length > 1 ? 's' : ''}${comm.position ? ' · de la plus proche à la plus éloignée' : ''}</h3>` +
       (l.map((c) => `<a class="carte comm-carte ${c.inscrit ? 'inscrit' : ''}" href="#/communions/${c.id}">
         <span class="comm-pastille" style="background:${couleurSection(c.section?.id)}"></span>
-        <div style="flex:1;min-width:0"><b>${esc(c.nom)}</b>${c.inscrit ? ' <span class="pg-etat ok">✓ Ma communion</span>' : ''}
+        <div style="flex:1;min-width:0"><b>${esc(c.nom)}</b>${c.inscrit ? ' <span class="pg-etat ok">✓ Ma communion</span>' : enAttenteMoi.has(c.id) ? ' <span class="pg-etat retard">⏳ Inscription en attente</span>' : ''}
           <div class="doux petit">🗓 ${esc(quandComm(c))} · 📍 ${esc([c.quartier, c.commune].filter(Boolean).join(', ') || 'Kinshasa')}</div>
           <div class="doux petit">${esc([c.section?.nom, c.secteur?.nom, c.rameau?.nom].filter(Boolean).join(' › '))} · 👥 ${c.inscrits}</div></div>
         ${c.dist != null ? `<span class="comm-dist">${fmtKm(c.dist)}</span>` : '<span class="lea-fleche">›</span>'}</a>`).join('') || '<div class="vide"><span class="grand">🏠</span>Aucune communion ne correspond.<br><span class="petit">Vous coordonnez une communion ? Touchez « Je suis coordonnateur : créer ma communion ».</span></div>');
@@ -1751,11 +1752,12 @@ async function vueUneCommunion(id) {
   if (!c) { vue.innerHTML = '<div class="vide"><span class="grand">🏠</span>Communion introuvable.<br><a href="#/communions">← Toutes les communions</a></div>'; return; }
   const ch = cheminComm(h, c.rameau_id), hote = c.hote_id === uid;
   const [{ data: inscr }, { data: lieu }, { data: telCoord }] = await Promise.all([
-    sb.from('communion_membres').select('profil_id, inscrit_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).order('inscrit_le'),
+    sb.from('communion_membres').select('profil_id, inscrit_le, statut, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).order('inscrit_le'),
     sb.from('communions_lieux').select('*').eq('communion_id', id).maybeSingle(),
     sb.rpc('telephone_coordonnateur', { p_communion: id })]);
   const telC = (typeof telCoord === 'string' ? telCoord : '').replace(/[^\d+]/g, '');
-  const inscrits = inscr || [], moiInscrit = inscrits.some((x) => x.profil_id === uid);
+  const tousInscr = inscr || [], inscrits = tousInscr.filter((x) => x.statut === 'approuve'), attente = tousInscr.filter((x) => x.statut === 'en_attente');
+  const moiInscrit = inscrits.some((x) => x.profil_id === uid), moiAttente = attente.some((x) => x.profil_id === uid);
   const { data: demandes } = await sb.from('demandes_coordination').select('id, profil_id, message, statut, cree_le, profils!profil_id(nom_complet, photo_path)').eq('communion_id', id).eq('statut', 'en_attente').order('cree_le');
   const maDemande = (demandes || []).find((x) => x.profil_id === uid);
   const nbInscrits = (comptes || []).find((x) => x.communion_id === id)?.inscrits ?? inscrits.length;
@@ -1780,9 +1782,11 @@ async function vueUneCommunion(id) {
       ${lieu.adresse ? `<p style="margin:6px 0">${esc(lieu.adresse)}</p>` : ''}
       <div class="boutons"><a class="btn petit" href="https://www.google.com/maps/dir/?api=1&destination=${lieu.lat},${lieu.lng}" target="_blank" rel="noopener">🧭 Itinéraire</a>
       <a class="btn secondaire petit" href="https://www.openstreetmap.org/?mlat=${lieu.lat}&mlon=${lieu.lng}#map=18/${lieu.lat}/${lieu.lng}" target="_blank" rel="noopener">🗺 Voir le point</a></div></div>`
-      : c.statut === 'validee' && !hote ? '<p class="doux petit">🔒 L\'adresse exacte s\'affiche dès que vous êtes inscrit.</p>' : ''}
+      : c.statut === 'validee' && !hote ? '<p class="doux petit">🔒 L\'adresse exacte s\'affiche une fois votre inscription approuvée par le coordonnateur.</p>' : ''}
     <div class="boutons" style="margin:12px 0">
-      ${!hote && c.statut === 'validee' ? (moiInscrit ? '<button class="btn secondaire" id="comm-quitter">Se désinscrire</button>' : '<button class="btn" id="comm-rejoindre">✅ M\'inscrire à cette communion</button>') : ''}
+      ${!hote && c.statut === 'validee' ? (moiInscrit ? '<button class="btn secondaire" id="comm-quitter">Se désinscrire</button>'
+        : moiAttente ? '<button class="btn secondaire" id="comm-quitter">⏳ En attente du coordonnateur · annuler</button>'
+        : '<button class="btn" id="comm-rejoindre">✅ Demander à m\'inscrire</button>') : ''}
       ${hote || gestion ? `<a class="btn secondaire" href="#/communions/modifier-${c.id}">✏ Modifier</a>` : ''}
       ${!hote && c.statut === 'validee' ? (maDemande ? '<button class="btn secondaire" id="comm-annuler-demande">⏳ Demande de coordination envoyée · annuler</button>' : '<button class="btn secondaire" id="comm-coordonner">🙋 Devenir coordonnateur</button>') : ''}
       ${hote || gestion ? '<button class="btn danger" id="comm-suppr">🗑</button>' : ''}
@@ -1791,12 +1795,16 @@ async function vueUneCommunion(id) {
       <p class="doux petit" style="margin:4px 0 6px">Si vous acceptez, l'actuel coordonnateur (${esc(c.profils?.nom_complet || '')}) est remplacé et prévenu.</p>
       ${demandes.map((d) => `<div class="comm-membre">${avatar(d.profils?.nom_complet, d.profils?.photo_path, 'avatar petit-avatar', d.profil_id)}<div style="flex:1;min-width:0"><a href="#/membre/${d.profil_id}"><b>${esc(d.profils?.nom_complet || 'Membre')}</b></a>${d.message ? `<div class="doux petit">« ${esc(d.message)} »</div>` : ''}</div>
         <button class="btn petit" data-demande-ok="${d.id}">Accepter</button><button class="lien-bouton petit" data-demande-non="${d.id}">Refuser</button></div>`).join('')}</div>` : ''}
+    ${(hote || gestion) && attente.length ? `<div class="carte comm-attente"><b>🙋 Demandes d'inscription (${attente.length})</b>
+      <p class="doux petit" style="margin:4px 0 6px">Approuvez les croyants que vous accueillez : ils verront alors l'adresse exacte et la liste des inscrits.</p>
+      ${attente.map((x) => `<div class="comm-membre">${avatar(x.profils?.nom_complet, x.profils?.photo_path, 'avatar petit-avatar', x.profil_id)}<a href="#/membre/${x.profil_id}" style="flex:1">${esc(x.profils?.nom_complet || 'Membre')}</a>
+        <button class="btn petit" data-approuver="${x.profil_id}">Approuver</button><button class="lien-bouton petit" data-retirer-membre="${x.profil_id}" data-refus="1" style="color:var(--rouge)">Refuser</button></div>`).join('')}</div>` : ''}
     ${voitListe ? `<h3>👥 Inscrits (${inscrits.length})</h3>${inscrits.map((x) => `<div class="comm-membre">${avatar(x.profils?.nom_complet, x.profils?.photo_path, 'avatar petit-avatar', x.profil_id)}<a href="#/membre/${x.profil_id}" style="flex:1">${esc(x.profils?.nom_complet || 'Membre')}</a><span class="doux petit">${dateCourte(x.inscrit_le)}</span>${(hote || gestion) && x.profil_id !== uid ? `<button class="lien-bouton petit" data-retirer-membre="${x.profil_id}" style="color:var(--rouge)">Retirer</button>` : ''}</div>`).join('') || '<p class="doux">Personne pour le moment.</p>'}` : ''}`;
   $('#comm-rejoindre')?.addEventListener('click', async (e) => {
     e.currentTarget.disabled = true;
     const { error: er } = await sb.from('communion_membres').insert({ communion_id: id, profil_id: uid });
     if (er) { e.currentTarget.disabled = false; return erreur(er); }
-    toast('✅ Vous êtes inscrit : l\'adresse exacte est maintenant visible.'); vueUneCommunion(id);
+    toast('🙋 Demande envoyée : le coordonnateur doit l\'approuver. Vous serez prévenu.'); vueUneCommunion(id);
   });
   $('#comm-ecrire')?.addEventListener('click', () => {
     if (contactDirectPermis(c.hote_id)) location.hash = `#/messages/${c.hote_id}/communion/${c.id}`;
@@ -1825,12 +1833,18 @@ async function vueUneCommunion(id) {
     if (er) return erreur(er); toast(ok ? '✓ Nouveau coordonnateur nommé.' : 'Demande refusée.'); vueUneCommunion(id);
   });
   $('#comm-quitter')?.addEventListener('click', async () => {
-    if (!confirm('Vous désinscrire de cette communion ?')) return;
+    if (!confirm(moiAttente ? 'Annuler votre demande d\'inscription ?' : 'Vous désinscrire de cette communion ?')) return;
     const { error: er } = await sb.from('communion_membres').delete().eq('communion_id', id).eq('profil_id', uid);
     if (er) return erreur(er); toast('Désinscription faite.'); vueUneCommunion(id);
   });
+  vue.querySelectorAll('[data-approuver]').forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    const { error: er } = await sb.from('communion_membres').update({ statut: 'approuve' }).eq('communion_id', id).eq('profil_id', b.dataset.approuver);
+    if (er) { b.disabled = false; return erreur(er); }
+    toast('✓ Inscription approuvée : le croyant est prévenu.'); vueUneCommunion(id);
+  });
   vue.querySelectorAll('[data-retirer-membre]').forEach((b) => b.onclick = async () => {
-    if (!confirm('Retirer ce croyant de la communion ?')) return;
+    if (!confirm(b.dataset.refus ? 'Refuser cette demande d\'inscription ?' : 'Retirer ce croyant de la communion ?')) return;
     const { error: er } = await sb.from('communion_membres').delete().eq('communion_id', id).eq('profil_id', b.dataset.retirerMembre);
     if (er) return erreur(er); vueUneCommunion(id);
   });
