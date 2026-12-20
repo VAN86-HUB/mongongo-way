@@ -1551,6 +1551,9 @@ const JOURS_SEM = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'
 const LANGUES_COMM = ['lingala', 'français', 'lingala et français', 'kikongo', 'swahili', 'tshiluba', 'autre'];
 const COULEURS_SECTION = ['#e8b840', '#6a5acd', '#2e9e5b', '#d0393e', '#1e88c7', '#d9822b', '#b04fb0', '#4aa3a3'];
 const KINSHASA = [-4.3317, 15.3139];
+// Itinéraire vers la zone d'une communion (sans l'adresse précise) : on arrive dans le quartier, à quelques centaines de mètres
+const lienItineraireZone = (c) => c?.lat_zone != null ? `https://www.google.com/maps/dir/?api=1&destination=${c.lat_zone.toFixed(5)},${c.lng_zone.toFixed(5)}` : null;
+
 const comm = { position: null, carte: null };
 const quandComm = (c) => [c.jour != null ? JOURS_SEM[c.jour] : null, c.heure ? `${Number(c.heure.slice(0, 2))} h ${c.heure.slice(3, 5)}` : null].filter(Boolean).join(' à ') || 'Jour à préciser';
 function distanceKm(a, b) {
@@ -1680,7 +1683,7 @@ async function vueCommunions(sous) {
       <a href="#/communions/${proche.id}" style="color:inherit;text-decoration:none"><b class="comm-proche-nom">🏠 ${esc(proche.nom)}</b></a>
       <div class="doux petit">🗓 ${esc(quandComm(proche))} · 📍 ${esc([proche.quartier, proche.commune].filter(Boolean).join(', ') || 'Kinshasa')}</div>
       <div class="petit" style="margin-top:4px">👤 Coordonnateur : <b>${esc(proche.profils?.nom_complet || 'Membre')}</b>${telsCoord.get(proche.id) ? ` · ${esc(telsCoord.get(proche.id))}` : ''}</div>
-      <div class="boutons" style="margin-top:8px">${contactsComm(proche)}<a class="btn secondaire petit" href="#/communions/${proche.id}">Voir ›</a></div></div>` : '';
+      <div class="boutons" style="margin-top:8px">${contactsComm(proche)}${proche.exact ? `<a class="btn secondaire petit" href="https://www.google.com/maps/dir/?api=1&destination=${exacts.get(proche.id).join(',')}" target="_blank" rel="noopener">🧭 Itinéraire</a>` : lienItineraireZone(proche) ? `<a class="btn secondaire petit" href="${lienItineraireZone(proche)}" target="_blank" rel="noopener">🧭 Itinéraire (quartier)</a>` : ''}<a class="btn secondaire petit" href="#/communions/${proche.id}">Voir ›</a></div></div>` : '';
     $('#liste-comm').innerHTML = `<h3 style="margin:14px 0 8px">${l.length} communion${l.length > 1 ? 's' : ''}${comm.position ? ' · de la plus proche à la plus éloignée' : ''}</h3>` +
       (l.map((c) => `<a class="carte comm-carte ${c.inscrit ? 'inscrit' : ''}" href="#/communions/${c.id}">
         <span class="comm-pastille" style="background:${couleurSection(c.section?.id)}"></span>
@@ -1694,7 +1697,7 @@ async function vueCommunions(sous) {
     l.filter((c) => c.lat_zone != null).forEach((c) => {
       const col = couleurSection(c.section?.id); pts.push([c.lat_zone, c.lng_zone]);
       L.circle([c.lat_zone, c.lng_zone], { radius: 350, color: col, weight: 2, fillColor: col, fillOpacity: c.inscrit ? 0.45 : 0.25 }).addTo(couche)
-        .bindPopup(`<b>${esc(c.nom)}</b><br>${esc(quandComm(c))}<br>${esc([c.quartier, c.commune].filter(Boolean).join(', '))}${c.dist != null ? '<br>≈ ' + fmtKm(c.dist) : ''}<br>👤 ${esc(c.profils?.nom_complet || '')}${telsCoord.get(c.id) ? `<br><a href="tel:${esc(telsCoord.get(c.id))}">📞 ${esc(telsCoord.get(c.id))}</a> · <a href="https://wa.me/${telsCoord.get(c.id).replace(/\D/g, '')}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<br><a href="#/communions/${c.id}">Voir la communion ›</a>`);
+        .bindPopup(`<b>${esc(c.nom)}</b><br>${esc(quandComm(c))}<br>${esc([c.quartier, c.commune].filter(Boolean).join(', '))}${c.dist != null ? '<br>≈ ' + fmtKm(c.dist) : ''}<br>👤 ${esc(c.profils?.nom_complet || '')}${telsCoord.get(c.id) ? `<br><a href="tel:${esc(telsCoord.get(c.id))}">📞 ${esc(telsCoord.get(c.id))}</a> · <a href="https://wa.me/${telsCoord.get(c.id).replace(/\D/g, '')}" target="_blank" rel="noopener">WhatsApp</a>` : ''}${lienItineraireZone(c) ? `<br><a href="${lienItineraireZone(c)}" target="_blank" rel="noopener">🧭 Itinéraire vers le quartier</a>` : ''}<br><a href="#/communions/${c.id}">Voir la communion ›</a>`);
     });
     if (comm.position) { L.circleMarker(comm.position, { radius: 8, color: '#fff', weight: 3, fillColor: '#1e88c7', fillOpacity: 1 }).addTo(couche).bindPopup('Vous êtes ici'); pts.push(comm.position); }
     if (pts.length) comm.carte.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 15 }); else comm.carte.setView(KINSHASA, 11);
@@ -1782,7 +1785,9 @@ async function vueUneCommunion(id) {
       ${lieu.adresse ? `<p style="margin:6px 0">${esc(lieu.adresse)}</p>` : ''}
       <div class="boutons"><a class="btn petit" href="https://www.google.com/maps/dir/?api=1&destination=${lieu.lat},${lieu.lng}" target="_blank" rel="noopener">🧭 Itinéraire</a>
       <a class="btn secondaire petit" href="https://www.openstreetmap.org/?mlat=${lieu.lat}&mlon=${lieu.lng}#map=18/${lieu.lat}/${lieu.lng}" target="_blank" rel="noopener">🗺 Voir le point</a></div></div>`
-      : c.statut === 'validee' && !hote ? '<p class="doux petit">🔒 L\'adresse exacte s\'affiche une fois votre inscription approuvée par le coordonnateur.</p>' : ''}
+      : c.statut === 'validee' && !hote ? `<div class="carte comm-infos"><b>🧭 Se rendre dans le quartier</b>
+        <p class="doux petit" style="margin:4px 0 8px">L'itinéraire vous mène dans la zone de la communion (à quelques centaines de mètres de la maison). Sur place, appelez le coordonnateur pour être guidé. 🔒 L'adresse exacte s'affiche une fois votre inscription approuvée.</p>
+        ${lienItineraireZone(c) ? `<a class="btn petit" href="${lienItineraireZone(c)}" target="_blank" rel="noopener">🧭 Itinéraire vers le quartier</a>` : '<span class="doux petit">Zone pas encore placée sur la carte.</span>'}</div>` : ''}
     <div class="boutons" style="margin:12px 0">
       ${!hote && c.statut === 'validee' ? (moiInscrit ? '<button class="btn secondaire" id="comm-quitter">Se désinscrire</button>'
         : moiAttente ? '<button class="btn secondaire" id="comm-quitter">⏳ En attente du coordonnateur · annuler</button>'
