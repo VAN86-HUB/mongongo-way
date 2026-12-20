@@ -2433,12 +2433,13 @@ $('#lecteur-mode')?.addEventListener('click', (e) => {
   e.stopPropagation();
   if (!titreLibre(etat.enCours)) return toast(MODE_PLAY ? 'La lecture est aléatoire.' : 'La lecture est déjà aléatoire. Abonnez-vous pour choisir l\'ordre.');
   etat.aleatoire = !etat.aleatoire;
+  prochain = null;   // le titre suivant déjà préparé ne correspond plus au mode choisi
   try { localStorage.setItem('mw-aleatoire', etat.aleatoire ? '1' : '0'); } catch (_) {}
   majModeLecture();
   toast(etat.aleatoire ? '🔀 Lecture aléatoire activée' : '➜ Lecture dans l\'ordre');
 });
 
-async function jouer(t, depuisHistorique = false) {
+async function jouer(t, depuisHistorique = false, urlPrete = null) {
   if (!t?.audio_path && !t?.video_path) return toast('Fichier introuvable.', true);
   // Toujours dans le lecteur du bas, même pour une chanson qui a un clip (le son du clip) :
   // la chanson choisie remplace celle qui jouait. Le clip se regarde depuis la page du titre.
@@ -2451,7 +2452,8 @@ async function jouer(t, depuisHistorique = false) {
     afficherLecteur(t);
     $('#lecteur-bouton').textContent = '…';
     etat.chargementAudio = true;
-    try { audio.src = await urlAudio(t); await audio.play(); } finally { etat.chargementAudio = false; }
+    // Lien déjà préparé (chanson suivante) : on enchaîne tout de suite, sans attendre le réseau — indispensable écran éteint
+    try { audio.src = urlPrete || await urlAudio(t); await audio.play(); } finally { etat.chargementAudio = false; }
     if (!t.ensId) sb.rpc('compter_ecoute', { p_titre_id: t.id }).then(() => {});
     else sb.rpc('compter_ecoute_enseignement', { p_id: t.ensId }).then(() => {});   // enseignement : écoute comptée par personne
     if ('mediaSession' in navigator) {
@@ -2484,6 +2486,11 @@ function basculerLecture() {
 }
 async function suivant(sens) {
   if (sens < 0 && etat.historique.length) return jouer(etat.historique.pop(), true);
+  const t = await choisirSuivant(sens);
+  if (t) return jouer(t);
+}
+// Choix du titre suivant (sans le jouer) : liste choisie dans l'ordre / au hasard, ou catalogue au hasard
+async function choisirSuivant(sens) {
   if (titreLibre(etat.enCours)) {
     // Abonné (ou artiste gratuit) : la liste choisie (artiste, album…) dans l'ordre
     if (etat.aleatoire && sens > 0 && etat.file.length > 1) {
@@ -2491,16 +2498,44 @@ async function suivant(sens) {
       const deja = new Set([etat.enCours?.id, ...etat.historique.slice(-Math.floor(etat.file.length * 0.7)).map((x) => x.id)]);
       const reste = etat.file.filter((x) => !deja.has(x.id) && (x.audio_path || x.video_path));
       const choix = reste.length ? reste : etat.file.filter((x) => x.id !== etat.enCours?.id);
-      if (choix.length) return jouer(choix[Math.floor(Math.random() * choix.length)]);
+      if (choix.length) return choix[Math.floor(Math.random() * choix.length)];
     }
     const i = etat.file.findIndex((x) => x.id === etat.enCours?.id);
-    const t = etat.file[i + sens];
-    if (t) return jouer(t);
-    return;
+    return etat.file[i + sens] || null;
   }
   // Sans abonnement : lecture aléatoire dans tout le catalogue
   const cat = (await chargerCatalogue()).filter((x) => x.id !== etat.enCours?.id && (x.audio_path || x.video_path));
-  if (cat.length) jouer(cat[Math.floor(Math.random() * cat.length)]);
+  return cat.length ? cat[Math.floor(Math.random() * cat.length)] : null;
+}
+// Écran éteint, le téléphone endort l'application dès que le son s'arrête : on prépare donc la chanson suivante
+// (choix + lien d'écoute) pendant que la chanson actuelle joue, pour l'enchaîner à l'instant même où elle finit.
+let prochain = null, preparation = null;
+function preparerSuivant() {
+  const actuel = etat.enCours?.id;
+  if (!actuel) return null;
+  if (prochain && prochain.apres === actuel) return Promise.resolve(prochain);
+  if (preparation && preparation.apres === actuel) return preparation.promesse;
+  const promesse = (async () => {
+    try {
+      const t = await choisirSuivant(1);
+      if (!t || etat.enCours?.id !== actuel) return null;
+      const url = await urlAudio(t);
+      if (etat.enCours?.id !== actuel) return null;
+      return (prochain = { apres: actuel, t, url });
+    } catch (_) { return null; } finally { if (preparation?.apres === actuel) preparation = null; }
+  })();
+  preparation = { apres: actuel, promesse };
+  return promesse;
+}
+audio.addEventListener('timeupdate', () => {
+  if (audio.duration && audio.currentTime > 1 && !(prochain && prochain.apres === etat.enCours?.id)) preparerSuivant();
+});
+async function enchainer() {
+  const actuel = etat.enCours?.id;
+  const p = (prochain && prochain.apres === actuel) ? prochain : (preparation && preparation.apres === actuel ? await preparation.promesse : null);
+  prochain = null;
+  if (p && p.apres === etat.enCours?.id) return jouer(p.t, false, p.url);
+  if (etat.enCours?.id === actuel) suivant(1);
 }
 function rafraichirLignes() {
   $$('.ligne-titre').forEach((l) => {
@@ -2546,7 +2581,7 @@ function confierClipAuLecteur() {
   }
 }
 audio.addEventListener('pause', () => { $('#lecteur-bouton').textContent = '▶'; rafraichirLignes(); document.body.classList.remove('en-lecture'); });
-audio.addEventListener('ended', () => suivant(1));
+audio.addEventListener('ended', enchainer);
 audio.addEventListener('timeupdate', () => {
   if (audio.duration) $('#lecteur-barre').value = (audio.currentTime / audio.duration) * 100;
 });
