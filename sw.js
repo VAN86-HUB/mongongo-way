@@ -1,8 +1,8 @@
 // Service worker MongongoWay : l'app s'ouvre même avec une connexion faible.
-const VERSION = 'mongongo-v186';
+const VERSION = 'mongongo-v187';
 const COQUILLE = [
   './', './index.html', './style.css', './app.js', './manifest.json',
-  './icon-192.png', './icon-512.png', './fond.jpg', './chants.json'
+  './icon-192.png', './icon-512.png', './badge-96.png', './fond.jpg', './chants.json'
 ];
 
 self.addEventListener('install', (e) => {
@@ -60,7 +60,7 @@ self.addEventListener('push', (e) => {
     : Promise.resolve();
   e.waitUntil(avant.then(() => self.registration.showNotification(d.titre || 'MongongoWay', {
     body: d.corps || 'Une demande attend votre validation.',
-    icon: 'icon-192.png', badge: 'icon-192.png', tag: d.tag || 'mongongo', renotify: true,
+    icon: 'icon-192.png', badge: 'badge-96.png', tag: d.tag || 'mongongo', renotify: true,
     vibrate: d.tag === 'appel' ? [600, 300, 600, 300, 600, 300, 600] : [200, 100, 200], requireInteraction: d.tag === 'demandes-admin' || d.tag === 'direct' || d.tag === 'appel', data: { lien: d.lien || '#/admin' }
   })));
 });
