@@ -1055,7 +1055,7 @@ function iconeJaime(id, aime, plein = false) {
 // =========================================================
 // 🔥 FLAMMES : photo + texte ou courte vidéo (30 s), qui s'éteignent après 24 h
 // =========================================================
-const FLAMME_VIDEO_MAX = 30, FLAMME_PHOTO_MS = 6000;
+const FLAMME_VIDEO_MAX = 30, FLAMME_SEQUENCES = 5, FLAMME_PHOTO_MS = 6000;   // vidéo longue : jusqu'à 5 flammes de 30 s
 const urlFlamme = (c) => sb.storage.from('flammes').getPublicUrl(c).data.publicUrl;
 var flammes = { groupes: [], vues: new Set(), aimes: new Set(), ouvert: false, g: 0, i: 0, minuterie: null, pause: false, debut: 0, reste: 0, musique: false };
 async function chargerFlammes() {
@@ -1100,10 +1100,10 @@ async function bandeFlammes(zone) {
 function allumerFlamme() {
   let fichier = null, genre = null;
   ouvrirModale(`<h2 style="margin-top:0">🔥 Allumer une flamme</h2>
-    <p class="doux petit" style="margin-top:0">Une photo avec un texte, ou une courte vidéo de ${FLAMME_VIDEO_MAX} secondes au plus. Tous les croyants la voient pendant 24 h, puis elle s'éteint d'elle-même.</p>
+    <p class="doux petit" style="margin-top:0">Une photo avec un texte, ou une vidéo. Une vidéo longue est découpée en flammes de ${FLAMME_VIDEO_MAX} secondes (${FLAMME_SEQUENCES} au plus), qui se suivent. Tous les croyants la voient pendant 24 h, puis elle s'éteint d'elle-même.</p>
     <div class="boutons" style="margin-bottom:10px">
       <label class="btn secondaire">📷 Photo<input type="file" id="fl-photo" accept="image/*" hidden></label>
-      <label class="btn secondaire">🎬 Vidéo (${FLAMME_VIDEO_MAX} s)<input type="file" id="fl-video" accept="video/*" hidden></label>
+      <label class="btn secondaire">🎬 Vidéo<input type="file" id="fl-video" accept="video/*" hidden></label>
     </div>
     <div id="fl-apercu" class="fl-apercu"></div>
     <textarea id="fl-legende" maxlength="300" rows="3" placeholder="Votre texte (facultatif) : un verset, une pensée, un témoignage…"></textarea>
@@ -1125,20 +1125,26 @@ function allumerFlamme() {
     try { copie = f.size <= 150 * 1024 * 1024 ? new File([await f.arrayBuffer()], f.name || 'video.mp4', { type: f.type || 'video/mp4' }) : f; }
     catch (_) { $('#fl-apercu').innerHTML = ''; return toast('Impossible de lire cette vidéo. Choisissez-la de nouveau.', true); }
     const { d } = await dureeVideo(copie);
-    if (d > FLAMME_VIDEO_MAX + 1) { fichier = null; pret(); $('#fl-apercu').innerHTML = ''; return toast(`Vidéo trop longue : ${Math.round(d)} s. Une flamme vidéo fait ${FLAMME_VIDEO_MAX} secondes au plus.`, true); }
+    const longue = d > FLAMME_VIDEO_MAX + 1;
     fichier = copie; genre = 'video'; fichier.duree = d;
-    $('#fl-apercu').innerHTML = `<video src="${URL.createObjectURL(copie)}" muted playsinline autoplay loop></video><span class="doux petit">${Math.round(d || 0)} s · ${(copie.size / 1048576).toFixed(1).replace('.', ',')} Mo</span>`; pret();
+    $('#fl-apercu').innerHTML = `<video src="${URL.createObjectURL(copie)}" muted playsinline autoplay loop></video><span class="doux petit">${longue ? texteDecoupage(d) : `${Math.round(d || 0)} s · ${(copie.size / 1048576).toFixed(1).replace('.', ',')} Mo`}</span>`;
+    pret();
   };
   $('#fl-allumer').onclick = async (e) => {
     const b = e.currentTarget, uid = etat.session.user.id, legende = $('#fl-legende').value.trim() || null;
     b.disabled = true; b.textContent = 'Envoi…';
     let chemin = null;
     try {
+      if (genre === 'video' && fichier.duree > FLAMME_VIDEO_MAX + 1) {   // vidéo longue : plusieurs flammes qui se suivent
+        await allumerFlammesSequences(fichier, legende);
+        fermerModale(); bandeFlammes($('#zone-flammes'));
+        return;
+      }
       if (genre === 'video') {
         const duree = fichier.duree;
         chemin = await envoyerVideoPub(fichier, b, { seau: 'flammes', dureeMax: FLAMME_VIDEO_MAX });
         ouvrirModale('<p class="doux">🔥 Allumage de la flamme…</p>');
-        var ligne = { media_path: chemin, media_type: 'video', legende, duree_sec: Number.isFinite(duree) ? Math.min(31, Math.round(duree * 10) / 10) : null };
+        var ligne = { media_path: chemin, media_type: 'video', legende, duree_sec: Number.isFinite(duree) ? Math.min(FLAMME_VIDEO_MAX, Math.round(duree * 10) / 10) : null };
       } else {
         chemin = `${uid}/${Date.now()}.${fichier.type === 'image/png' ? 'png' : fichier.type === 'image/webp' ? 'webp' : 'jpg'}`;
         const { error: eu } = await sb.storage.from('flammes').upload(chemin, fichier, { contentType: fichier.type || 'image/jpeg' });
@@ -1156,6 +1162,56 @@ function allumerFlamme() {
       if ($('#fl-allumer')) { b.disabled = false; b.textContent = '🔥 Allumer'; }
     }
   };
+}
+function texteDecoupage(d) {
+  const n = Math.min(FLAMME_SEQUENCES, Math.ceil((d - 1) / FLAMME_VIDEO_MAX));
+  const garde = Math.min(d, FLAMME_VIDEO_MAX * FLAMME_SEQUENCES);
+  return `✂ Vidéo de ${duree(Math.round(d))} : elle sera découpée en <b>${n} flammes de ${FLAMME_VIDEO_MAX} s</b> qui se suivent (1/${n}, 2/${n}…).`
+    + (d > garde + 1 ? ` Au-delà de ${duree(garde)}, la suite n'est pas gardée.` : '');
+}
+// Vidéo longue : découpage en séquences de 30 s, envoi de chacune, puis une flamme par séquence (dans l'ordre)
+async function allumerFlammesSequences(fichier, legende) {
+  const infos = await dureeVideo(fichier);
+  let ecranAllume = null; try { ecranAllume = await navigator.wakeLock?.request('screen'); } catch (_) {}
+  const nPrevu = Math.min(FLAMME_SEQUENCES, Math.ceil((infos.d - 1) / FLAMME_VIDEO_MAX));
+  ouvrirModale(`<h3 style="margin-top:0">✂ Découpage en ${nPrevu} flammes…</h3>
+    <p class="doux petit">La vidéo est rejouée en silence pour être découpée en séquences de ${FLAMME_VIDEO_MAX} secondes : comptez ${duree(Math.round(Math.min(infos.d, FLAMME_VIDEO_MAX * FLAMME_SEQUENCES)))}. Gardez l'écran allumé et restez sur cette page.</p>
+    <div class="jauge" style="height:10px"><span id="jauge-video" style="width:0%"></span></div><p class="doux petit" id="txt-video" style="text-align:center">0 %</p>`);
+  const chemins = [], ids = [];
+  try {
+    let seqs;
+    try {
+      seqs = await decouperVideo(fichier, infos, (x) => { const j = $('#jauge-video'); if (j) j.style.width = Math.round(x * 100) + '%'; const t = $('#txt-video'); if (t) t.textContent = Math.round(x * 100) + ' %'; }, FLAMME_VIDEO_MAX, FLAMME_SEQUENCES);
+    } catch (e) {
+      // Téléphone incapable de découper : une seule flamme avec le début de la vidéo (la lecture s'arrête à 30 s)
+      if (!/ne sait pas/.test(e.message)) throw e;
+      const chemin = await envoyerVideoPub(fichier, null, { seau: 'flammes', dureeMax: FLAMME_VIDEO_MAX, couper: FLAMME_VIDEO_MAX });
+      chemins.push(chemin);
+      const { error } = await sb.from('flammes').insert({ media_path: chemin, media_type: 'video', legende, duree_sec: FLAMME_VIDEO_MAX });
+      if (error) throw error;
+      toast('🔥 Flamme allumée avec les 30 premières secondes (ce téléphone ne sait pas découper la vidéo).');
+      return;
+    }
+    if (!seqs.length) throw new Error('Le découpage de la vidéo a échoué. Réessayez.');
+    const n = seqs.length;
+    ouvrirModale(`<h3 style="margin-top:0">🔥 Envoi des ${n} flammes…</h3><p class="doux" id="fl-envoi">Préparation…</p>`);
+    const suivi = $('#fl-envoi');
+    for (let i = 0; i < n; i++) {
+      const q = seqs[i];
+      chemins.push(await televerserVideo(q.blob, q.type, q.ext, 'flammes', suivi, `Flamme ${i + 1}/${n} :`));
+    }
+    for (let i = 0; i < n; i++) {   // une par une : elles s'affichent dans l'ordre
+      const leg = n > 1 ? `${legende ? legende.slice(0, 290) + ' ' : ''}(${i + 1}/${n})` : legende;
+      const { data, error } = await sb.from('flammes').insert({ media_path: chemins[i], media_type: 'video', legende: leg, duree_sec: Math.round(seqs[i].duree * 10) / 10 }).select('id').single();
+      if (error) throw error;
+      ids.push(data.id);
+    }
+    toast(`🔥 ${n} flammes allumées pour 24 h : elles se suivent.`);
+  } catch (err) {
+    if (ids.length) await sb.from('flammes').delete().in('id', ids);
+    if (chemins.length) sb.storage.from('flammes').remove(chemins);
+    throw err;
+  } finally { try { ecranAllume?.release(); } catch (_) {} }
 }
 function ouvrirFlammes(g) {
   if (!flammes.groupes[g]) return;
@@ -1315,8 +1371,13 @@ function afficherFlamme() {
     if (!audio.paused) audio.pause();
     clearTimeout(flammes.minuterie);
     const barre = el.querySelector('.fp-barres span.actif i');
-    v.ontimeupdate = () => { if (barre && v.duration) { barre.style.transition = 'none'; barre.style.width = (v.currentTime / v.duration * 100) + '%'; } };
-    v.onended = () => flammeSuivante(1);
+    let passee = false;
+    v.ontimeupdate = () => {
+      const tot = Math.min(v.duration || FLAMME_VIDEO_MAX, FLAMME_VIDEO_MAX);
+      if (barre && tot) { barre.style.transition = 'none'; barre.style.width = Math.min(100, v.currentTime / tot * 100) + '%'; }
+      if (v.currentTime >= FLAMME_VIDEO_MAX && !passee) { passee = true; v.pause(); flammeSuivante(1); }   // jamais plus de ${FLAMME_VIDEO_MAX} s
+    };
+    v.onended = () => { if (!passee) { passee = true; flammeSuivante(1); } };
     v.onerror = () => lancerMinuterieFlamme(3000);
     v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
   } else {
@@ -10808,7 +10869,7 @@ function formatEnregistrement() {
   return choix.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || null;
 }
 // Réencode la vidéo en la rejouant en silence (durée réelle de la vidéo), en 720p au plus
-function reduireVideo(fichier, infos, progres) {
+function reduireVideo(fichier, infos, progres, couperA = 0) {
   return new Promise((ok, ko) => {
     const format = formatEnregistrement();
     if (!format) return ko(new Error('Ce téléphone ne sait pas réduire les vidéos. Choisissez une vidéo de moins de 20 Mo.'));
@@ -10833,13 +10894,17 @@ function reduireVideo(fichier, infos, progres) {
         rec = new MediaRecorder(flux, { mimeType: format, videoBitsPerSecond: 900000, audioBitsPerSecond: 96000 });
         rec.ondataavailable = (e) => { if (e.data?.size) morceaux.push(e.data); };
         rec.onstop = () => { const type = format.split(';')[0]; const blob = new Blob(morceaux, { type }); nettoyer(); ok({ blob, type, ext: type === 'video/mp4' ? 'mp4' : 'webm' }); };
+        const fin = couperA && infos.d > couperA ? couperA : (infos.d || 1);
+        let arrete = false;
+        const arreter = () => { if (arrete) return; arrete = true; progres(1); v.pause(); setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150); };
         const dessiner = () => {
-          if (fini) return;
+          if (fini || arrete) return;
           ctx.drawImage(v, 0, 0, L, H);
-          progres(Math.min(1, v.currentTime / (infos.d || 1)));
+          progres(Math.min(1, v.currentTime / fin));
+          if (couperA && v.currentTime >= couperA) return arreter();   // on ne garde que le début
           if (!v.ended) (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(dessiner) : requestAnimationFrame(dessiner));
         };
-        v.onended = () => { progres(1); setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150); };
+        v.onended = arreter;
         rec.start(1000);
         await v.play();
         dessiner();
@@ -10847,30 +10912,92 @@ function reduireVideo(fichier, infos, progres) {
     };
   });
 }
+// Découpe une vidéo en séquences de « duree » secondes (au plus « max » séquences), en une seule lecture silencieuse.
+// Renvoie [{ blob, type, ext, duree }] dans l'ordre.
+function decouperVideo(fichier, infos, progres, duree = 30, max = 5) {
+  return new Promise((ok, ko) => {
+    const format = formatEnregistrement();
+    if (!format) return ko(new Error('Ce téléphone ne sait pas découper les vidéos. Choisissez une vidéo de 30 secondes au plus.'));
+    const type = format.split(';')[0], ext = type === 'video/mp4' ? 'mp4' : 'webm';
+    const fin = Math.min(infos.d || 0, duree * max);
+    const echelle = Math.min(1, 1280 / Math.max(infos.l, infos.h), 720 / Math.min(infos.l, infos.h));
+    const L = Math.max(2, Math.round(infos.l * echelle / 2) * 2), H = Math.max(2, Math.round(infos.h * echelle / 2) * 2);
+    const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto';
+    const url = URL.createObjectURL(fichier); v.src = url;
+    const toile = document.createElement('canvas'); toile.width = L; toile.height = H;
+    const ctx = toile.getContext('2d');
+    let ac, flux, rec = null, k = 0, fini = false, arrete = false, enCours = 0;
+    const res = [];
+    const nettoyer = () => { fini = true; try { ac?.close(); } catch (_) {} URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); };
+    const terminer = () => { if (enCours > 0) return; nettoyer(); ok(res.filter(Boolean)); };
+    const demarrer = (i, t0) => {   // un enregistreur par séquence
+      const morceaux = [], r = new MediaRecorder(flux, { mimeType: format, videoBitsPerSecond: 900000, audioBitsPerSecond: 96000 });
+      r.ondataavailable = (e) => { if (e.data?.size) morceaux.push(e.data); };
+      r.onstop = () => { const b = new Blob(morceaux, { type }); if (b.size > 2000) res[i] = { blob: b, type, ext, duree: Math.min(duree, Math.max(1, v.currentTime - t0)) }; enCours--; if (arrete) terminer(); };
+      enCours++; r.start(1000); return r;
+    };
+    const arreter = () => { if (arrete) return; arrete = true; progres(1); v.pause(); setTimeout(() => { if (rec?.state !== 'inactive') rec.stop(); else terminer(); }, 150); };
+    v.onerror = () => { nettoyer(); ko(new Error('Vidéo illisible sur ce téléphone.')); };
+    v.oncanplay = async () => {
+      v.oncanplay = null;
+      try {
+        flux = toile.captureStream(30);
+        try {
+          ac = new (window.AudioContext || window.webkitAudioContext)();
+          const source = ac.createMediaElementSource(v), dest = ac.createMediaStreamDestination();
+          source.connect(dest); dest.stream.getAudioTracks().forEach((p) => flux.addTrack(p));
+        } catch (_) { /* vidéo sans son */ }
+        const dessiner = () => {
+          if (fini || arrete) return;
+          ctx.drawImage(v, 0, 0, L, H);
+          const t = v.currentTime;
+          progres(Math.min(1, t / (fin || 1)));
+          if (t >= fin - 0.05) return arreter();
+          if (t >= (k + 1) * duree) {                 // fin d'une séquence : on enchaîne sur la suivante
+            const ancien = rec; k++; rec = demarrer(k, t); ancien.stop();
+          }
+          if (!v.ended) (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(dessiner) : requestAnimationFrame(dessiner));
+        };
+        v.onended = arreter;
+        rec = demarrer(0, 0);
+        await v.play();
+        dessiner();
+      } catch (e) { nettoyer(); ko(e); }
+    };
+  });
+}
 // Prépare puis envoie la vidéo ; renvoie son chemin dans le stockage
-async function envoyerVideoPub(fichier, bouton, { seau = 'videos-pub', dureeMax = VIDEO_DUREE_MAX } = {}) {
+async function envoyerVideoPub(fichier, bouton, { seau = 'videos-pub', dureeMax = VIDEO_DUREE_MAX, couper = 0 } = {}) {
   if (!fichier) return null;
   if (fichier.size > 500 * 1024 * 1024) throw new Error('Vidéo trop lourde (500 Mo max. au départ).');
   const infos = await dureeVideo(fichier);
-  if (infos.d > dureeMax + 1) throw new Error(`Vidéo trop longue : ${Math.round(infos.d)} s. ${dureeMax < 60 ? `Une flamme vidéo fait ${dureeMax} secondes au plus.` : 'Les courtes vidéos font 3 minutes au plus.'}`);
+  const aCouper = couper && infos.d > couper + 1;   // flamme : seules les premières secondes sont gardées
+  if (!couper && infos.d > dureeMax + 1) throw new Error(`Vidéo trop longue : ${Math.round(infos.d)} s. ${dureeMax < 60 ? `Une flamme vidéo fait ${dureeMax} secondes au plus.` : 'Les courtes vidéos font 3 minutes au plus.'}`);
   let blob = fichier, type = fichier.type || 'video/mp4', ext = /webm/.test(type) ? 'webm' : 'mp4';
   const directe = fichier.size <= VIDEO_DIRECTE_MAX && /video\/(mp4|webm)/.test(type);
-  if (!directe) {
+  if (!directe || aCouper) {
     let ecranAllume = null; try { ecranAllume = await navigator.wakeLock?.request('screen'); } catch (_) {}
     ouvrirModale(`<h3 style="margin-top:0">🎬 Réduction de la vidéo…</h3>
-      <p class="doux petit">${(fichier.size / 1048576).toFixed(1).replace('.', ',')} Mo au départ. La vidéo est rejouée en silence pour être allégée : comptez sa durée (${Math.round(infos.d || 0)} s). Gardez l'écran allumé et restez sur cette page.</p>
+      <p class="doux petit">${aCouper ? `On garde les ${couper} premières secondes de la vidéo (${Math.round(infos.d || 0)} s au total) : comptez ${couper} s.` : `${(fichier.size / 1048576).toFixed(1).replace('.', ',')} Mo au départ. La vidéo est rejouée en silence pour être allégée : comptez sa durée (${Math.round(infos.d || 0)} s).`} Gardez l'écran allumé et restez sur cette page.</p>
       <div class="jauge" style="height:10px"><span id="jauge-video" style="width:0%"></span></div><p class="doux petit" id="txt-video" style="text-align:center">0 %</p>`);
     try {
-      const r = await reduireVideo(fichier, infos, (x) => { const j = $('#jauge-video'); if (j) j.style.width = Math.round(x * 100) + '%'; const t = $('#txt-video'); if (t) t.textContent = Math.round(x * 100) + ' %'; });
+      const r = await reduireVideo(fichier, infos, (x) => { const j = $('#jauge-video'); if (j) j.style.width = Math.round(x * 100) + '%'; const t = $('#txt-video'); if (t) t.textContent = Math.round(x * 100) + ' %'; }, aCouper ? couper : 0);
       ({ blob, type, ext } = r);
+    } catch (e) {
+      // Téléphone incapable de couper : une vidéo assez légère part entière, la lecture s'arrêtera à ${couper} s
+      if (!(aCouper && directe)) throw e;
     } finally { try { ecranAllume?.release(); } catch (_) {} fermerModale(); }
     if (blob.size > 50 * 1024 * 1024) throw new Error('Même réduite, la vidéo dépasse 50 Mo. Choisissez une vidéo plus courte.');
     toast(`Vidéo réduite : ${(blob.size / 1048576).toFixed(1).replace('.', ',')} Mo`);
   }
-  if (bouton) bouton.textContent = 'Envoi de la vidéo…';
-  const chemin = `${etat.session.user.id}/${Date.now()}.${ext}`;
+  return televerserVideo(blob, type, ext, seau, bouton);
+}
+// Envoie une vidéo déjà prête vers le stockage ; renvoie son chemin
+async function televerserVideo(blob, type, ext, seau, bouton, libelle = 'Envoi de la vidéo…') {
+  if (bouton) bouton.textContent = libelle;
+  const chemin = `${etat.session.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
   const taille = (blob.size / 1048576).toFixed(1).replace('.', ',');
-  const suivre = (x) => { if (bouton) bouton.textContent = `Envoi de la vidéo… ${Math.round(x * 100)} % (${taille} Mo)`; };
+  const suivre = (x) => { if (bouton) bouton.textContent = `${libelle} ${Math.round(x * 100)} % (${taille} Mo)`; };
   let { error } = await envoyerAvecProgres(seau, chemin, blob, type, suivre);
   if (error && /fetch|network|réseau/i.test(error.message)) {   // un nouvel essai automatique avant d'abandonner
     await new Promise((r) => setTimeout(r, 2000));
