@@ -1611,3 +1611,6 @@ details.outil-jauge summary { cursor: pointer; }
 
 .nb-versets.en-cours{color:var(--texte);white-space:nowrap}
 .nb-versets.en-cours b{color:var(--or);font-size:1.15em}
+
+.fl-debut{display:block;width:100%;margin-top:8px}
+.fl-debut input{width:100%;accent-color:var(--or)}

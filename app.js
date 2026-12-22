@@ -1127,7 +1127,19 @@ function allumerFlamme() {
     const { d } = await dureeVideo(copie);
     const longue = d > FLAMME_VIDEO_MAX + 1;
     fichier = copie; genre = 'video'; fichier.duree = d;
-    $('#fl-apercu').innerHTML = `<video src="${URL.createObjectURL(copie)}" muted playsinline autoplay loop></video><span class="doux petit">${longue ? texteDecoupage(d) : `${Math.round(d || 0)} s · ${(copie.size / 1048576).toFixed(1).replace('.', ',')} Mo`}</span>`;
+    $('#fl-apercu').innerHTML = `<video src="${URL.createObjectURL(copie)}" muted playsinline autoplay loop></video><span class="doux petit">${longue ? `<span id="fl-decoupe">${texteDecoupage(d)}</span>` : `${Math.round(d || 0)} s · ${(copie.size / 1048576).toFixed(1).replace('.', ',')} Mo`}</span>`;
+    if (longue) {   // le croyant choisit à partir d'où découper
+      fichier.debut = 0;
+      $('#fl-apercu').insertAdjacentHTML('beforeend', `<label class="petit fl-debut">▶ Début du découpage : <b id="fl-debut-val">0:00</b>
+        <input type="range" id="fl-debut" min="0" max="${Math.max(0, Math.floor(d - 1))}" step="1" value="0"></label>`);
+      const ap = $('#fl-apercu video');
+      $('#fl-debut').oninput = (ev) => {
+        const t = Number(ev.target.value); fichier.debut = t;
+        $('#fl-debut-val').textContent = duree(t);
+        $('#fl-decoupe').innerHTML = texteDecoupage(d, t);
+        try { ap.currentTime = t; ap.play().catch(() => {}); } catch (_) {}
+      };
+    }
     pret();
   };
   $('#fl-allumer').onclick = async (e) => {
@@ -1136,7 +1148,7 @@ function allumerFlamme() {
     let chemin = null;
     try {
       if (genre === 'video' && fichier.duree > FLAMME_VIDEO_MAX + 1) {   // vidéo longue : plusieurs flammes qui se suivent
-        await allumerFlammesSequences(fichier, legende);
+        await allumerFlammesSequences(fichier, legende, fichier.debut || 0);
         fermerModale(); bandeFlammes($('#zone-flammes'));
         return;
       }
@@ -1163,25 +1175,24 @@ function allumerFlamme() {
     }
   };
 }
-function texteDecoupage(d) {
-  const n = Math.min(FLAMME_SEQUENCES, Math.ceil((d - 1) / FLAMME_VIDEO_MAX));
-  const garde = Math.min(d, FLAMME_VIDEO_MAX * FLAMME_SEQUENCES);
-  return `✂ Vidéo de ${duree(Math.round(d))} : elle sera découpée en <b>${n} flammes de ${FLAMME_VIDEO_MAX} s</b> qui se suivent (1/${n}, 2/${n}…).`
-    + (d > garde + 1 ? ` Au-delà de ${duree(garde)}, la suite n'est pas gardée.` : '');
+function nbSequences(d, debut = 0) { return Math.max(1, Math.min(FLAMME_SEQUENCES, Math.ceil((d - debut - 1) / FLAMME_VIDEO_MAX))); }
+function texteDecoupage(d, debut = 0) {
+  const n = nbSequences(d, debut), fin = Math.min(d, debut + FLAMME_VIDEO_MAX * FLAMME_SEQUENCES);
+  return `✂ Vidéo de ${duree(Math.round(d))} : on garde de <b>${duree(Math.round(debut))}</b> à <b>${duree(Math.round(fin))}</b>, découpé en <b>${n} flamme${n > 1 ? 's' : ''}</b> de ${FLAMME_VIDEO_MAX} s qui se suivent.`;
 }
 // Vidéo longue : découpage en séquences de 30 s, envoi de chacune, puis une flamme par séquence (dans l'ordre)
-async function allumerFlammesSequences(fichier, legende) {
+async function allumerFlammesSequences(fichier, legende, debut = 0) {
   const infos = await dureeVideo(fichier);
   let ecranAllume = null; try { ecranAllume = await navigator.wakeLock?.request('screen'); } catch (_) {}
-  const nPrevu = Math.min(FLAMME_SEQUENCES, Math.ceil((infos.d - 1) / FLAMME_VIDEO_MAX));
+  const nPrevu = nbSequences(infos.d, debut);
   ouvrirModale(`<h3 style="margin-top:0">✂ Découpage en ${nPrevu} flammes…</h3>
-    <p class="doux petit">La vidéo est rejouée en silence pour être découpée en séquences de ${FLAMME_VIDEO_MAX} secondes : comptez ${duree(Math.round(Math.min(infos.d, FLAMME_VIDEO_MAX * FLAMME_SEQUENCES)))}. Gardez l'écran allumé et restez sur cette page.</p>
+    <p class="doux petit">La vidéo est rejouée en silence pour être découpée en séquences de ${FLAMME_VIDEO_MAX} secondes : comptez ${duree(Math.round(Math.min(infos.d - debut, FLAMME_VIDEO_MAX * FLAMME_SEQUENCES)))}. Gardez l'écran allumé et restez sur cette page.</p>
     <div class="jauge" style="height:10px"><span id="jauge-video" style="width:0%"></span></div><p class="doux petit" id="txt-video" style="text-align:center">0 %</p>`);
   const chemins = [], ids = [];
   try {
     let seqs;
     try {
-      seqs = await decouperVideo(fichier, infos, (x) => { const j = $('#jauge-video'); if (j) j.style.width = Math.round(x * 100) + '%'; const t = $('#txt-video'); if (t) t.textContent = Math.round(x * 100) + ' %'; }, FLAMME_VIDEO_MAX, FLAMME_SEQUENCES);
+      seqs = await decouperVideo(fichier, infos, (x) => { const j = $('#jauge-video'); if (j) j.style.width = Math.round(x * 100) + '%'; const t = $('#txt-video'); if (t) t.textContent = Math.round(x * 100) + ' %'; }, FLAMME_VIDEO_MAX, FLAMME_SEQUENCES, debut);
     } catch (e) {
       // Téléphone incapable de découper : une seule flamme avec le début de la vidéo (la lecture s'arrête à 30 s)
       if (!/ne sait pas/.test(e.message)) throw e;
@@ -10914,12 +10925,13 @@ function reduireVideo(fichier, infos, progres, couperA = 0) {
 }
 // Découpe une vidéo en séquences de « duree » secondes (au plus « max » séquences), en une seule lecture silencieuse.
 // Renvoie [{ blob, type, ext, duree }] dans l'ordre.
-function decouperVideo(fichier, infos, progres, duree = 30, max = 5) {
+function decouperVideo(fichier, infos, progres, duree = 30, max = 5, debut = 0) {
   return new Promise((ok, ko) => {
     const format = formatEnregistrement();
     if (!format) return ko(new Error('Ce téléphone ne sait pas découper les vidéos. Choisissez une vidéo de 30 secondes au plus.'));
     const type = format.split(';')[0], ext = type === 'video/mp4' ? 'mp4' : 'webm';
-    const fin = Math.min(infos.d || 0, duree * max);
+    debut = Math.max(0, Math.min(debut, (infos.d || 0) - 1));
+    const fin = Math.min(infos.d || 0, debut + duree * max);
     const echelle = Math.min(1, 1280 / Math.max(infos.l, infos.h), 720 / Math.min(infos.l, infos.h));
     const L = Math.max(2, Math.round(infos.l * echelle / 2) * 2), H = Math.max(2, Math.round(infos.h * echelle / 2) * 2);
     const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto';
@@ -10933,7 +10945,7 @@ function decouperVideo(fichier, infos, progres, duree = 30, max = 5) {
     const demarrer = (i, t0) => {   // un enregistreur par séquence
       const morceaux = [], r = new MediaRecorder(flux, { mimeType: format, videoBitsPerSecond: 900000, audioBitsPerSecond: 96000 });
       r.ondataavailable = (e) => { if (e.data?.size) morceaux.push(e.data); };
-      r.onstop = () => { const b = new Blob(morceaux, { type }); if (b.size > 2000) res[i] = { blob: b, type, ext, duree: Math.min(duree, Math.max(1, v.currentTime - t0)) }; enCours--; if (arrete) terminer(); };
+      r.onstop = () => { const b = new Blob(morceaux, { type }); if (b.size > 2000) res[i] = { blob: b, type, ext, duree: Math.min(duree, Math.max(1, Math.min(v.currentTime, fin) - t0)) }; enCours--; if (arrete) terminer(); };
       enCours++; r.start(1000); return r;
     };
     const arreter = () => { if (arrete) return; arrete = true; progres(1); v.pause(); setTimeout(() => { if (rec?.state !== 'inactive') rec.stop(); else terminer(); }, 150); };
@@ -10941,6 +10953,9 @@ function decouperVideo(fichier, infos, progres, duree = 30, max = 5) {
     v.oncanplay = async () => {
       v.oncanplay = null;
       try {
+        if (debut > 0) {   // on se place au début choisi avant d'enregistrer
+          await new Promise((r) => { v.onseeked = () => { v.onseeked = null; r(); }; v.currentTime = debut; });
+        }
         flux = toile.captureStream(30);
         try {
           ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -10951,15 +10966,15 @@ function decouperVideo(fichier, infos, progres, duree = 30, max = 5) {
           if (fini || arrete) return;
           ctx.drawImage(v, 0, 0, L, H);
           const t = v.currentTime;
-          progres(Math.min(1, t / (fin || 1)));
+          progres(Math.min(1, (t - debut) / ((fin - debut) || 1)));
           if (t >= fin - 0.05) return arreter();
-          if (t >= (k + 1) * duree) {                 // fin d'une séquence : on enchaîne sur la suivante
+          if (t >= debut + (k + 1) * duree) {                 // fin d'une séquence : on enchaîne sur la suivante
             const ancien = rec; k++; rec = demarrer(k, t); ancien.stop();
           }
           if (!v.ended) (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(dessiner) : requestAnimationFrame(dessiner));
         };
         v.onended = arreter;
-        rec = demarrer(0, 0);
+        rec = demarrer(0, debut);
         await v.play();
         dessiner();
       } catch (e) { nettoyer(); ko(e); }
