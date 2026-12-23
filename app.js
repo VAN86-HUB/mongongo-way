@@ -4327,7 +4327,15 @@ const COLONNES_ACTIVITE = [
   ['derniere_connexion', 'Dernière visite'], ['connexions', 'Connexions'], ['minutes', 'Temps'], ['chansons', '🎵 Chansons'],
   ['enseignements', '🎙 Enseign.'], ['publications', '📝 Publications'], ['commentaires', '💬 Comment.'], ['jaime', '♥ J\'aime'],
   ['messages', '✉ Messages'], ['appels', '📞 Appels'], ['lectures_bible', '📖 Bible'], ['plans_lus', '📅 Plans']];
-const activitesEtat = { jours: 7, tri: 'connexions', desc: true };
+const COLONNES_JOUR = [
+  ['heures', 'Heures'], ['minutes', 'Temps'], ['connexions', 'Connexions'], ['chansons', '🎵 Chansons'], ['enseignements', '🎙 Enseign.'],
+  ['publications', '📝 Publications'], ['flammes', '🔥 Flammes'], ['commentaires', '💬 Comment.'], ['jaime', '♥ J\'aime'],
+  ['messages', '✉ Messages'], ['appels', '📞 Appels'], ['lectures_bible', '📖 Bible'], ['plans_lus', '📅 Plans']];
+const activitesEtat = { jours: 7, tri: 'connexions', desc: true, jour: null };   // jour : 'AAAA-MM-JJ' quand on regarde un jour précis
+const jourKinshasa = (decalage = 0) => new Date(Date.now() + 3600e3 - decalage * 864e5).toISOString().slice(0, 10);
+const decalerJour = (j, n) => { const d = new Date(j + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const libelleJour = (j) => j === jourKinshasa() ? 'Aujourd\'hui' : j === jourKinshasa(1) ? 'Hier'
+  : new Date(j + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 function depuisLe(d) {
   if (!d) return '—';
   const min = Math.round((Date.now() - new Date(d)) / 60000);
@@ -4340,36 +4348,85 @@ function depuisLe(d) {
 const dureeTexte = (m) => (!m ? '—' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
 async function ongletActivitesAdmin(zone) {
   zone.innerHTML = '<div class="vide">Chargement des activités…</div>';
-  const { data, error } = await sb.rpc('activites_membres', { p_jours: activitesEtat.jours });
+  const unJour = !!activitesEtat.jour, COLS = unJour ? COLONNES_JOUR : COLONNES_ACTIVITE;
+  const { data, error } = unJour ? await sb.rpc('activites_du_jour', { p_jour: activitesEtat.jour }) : await sb.rpc('activites_membres', { p_jours: activitesEtat.jours });
   if (error) { zone.innerHTML = '<div class="vide">Impossible de charger les activités.</div>'; return erreur(error); }
   const lignes = (data || []).slice();
   const { tri, desc } = activitesEtat;
   lignes.sort((a, b) => {
     const x = tri === 'nom_complet' ? (a.nom_complet || '').localeCompare(b.nom_complet || '') : tri === 'derniere_connexion'
-      ? (new Date(a.derniere_connexion || 0) - new Date(b.derniere_connexion || 0)) : (Number(a[tri]) || 0) - (Number(b[tri]) || 0);
+      ? (new Date(a.derniere_connexion || 0) - new Date(b.derniere_connexion || 0)) : tri === 'heures'
+      ? (new Date(a.premiere || 0) - new Date(b.premiere || 0)) : (Number(a[tri]) || 0) - (Number(b[tri]) || 0);
     return desc ? -x : x;
   });
   const actifs = lignes.filter((l) => Number(l.connexions) > 0).length;
   const periodes = [[1, 'Aujourd\'hui'], [7, '7 jours'], [30, '30 jours'], [90, '3 mois']];
   const fleche = (c) => (c === tri ? (desc ? ' ▼' : ' ▲') : '');
-  const val = (l, c) => c === 'derniere_connexion' ? `${depuisLe(l.derniere_connexion)}${l.source ? ` <span class="doux petit">${l.source === 'play' ? '📱' : '🌐'}</span>` : ''}`
+  const val = (l, c) => c === 'heures' ? (l.premiere ? `${heureCourte(l.premiere)} → ${heureCourte(l.derniere)}${l.source ? ` <span class="doux petit">${l.source === 'play' ? '📱' : '🌐'}</span>` : ''}` : '<span class="doux">·</span>')
+    : c === 'derniere_connexion' ? `${depuisLe(l.derniere_connexion)}${l.source ? ` <span class="doux petit">${l.source === 'play' ? '📱' : '🌐'}</span>` : ''}`
     : c === 'minutes' ? dureeTexte(Number(l.minutes)) : (Number(l[c]) || '<span class="doux">·</span>');
   zone.innerHTML = `
-    <div class="boutons" style="margin:0 0 8px">${periodes.map(([j, t]) => `<button class="btn ${j === activitesEtat.jours ? '' : 'secondaire'} petit" data-periode="${j}">${t}</button>`).join('')}</div>
-    <p class="doux petit" style="margin:0 0 8px"><b>${actifs}</b> membre${actifs > 1 ? 's' : ''} actif${actifs > 1 ? 's' : ''} sur ${lignes.length} · période : ${periodes.find((p) => p[0] === activitesEtat.jours)[1].toLowerCase()} · vous n'apparaissez pas dans ce tableau. Touchez un titre de colonne pour trier, un nom pour ouvrir le profil.</p>
+    <div class="boutons" style="margin:0 0 8px">${periodes.map(([j, t]) => `<button class="btn ${!unJour && j === activitesEtat.jours ? '' : 'secondaire'} petit" data-periode="${j}">${t}</button>`).join('')}
+      <button class="btn ${unJour ? '' : 'secondaire'} petit" id="act-jour">📅 Jour par jour</button></div>
+    ${unJour ? `<div class="act-nav-jour"><button class="btn secondaire petit" id="act-prec">‹</button>
+      <label><b>${esc(libelleJour(activitesEtat.jour))}</b><input type="date" id="act-date" value="${activitesEtat.jour}" max="${jourKinshasa()}"></label>
+      <button class="btn secondaire petit" id="act-suiv" ${activitesEtat.jour >= jourKinshasa() ? 'disabled' : ''}>›</button></div>
+      <div class="freq-totaux act-totaux">
+        <div><b>${actifs}</b><span>membres venus</span></div>
+        <div><b>${dureeTexte(lignes.reduce((n, l) => n + Number(l.minutes || 0), 0))}</b><span>temps total</span></div>
+        <div><b>${actifs ? dureeTexte(Math.round(lignes.reduce((n, l) => n + Number(l.minutes || 0), 0) / actifs)) : '—'}</b><span>par personne</span></div>
+        <div><b>${lignes.filter((l) => l.source === 'play').length}</b><span>📱 par Play Store</span></div>
+      </div>` : ''}
+    <p class="doux petit" style="margin:0 0 8px"><b>${actifs}</b> membre${actifs > 1 ? 's' : ''} actif${actifs > 1 ? 's' : ''} sur ${lignes.length} · ${unJour ? '' : 'période : ' + periodes.find((p) => p[0] === activitesEtat.jours)[1].toLowerCase() + ' · '}vous n'apparaissez pas dans ce tableau. Touchez un titre de colonne pour trier, <b>un nom pour voir son activité jour par jour</b>.</p>
     <div class="tableau-activites"><table>
-      <thead><tr><th data-tri="nom_complet">Membre${fleche('nom_complet')}</th>${COLONNES_ACTIVITE.map(([c, t]) => `<th data-tri="${c}">${t}${fleche(c)}</th>`).join('')}</tr></thead>
+      <thead><tr><th data-tri="nom_complet">Membre${fleche('nom_complet')}</th>${COLS.map(([c, t]) => `<th data-tri="${c}">${t}${fleche(c)}</th>`).join('')}</tr></thead>
       <tbody>${lignes.map((l) => `<tr class="${Number(l.connexions) ? '' : 'inactif'}">
-        <th><a href="#/membre/${l.profil_id}">${avatar(l.nom_complet, l.photo_path)}<span><b>${esc(l.nom_complet || 'Membre')}</b>${l.ville ? `<small>${esc(l.ville)}</small>` : ''}</span></a></th>
-        ${COLONNES_ACTIVITE.map(([c]) => `<td>${val(l, c)}</td>`).join('')}</tr>`).join('')}</tbody>
+        <th><a href="#/membre/${l.profil_id}" data-journal="${l.profil_id}">${avatar(l.nom_complet, l.photo_path)}<span><b>${esc(l.nom_complet || 'Membre')}</b>${l.ville ? `<small>${esc(l.ville)}</small>` : ''}</span></a></th>
+        ${COLS.map(([c]) => `<td>${val(l, c)}</td>`).join('')}</tr>`).join('')}</tbody>
     </table></div>
     <p class="doux petit" style="margin-top:8px">Messages : seulement le nombre envoyé, jamais leur contenu. Chansons et enseignements : nombre de titres différents écoutés sur la période.</p>`;
-  $$('[data-periode]', zone).forEach((b) => b.onclick = () => { activitesEtat.jours = Number(b.dataset.periode); ongletActivitesAdmin(zone); });
+  $$('[data-periode]', zone).forEach((b) => b.onclick = () => { activitesEtat.jours = Number(b.dataset.periode); activitesEtat.jour = null; if (activitesEtat.tri === 'heures' || activitesEtat.tri === 'flammes') activitesEtat.tri = 'connexions'; ongletActivitesAdmin(zone); });
+  const allerJour = (j) => { activitesEtat.jour = j > jourKinshasa() ? jourKinshasa() : j; if (activitesEtat.tri === 'derniere_connexion') activitesEtat.tri = 'minutes'; ongletActivitesAdmin(zone); };
+  $('#act-jour', zone).onclick = () => allerJour(activitesEtat.jour || jourKinshasa());
+  $('#act-prec', zone)?.addEventListener('click', () => allerJour(decalerJour(activitesEtat.jour, -1)));
+  $('#act-suiv', zone)?.addEventListener('click', () => allerJour(decalerJour(activitesEtat.jour, 1)));
+  $('#act-date', zone)?.addEventListener('change', (e) => e.target.value && allerJour(e.target.value));
+  $$('[data-journal]', zone).forEach((a) => a.onclick = (e) => { e.preventDefault(); const l = lignes.find((x) => x.profil_id === a.dataset.journal); journalMembre(l.profil_id, l.nom_complet, l.photo_path); });
   $$('th[data-tri]', zone).forEach((th) => th.onclick = () => {
     if (activitesEtat.tri === th.dataset.tri) activitesEtat.desc = !activitesEtat.desc;
     else { activitesEtat.tri = th.dataset.tri; activitesEtat.desc = th.dataset.tri !== 'nom_complet'; }
     ongletActivitesAdmin(zone);
   });
+}
+
+// Activité d'un membre jour par jour (temps passé, heures, ce qu'il a fait)
+async function journalMembre(id, nom, photo, jours = 14) {
+  ouvrirModale('<p class="doux">Chargement…</p>');
+  const { data, error } = await sb.rpc('activites_membre_jours', { p_profil: id, p_jours: jours });
+  if (error) { fermerModale(); return erreur(error); }
+  const l = data || [], venus = l.filter((x) => Number(x.connexions) > 0);
+  const total = l.reduce((n, x) => n + Number(x.minutes || 0), 0);
+  const faits = (x) => [['chansons', '🎵', 'chanson'], ['enseignements', '🎙', 'enseignement'], ['publications', '📝', 'publication'], ['flammes', '🔥', 'flamme'],
+    ['commentaires', '💬', 'commentaire'], ['jaime', '♥', 'j\'aime'], ['messages', '✉', 'message'], ['appels', '📞', 'appel'], ['lectures_bible', '📖', 'lecture biblique'], ['plans_lus', '📅', 'jour de plan']]
+    .filter(([c]) => Number(x[c]) > 0).map(([c, i, t]) => `<span class="act-puce">${i} ${x[c]} ${t}${Number(x[c]) > 1 && !t.endsWith('s') && t !== 'j\'aime' ? 's' : ''}</span>`).join('');
+  ouvrirModale(`
+    <div style="display:flex;align-items:center;gap:10px">${avatar(nom, photo)}<div><h2 style="margin:0">${esc(nom || 'Membre')}</h2><a class="petit" href="#/membre/${id}">Voir le profil ›</a></div></div>
+    <div class="freq-totaux act-totaux" style="margin-top:10px">
+      <div><b>${venus.length}/${l.length}</b><span>jours venus</span></div>
+      <div><b>${dureeTexte(total)}</b><span>temps total</span></div>
+      <div><b>${venus.length ? dureeTexte(Math.round(total / venus.length)) : '—'}</b><span>par jour venu</span></div>
+    </div>
+    <div class="liste-nominative act-journal">${l.map((x) => `
+      <div class="act-jour ${Number(x.connexions) ? '' : 'absent'}">
+        <div class="act-jour-tete"><b>${esc(libelleJour(x.jour))}</b>${Number(x.connexions)
+          ? `<span>${heureCourte(x.premiere)} → ${heureCourte(x.derniere)} · <b>${dureeTexte(Number(x.minutes)) === '—' ? '< 1 min' : dureeTexte(Number(x.minutes))}</b> · ${x.connexions} connexion${x.connexions > 1 ? 's' : ''}${x.source ? ` ${x.source === 'play' ? '📱' : '🌐'}` : ''}</span>`
+          : '<span class="doux">pas venu</span>'}</div>
+        ${faits(x) ? `<div class="act-puces">${faits(x)}</div>` : ''}
+      </div>`).join('')}</div>
+    <p class="doux petit">📱 Play Store · 🌐 site web. Messages : seulement le nombre, jamais le contenu.</p>
+    ${jours < 30 ? '<button class="btn secondaire plein" id="jm-plus">Voir 30 jours</button>' : ''}
+    <button class="btn secondaire plein" style="margin-top:8px" data-fermer>Fermer</button>`);
+  $('#jm-plus')?.addEventListener('click', () => journalMembre(id, nom, photo, 30));
 }
 
 // ---------- Administration : partenaires ----------
