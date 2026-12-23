@@ -306,6 +306,13 @@ async function majPresences(racine = document, forcer = false) {
   });
 }
 setInterval(() => { if (document.visibilityState === 'visible') majPresences(document, true); }, 60000);
+// Heure courte d'une bulle : « 19:14 », « hier 17:58 », « 20/12 17:58 »
+function heureBulle(d) {
+  const j = new Date(d), h = j.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  if (j.toDateString() === new Date().toDateString()) return h;
+  if (j.toDateString() === new Date(Date.now() - 864e5).toDateString()) return `hier ${h}`;
+  return `${j.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${h}`;
+}
 let minuteriePresence = null;
 function signalerPresence() {
   if (!etat.session || document.visibilityState !== 'visible') return;
@@ -6799,8 +6806,10 @@ async function vueConversation(autre) {
       ${m.contexte_type ? lienContexte(m) : ''}
       ${m.reponse_a ? `<div class="citation dans-bulle" data-aller="${m.reponse_a}">${resume(messages.find((x) => x.id === m.reponse_a))}</div>` : ''}
       ${m.audio_path ? `<div class="bulle-audio" data-vocal data-duree="${m.audio_duree || 0}"><button type="button" class="va-jouer" aria-label="Écouter">▶</button><div class="va-milieu"><div class="va-barre"><div class="va-plein"></div><span class="va-point"></span></div><div class="va-infos"><span>🎤 Message vocal</span><span class="va-temps">${m.audio_duree ? duree(m.audio_duree) : '0:00'}</span></div></div><audio preload="none" src="${esc(liensAudio[m.audio_path] || '')}"></audio></div>` : ''}
-      ${m.contenu?.trim() ? `<div class="bulle-texte">${texteRiche(m.contenu)}</div>` : ''}
-      <div class="bulle-heure">${m.modifie_le ? '<span class="modifie">modifié</span> · ' : ''}${momentPrecis(m.cree_le)}${m.expediteur_id === uid ? (m.lu_le ? ' · Lu' : ' · Envoyé') : ''}</div>
+      ${(() => {   // affichage compact : heure courte glissée à droite, au bout du texte
+        const h = `<span class="bulle-heure" title="${esc(momentPrecis(m.cree_le))}">${m.modifie_le ? '<span class="modifie">modifié</span> · ' : ''}${heureBulle(m.cree_le)}${m.expediteur_id === uid ? (m.lu_le ? ' · Lu' : ' · Envoyé') : ''}</span>`;
+        return m.contenu?.trim() ? `<div class="bulle-texte">${texteRiche(m.contenu)}${h}</div>` : `<div class="bulle-heure-seule">${h}</div>`;
+      })()}
       ${zoneReac('message', m.id)}
     </div>`;
   let signatureReac = '';
@@ -6846,7 +6855,8 @@ async function vueConversation(autre) {
   minuterieConversation = setInterval(() => { if (document.visibilityState === 'visible' && $('#fil-messages')) charger(false); }, 8000);
 
   const ta = $('#msg-texte');
-  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 200) + 'px'; });
+  // zone de saisie compacte : elle grandit jusqu'à 4 lignes, puis défile
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 104) + 'px'; });
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(min-width: 900px)').matches) { e.preventDefault(); $('#form-msg').requestSubmit(); } });
   // ---------- Origine du message (annonce, candidature, artiste…) ----------
   let contexte = await lireContexteMessage();
