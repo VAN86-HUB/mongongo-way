@@ -288,6 +288,24 @@ function momentPrecis(d) {
   if (memeJour(j, new Date(Date.now() - 864e5))) return `hier à ${heure}`;
   return `le ${dateCourte(d)} à ${heure}`;
 }
+// 🟢 Présence en ligne entre priorités réciproques (chacun peut la cacher dans son profil)
+let presencesPrio = { le: 0, carte: new Map() };
+async function majPresences(racine = document, forcer = false) {
+  const zones = $$('[data-presence]', racine);
+  if (!zones.length || !etat.session) return;
+  if (forcer || Date.now() - presencesPrio.le > 30000) {
+    const { data } = await sb.rpc('presence_priorites');
+    presencesPrio = { le: Date.now(), carte: new Map((data || []).map((x) => [x.profil_id, x.vu_le])) };
+  }
+  zones.forEach((z) => {
+    const id = z.dataset.presence;
+    if (!presencesPrio.carte.has(id)) { z.innerHTML = ''; return; }
+    const vu = presencesPrio.carte.get(id), mini = z.classList.contains('presence-mini');
+    z.innerHTML = estEnLigne(vu) ? (mini ? '<span class="point-vert" title="En ligne">●</span>' : '<span class="en-ligne">● En ligne</span>')
+      : mini ? '' : vu ? `<span class="doux">vu ${depuisLe(vu)}</span>` : '';
+  });
+}
+setInterval(() => { if (document.visibilityState === 'visible') majPresences(document, true); }, 60000);
 let minuteriePresence = null;
 function signalerPresence() {
   if (!etat.session || document.visibilityState !== 'visible') return;
@@ -6658,11 +6676,12 @@ async function vueMessages(autre) {
       <a class="ligne-titre conv ${c.non_lus ? 'non-lu' : ''}" href="#/messages/${c.autre_id}">
         ${avatar(c.nom_complet, c.photo_path)}
         <div class="lt-infos">
-          <div class="lt-titre">${esc(c.nom_complet || 'Membre')}</div>
+          <div class="lt-titre">${esc(c.nom_complet || 'Membre')} <span class="presence-mini" data-presence="${c.autre_id}"></span></div>
           <div class="lt-artiste">${c.dernier_de_moi ? 'Vous : ' : ''}${esc(c.dernier_contenu)}</div>
         </div>
         <div class="conv-droite"><span class="doux petit">${momentMessage(c.dernier_le)}</span>${c.non_lus ? `<span class="pastille">${c.non_lus}</span>` : ''}</div>
       </a>`).join('') || '<div class="vide"><span class="grand">✉</span>Aucun message pour le moment.<br>Recherchez un membre ci-dessus, ou touchez le nom d\'une personne dans le Fil pour lui écrire.</div>'}</div>`;
+  majPresences(vue);
 
   let t = null;
   $('#cherche-dest').oninput = (e) => {
@@ -6727,7 +6746,7 @@ async function vueConversation(autre) {
   vue.innerHTML = `
     <div class="conv-entete">
       <a href="#/messages" class="lien-bouton" style="font-size:22px" title="Retour">‹</a>
-      <a href="#/membre/${p.id}" class="conv-qui">${avatar(p.nom_complet, p.photo_path)}<b>${esc(p.nom_complet || 'Membre')}</b></a>
+      <a href="#/membre/${p.id}" class="conv-qui">${avatar(p.nom_complet, p.photo_path)}<span class="conv-nom"><b>${esc(p.nom_complet || 'Membre')}</b><small data-presence="${p.id}"></small></span></a>
       ${versPage ? '' : `<button class="lien-bouton conv-appel" id="btn-appel-audio" title="Appel audio" aria-label="Appel audio">📞</button>
       <button class="lien-bouton conv-appel" id="btn-appel-video" title="Appel vidéo" aria-label="Appel vidéo">🎥</button>`}
       <button class="lien-bouton conv-suppr" id="btn-suppr-conv" title="Supprimer la conversation" aria-label="Supprimer la conversation">🗑</button>
@@ -6751,6 +6770,7 @@ async function vueConversation(autre) {
     <div class="progression cache" id="prog-msg"><div></div></div>
     ${versPage ? `<div class="carte page-pas-direct"><p style="margin:0 0 8px">${badgePage(pagesSpeciales.get(autre))} <b>${esc(p.nom_complet || 'Cette page')}</b> est une page ${NOM_PAGE[pagesSpeciales.get(autre)]} : pas de message direct ni d'appel. Laissez-lui un message sur sa page ; sa réponse arrivera ici.</p><button class="btn plein" id="ecrire-page">✉️ Laisser un message à ${esc(p.nom_complet || 'la page')}</button></div>` : ''}
     <p class="doux petit" style="text-align:center;margin-top:6px">🔒 Conversation privée : visible seulement par vous deux.</p>`;
+  majPresences(vue);
   if (versPage) {
     $('#form-msg').classList.add('cache');
     $('#ecrire-page').onclick = () => laisserMessagePage(autre, p.nom_complet, () => vueConversation(autre));
@@ -8413,7 +8433,7 @@ async function vueMembre(id) {
   vue.innerHTML = `
     <div class="profil-tete membre-tete ${genrePage ? 'tete-page ' + genrePage : ''}">
       <button class="photo-membre" id="photo-membre" ${urlPhoto ? '' : 'disabled'} title="${urlPhoto ? 'Afficher en grand' : ''}"><span class="avec-badge-page grand">${avatar(p.nom_complet, p.photo_path, 'avatar')}${badgePage(genrePage)}</span></button>
-      <div style="min-width:0"><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
+      <div style="min-width:0"><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>${moi ? '' : `<div class="petit" data-presence="${p.id}"></div>`}
         <div class="doux">${genrePage ? `<span class="etiquette-page ${genrePage}">${genrePage === 'artiste' ? '★ Page Artiste' : '👑 Dirigeant'}</span>` : p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div>
         ${pro?.titre ? `<div class="doux petit">💼 ${esc(pro.titre)}</div>` : ''}
         ${estAdmin() || moi ? `<div class="petit" title="Visible seulement par ${moi && !estAdmin() ? 'vous et ' : ''}l'administration">📍 ${lieuMembre ? esc(lieuMembre.ville + ', ' + lieuMembre.pays) : '<span class="doux">pays et ville non renseignés</span>'} <span class="doux">· 🔒 ${moi && !estAdmin() ? 'visible par vous et l\'administration' : 'administration seulement'}</span></div>` : ''}
@@ -8439,8 +8459,9 @@ async function vueMembre(id) {
     </div>
     ${moi ? `<div class="carte" id="mes-priorites">
       <h3 style="margin-top:0">⭐ Mes priorités <span class="doux petit">(${mesChoix.length})</span></h3>
+      <label class="interrupteur-ligne"><input type="checkbox" id="presence-visible" checked> <span>🟢 <b>Montrer ma présence en ligne</b> à mes priorités réciproques<br><span class="doux petit">Si vous la cachez, vous ne voyez pas non plus la leur.</span></span></label>
       <p class="doux petit" style="margin-top:0">${genrePage ? 'Votre page est prioritaire pour tous les membres. Vous, vous choisissez vos priorités parmi les membres (non artistes) : leurs actualités des dernières 48 h passent en tête de votre fil.' : 'Leurs actualités reçoivent une avance dans votre fil, qui reste mélangé pour varier la lecture.'} Les anniversaires ne sont partagés qu'entre priorités réciproques.</p>
-      ${mesChoix.map((l) => `<div class="ligne-priorite" data-cible="${l.cible_id}">${avatar(l.choisi?.nom_complet, l.choisi?.photo_path, undefined, l.cible_id)}<a href="#/membre/${l.cible_id}" style="flex:1;min-width:0"><b>${esc(l.choisi?.nom_complet || 'Membre')}</b>${choisiPar.some((c) => c.profil_id === l.cible_id) ? '<div class="doux petit">⭐ Réciproque</div>' : ''}</a><button class="btn secondaire petit" data-retirer-priorite>Retirer</button></div>`).join('') || '<p class="doux petit">Aucune priorité. Ouvrez le profil d\'un membre et touchez « ☆ Ma priorité ».</p>'}
+      ${mesChoix.map((l) => `<div class="ligne-priorite" data-cible="${l.cible_id}">${avatar(l.choisi?.nom_complet, l.choisi?.photo_path, undefined, l.cible_id)}<a href="#/membre/${l.cible_id}" style="flex:1;min-width:0"><b>${esc(l.choisi?.nom_complet || 'Membre')}</b>${choisiPar.some((c) => c.profil_id === l.cible_id) ? `<div class="doux petit">⭐ Réciproque · <span data-presence="${l.cible_id}"></span></div>` : ''}</a><button class="btn secondaire petit" data-retirer-priorite>Retirer</button></div>`).join('') || '<p class="doux petit">Aucune priorité. Ouvrez le profil d\'un membre et touchez « ☆ Ma priorité ».</p>'}
       ${choisiPar.length ? `<h3>Ils vous ont choisi(e) <span class="doux petit">(${choisiPar.length})</span></h3>
       ${choisiPar.map((l) => `<div class="ligne-priorite" data-cible="${l.profil_id}">${avatar(l.choisit?.nom_complet, l.choisit?.photo_path, undefined, l.profil_id)}<a href="#/membre/${l.profil_id}" style="flex:1;min-width:0"><b>${esc(l.choisit?.nom_complet || 'Membre')}</b></a>${choisisParMoi.has(l.profil_id) ? '<span class="badge publie">⭐ Réciproque</span>' : pagesSpeciales.has(l.profil_id) ? '' : '<button class="btn petit" data-choisir-aussi>Choisir aussi</button>'}</div>`).join('')}` : ''}
     </div>` : ''}
@@ -8469,6 +8490,17 @@ async function vueMembre(id) {
     toast(jeLaiChoisi ? 'Retiré(e) de vos priorités.' : `⭐ ${p.nom_complet || 'Ce membre'} est dans vos priorités : il (elle) en est informé(e).`);
     recharger();
   });
+  majPresences(vue);
+  if ($('#presence-visible')) {
+    sb.from('presence_reglages').select('visible').eq('profil_id', uid).maybeSingle().then(({ data }) => { if (data && $('#presence-visible')) $('#presence-visible').checked = data.visible; });
+    $('#presence-visible').onchange = async (e) => {
+      const visible = e.target.checked;
+      const { error } = await sb.from('presence_reglages').upsert({ profil_id: uid, visible, modifie_le: new Date().toISOString() });
+      if (error) { e.target.checked = !visible; return erreur(error); }
+      toast(visible ? '🟢 Vos priorités réciproques voient quand vous êtes en ligne.' : 'Présence cachée : personne ne voit quand vous êtes en ligne.');
+      majPresences(vue, true);
+    };
+  }
   $('#mes-priorites')?.addEventListener('click', async (e) => {
     const ligne = e.target.closest('[data-cible]'); if (!ligne) return;
     const cible = ligne.dataset.cible;
