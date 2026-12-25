@@ -313,6 +313,11 @@ function heureBulle(d) {
   if (j.toDateString() === new Date(Date.now() - 864e5).toDateString()) return `hier ${h}`;
   return `${j.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${h}`;
 }
+// Clic sur une notification du téléphone alors que l'application est déjà ouverte : aller droit à la page visée
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  const l = e.data?.type === 'aller' && typeof e.data.lien === 'string' ? e.data.lien : null;
+  if (l && l.startsWith('#/')) { if (location.hash === l) router(); else location.hash = l; }
+});
 let minuteriePresence = null;
 function signalerPresence() {
   if (!etat.session || document.visibilityState !== 'visible') return;
@@ -7743,11 +7748,12 @@ async function postuler(a) {
   if (!a) return;
   const uid = etat.session.user.id;
   const quoi = a.categorie === 'appel_offres' ? 'répondre à cet appel d\'offres' : 'postuler à cette offre d\'emploi';
-  const { data: pp } = await sb.from('profils_pro').select('profil_id').eq('profil_id', uid).maybeSingle();
-  if (!pp) {
-    ouvrirModale(`<h2 style="margin-top:0">📄 Créez d'abord votre dossier</h2>
-      <p>Pour ${quoi}, vous envoyez votre dossier professionnel : CV, expériences, compétences et photos. Vous n'en avez pas encore.</p>
-      <a class="btn plein" href="#/pro" data-fermer>Créer mon dossier</a>
+  const { data: pp } = await sb.from('profils_pro').select('profil_id, titre, resume, cv_path').eq('profil_id', uid).maybeSingle();
+  const rempli = pp && pp.titre?.trim() && (pp.resume?.trim() || pp.cv_path);   // métier + présentation ou CV joint
+  if (!rempli) {
+    ouvrirModale(`<h2 style="margin-top:0">📄 ${pp ? 'Complétez d\'abord votre dossier' : 'Créez d\'abord votre dossier'}</h2>
+      <p>Pour ${quoi}, vous envoyez votre dossier professionnel. Il doit indiquer au moins <b>votre métier</b> et <b>une présentation</b> (ou un <b>CV joint</b>).${pp ? ' Votre dossier n\'est pas encore assez rempli.' : ' Vous n\'en avez pas encore.'}</p>
+      <a class="btn plein" href="#/pro" data-fermer>${pp ? 'Compléter mon dossier' : 'Créer mon dossier'}</a>
       <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Plus tard</button>`);
     return;
   }

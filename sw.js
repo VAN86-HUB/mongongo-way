@@ -1,5 +1,5 @@
 // Service worker MongongoWay : l'app s'ouvre même avec une connexion faible.
-const VERSION = 'mongongo-v194';
+const VERSION = 'mongongo-v195';
 const COQUILLE = [
   './', './index.html', './style.css', './app.js', './manifest.json',
   './icon-192.png', './icon-512.png', './badge-96.png', './fond.jpg', './chants.json'
@@ -69,7 +69,11 @@ self.addEventListener('notificationclick', (e) => {
   const cible = new URL('./' + (e.notification.data && e.notification.data.lien || '#/admin'), self.registration.scope).href;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((fen) => {
     const f = fen.find((c) => c.url.startsWith(self.registration.scope));
-    if (f) return f.focus().then(() => f.navigate ? f.navigate(cible) : null).catch(() => self.clients.openWindow(cible));
+    // Application déjà ouverte : on lui demande d'aller directement à la bonne page (offre, message…)
+    if (f) {
+      try { f.postMessage({ type: 'aller', lien: (e.notification.data && e.notification.data.lien) || '#/notifications' }); } catch (_) {}
+      return f.focus().catch(() => (f.navigate ? f.navigate(cible) : self.clients.openWindow(cible)));
+    }
     return self.clients.openWindow(cible);
   }));
 });
