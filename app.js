@@ -10367,11 +10367,12 @@ async function lancerAccomp() {
   } catch (_) { /* musique facultative */ }
 }
 // Pendant l'écoute : versets qui restent à lire sur cette page (ex. « 71 / 82 versets restants »)
-function majCompteVersets(reste = null, total = null) {
+function majCompteVersets(reste = null, total = null, livreChap = '') {
   document.querySelectorAll('.nb-versets').forEach((s) => {
     if (s.dataset.texte == null) s.dataset.texte = s.textContent;
     if (reste == null) { s.textContent = s.dataset.texte; s.classList.remove('en-cours'); return; }
-    s.innerHTML = `<b>${reste}</b> / ${total} versets restants`; s.classList.add('en-cours');
+    // livre et chapitre en cours, puis versets restants
+    s.innerHTML = `${livreChap ? `<span class="nb-livre">📖 ${esc(livreChap)}</span>` : ''}<span><b>${reste}</b> / ${total} versets restants</span>`; s.classList.add('en-cours');
   });
 }
 function arreterLectureVocale() {
@@ -10505,7 +10506,7 @@ function ecouterVersets(enchaine = false, debut = 0) {
     if (!el) { effacerMarque(); return arreterLectureVocale(); }   // tout est lu : plus rien à reprendre
     if (!el.isConnected) return arreterLectureVocale();
     sauverMarque();
-    majCompteVersets(els.length - lectureVocale.i, els.length);
+    { const [l, c] = (el.dataset.v || '').split('-').map(Number); majCompteVersets(els.length - lectureVocale.i, els.length, l ? `${nomLivre(l)} ${c}` : ''); }
     el.classList.add('lu-voix'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const u = new SpeechSynthesisUtterance(el.textContent.replace(/^\s*\d+\s*/, ''));
     const cv = choisirVoix(bible.trad);   // relu à chaque verset : le changement de voix s'applique tout de suite

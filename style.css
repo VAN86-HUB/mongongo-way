@@ -1648,3 +1648,6 @@ details.outil-jauge summary { cursor: pointer; }
 .form-msg { gap: 6px; margin-top: 8px; }
 .form-msg textarea#msg-texte, .form-msg textarea#msg-texte:focus { font-size: 15px; line-height: 1.35; min-height: 40px; max-height: 104px; padding: 9px 14px; border-radius: 20px; overflow-y: auto; }
 .form-msg .bouton-rond, .form-msg .btn { width: 40px; height: 40px; font-size: 16px; }
+
+.nb-versets.en-cours { display: inline-flex; flex-direction: column; line-height: 1.25; }
+.nb-versets .nb-livre { font-weight: 700; color: var(--or-fonce, var(--or)); }
