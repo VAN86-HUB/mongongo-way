@@ -577,12 +577,19 @@ const garde = { ignorer: false, quitter: false, hashAvant: location.hash, demand
   const fermerDemande = () => { if (garde.demande) { garde.demande = false; fermerModale(); } };
   const rester = () => { fermerDemande(); };
   const quitter = () => {
-    // Une page ne peut pas fermer l'application elle-même : on revient au tout début de l'historique,
-    // et le prochain « retour » du téléphone ferme MongongoWay.
     garde.quitter = true; garde.demande = false;
+    fermerModale();
     try { window.close(); } catch (_) {}
-    const pas = Math.max(1, history.length - 1);
-    try { history.go(-pas); } catch (_) {}
+    // Sur Android : on renvoie tout de suite à l'écran d'accueil du téléphone (MongongoWay se ferme d'un coup).
+    if (/Android/i.test(navigator.userAgent)) {
+      try { location.href = 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.HOME;launchFlags=0x10000000;end'; } catch (_) {}
+    }
+    // Si le téléphone n'a pas obéi : on revient au tout début de l'historique, un dernier « retour » ferme l'application.
+    setTimeout(() => {
+      if (document.visibilityState === 'hidden') return;
+      const pas = Math.max(1, history.length - 1);
+      try { history.go(-pas); } catch (_) {}
+    }, 700);
     setTimeout(() => {
       if (document.visibilityState === 'hidden') return;
       ouvrirModale(`<div class="quitter-app"><div class="quitter-icone retour-anime">◁</div>
@@ -590,7 +597,7 @@ const garde = { ignorer: false, quitter: false, hashAvant: location.hash, demand
         <p class="doux petit" style="margin:0 0 16px">Appuyez sur le bouton ou le geste <b>retour</b> du téléphone : MongongoWay se fermera.</p>
         <button class="btn secondaire plein" id="btn-rester2">Rester dans l'application</button></div>`);
       $('#btn-rester2').onclick = () => { garde.quitter = false; fermerModale(); empiler('#/accueil'); garde.hashAvant = '#/accueil'; router(); };
-    }, 400);
+    }, 1200);
   };
   const demanderSortie = () => {
     if (garde.demande) return;
@@ -614,7 +621,7 @@ const garde = { ignorer: false, quitter: false, hashAvant: location.hash, demand
     }
     ouvrirModale(`
       <div class="quitter-app">
-        <div class="quitter-icone">⏻</div>
+        <div class="quitter-icone">👋</div>
         <h2 style="margin:6px 0 4px">Quitter MongongoWay ?</h2>
         <p class="doux petit" style="margin:0 0 16px">Touchez « Quitter » pour fermer l'application.</p>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -626,6 +633,12 @@ const garde = { ignorer: false, quitter: false, hashAvant: location.hash, demand
     $('#btn-quitter').onclick = quitter;
     $('#modale').addEventListener('click', function fond(ev) { if (ev.target.id === 'modale') { this.removeEventListener('click', fond); rester(); } });
   };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !garde.quitter) return;
+    garde.quitter = false; fermerModale();
+    empiler('#/accueil'); garde.hashAvant = '#/accueil';
+    if (!estAccueil(location.hash)) location.hash = '#/accueil'; else router();
+  });
   window.addEventListener('popstate', (e) => {
     if (garde.quitter) return;                              // on sort : laisser faire le téléphone
     if (typeof lecteurVideos !== 'undefined' && lecteurVideos?.ouvert) return;   // le lecteur vidéo se ferme seul
