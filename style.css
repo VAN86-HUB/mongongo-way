@@ -1675,3 +1675,13 @@ details.outil-jauge summary { cursor: pointer; }
 .ann-public { display: grid; gap: 6px; margin-top: 4px; }
 .ann-public label { display: flex; gap: 8px; align-items: center; font-weight: 500; }
 .ann-coordo { display: inline-block; font-size: .78em; font-weight: 700; padding: 2px 9px; border-radius: 10px; background: #141022; color: #e8b04b; margin-bottom: 6px; }
+
+/* 🔖 Versets marqués */
+.verset.marque { border-left: 3px solid var(--or); padding-left: 8px; }
+.verset.marque::after { content: ' 🔖'; font-size: .8em; }
+.marquer-lecture { background: none; border: 1px solid var(--or); border-radius: 10px; padding: 0 6px; font-size: .95em; line-height: 1.5; margin-left: 4px; opacity: .55; cursor: pointer; }
+.marquer-lecture.actif { opacity: 1; background: rgba(232,176,75,.25); }
+.verset-marque p { margin: 0 0 8px; line-height: 1.55; }
+.vm-pied { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vm-actions { margin-left: auto; display: flex; gap: 10px; }
+.vm-lien { margin-top: 8px; }

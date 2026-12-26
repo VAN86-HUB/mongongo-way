@@ -10554,12 +10554,12 @@ async function lancerAccomp() {
   } catch (_) { /* musique facultative */ }
 }
 // Pendant l'écoute : versets qui restent à lire sur cette page (ex. « 71 / 82 versets restants »)
-function majCompteVersets(reste = null, total = null, livreChap = '') {
+function majCompteVersets(reste = null, total = null, livreChap = '', cle = '') {
   document.querySelectorAll('.nb-versets').forEach((s) => {
     if (s.dataset.texte == null) s.dataset.texte = s.textContent;
     if (reste == null) { s.textContent = s.dataset.texte; s.classList.remove('en-cours'); return; }
     // livre et chapitre en cours, puis versets restants
-    s.innerHTML = `${livreChap ? `<span class="nb-livre">📖 ${esc(livreChap)}</span>` : ''}<span><b>${reste}</b> / ${total} versets restants</span>`; s.classList.add('en-cours');
+    s.innerHTML = `${livreChap ? `<span class="nb-livre">📖 ${esc(livreChap)}${cle ? ` <button type="button" class="marquer-lecture ${versetsMarques.ids.has(cle) ? 'actif' : ''}" data-marquer="${cle}" title="Marquer ce verset">🔖</button>` : ''}</span>` : ''}<span><b>${reste}</b> / ${total} versets restants</span>`; s.classList.add('en-cours');
   });
 }
 function arreterLectureVocale() {
@@ -10693,7 +10693,7 @@ function ecouterVersets(enchaine = false, debut = 0) {
     if (!el) { effacerMarque(); return arreterLectureVocale(); }   // tout est lu : plus rien à reprendre
     if (!el.isConnected) return arreterLectureVocale();
     sauverMarque();
-    { const [l, c] = (el.dataset.v || '').split('-').map(Number); majCompteVersets(els.length - lectureVocale.i, els.length, l ? `${nomLivre(l)} ${c}` : ''); }
+    { const [l, c, vv] = (el.dataset.v || '').split('-').map(Number); majCompteVersets(els.length - lectureVocale.i, els.length, l ? `${nomLivre(l)} ${c}:${vv}` : '', el.dataset.v); }
     el.classList.add('lu-voix'); el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     const u = new SpeechSynthesisUtterance(el.textContent.replace(/^\s*\d+\s*/, ''));
     const cv = choisirVoix(bible.trad);   // relu à chaque verset : le changement de voix s'applique tout de suite
@@ -10745,6 +10745,7 @@ async function vueBible(sous) {
   if (sous === 'jour') return vueBibleJour(reste[1] || dateKin());
   if (sous === 'programme') return vueBibleProgramme();
   if (sous === 'suivi') return vueBibleSuivi(reste[1]);
+  if (sous === 'marques') return vueVersetsMarques();
   if (sous === 'plan') return reste[1] ? (reste[2] ? vueBiblePlanJour(reste[1], +reste[2]) : vueBiblePlan(reste[1])) : vueBible();
   const auj = dateKin();
   const [p, lectures, medRes] = await Promise.all([programmeDuJour(auj), mesLecturesBible(), sb.from('bible_meditations').select('*').eq('date_jour', auj).maybeSingle()]);
@@ -10755,6 +10756,7 @@ async function vueBible(sous) {
   vue.innerHTML = `
     <div class="tete-bible"><h1>📖 Bible</h1>${choixTraduction()}</div>
     ${bandeauMarque()}
+    <a class="carte lire-bible-haut vm-lien" href="#/bible/marques"><span class="lbh-ico">🔖</span><span><b>Versets marqués</b><br><span class="doux petit">Les versets que vous avez gardés</span></span></a>
     <a class="carte lire-bible-haut" href="#/bible/lire"><span class="lbh-ico">📚</span><span><b>Lire la Bible</b><br><span class="doux petit">Genèse → Apocalypse, chapitre par chapitre</span></span><span class="lbh-fleche">›</span></a>
     <section class="carte verset-jour">
       <div class="doux petit">VERSET DU JOUR · ${esc(dateLongue(auj))}</div>
@@ -11763,6 +11765,89 @@ async function imageVerset(texte, ref) {
   return await new Promise((ok, ko) => c.toBlob((b) => b ? ok(b) : ko(new Error('Image impossible')), 'image/jpeg', 0.92));
 }
 
+// ---------- 🔖 Versets marqués ----------
+const versetsMarques = { ids: new Set(), charge: false };
+async function chargerVersetsMarques(forcer = false) {
+  if (!etat.session || (versetsMarques.charge && !forcer)) return versetsMarques.ids;
+  const { data } = await sb.from('versets_marques').select('livre, chapitre, verset');
+  versetsMarques.ids = new Set((data || []).map((x) => `${x.livre}-${x.chapitre}-${x.verset}`)); versetsMarques.charge = true;
+  return versetsMarques.ids;
+}
+function appliquerMarques(racine = document) {
+  $$('.verset[data-v]', racine).forEach((v) => v.classList.toggle('marque', versetsMarques.ids.has(v.dataset.v)));
+  $$('[data-marquer]', racine).forEach((b) => b.classList.toggle('actif', versetsMarques.ids.has(b.dataset.marquer)));
+}
+// Marquer / retirer la marque d'un verset (clé « livre-chapitre-verset »)
+async function basculerMarque(cle, texte = null) {
+  const [livre, chapitre, verset] = cle.split('-').map(Number);
+  const ref = `${nomLivre(livre)} ${chapitre}:${verset}`;
+  if (versetsMarques.ids.has(cle)) {
+    const { error } = await sb.from('versets_marques').delete().eq('livre', livre).eq('chapitre', chapitre).eq('verset', verset);
+    if (error) return erreur(error);
+    versetsMarques.ids.delete(cle); toast(`Marque retirée : ${ref}`);
+  } else {
+    if (!texte) texte = document.querySelector(`.verset[data-v="${cle}"]`)?.textContent.replace(/^\s*\d+\s*/, '').trim() || '';
+    const { error } = await sb.from('versets_marques').insert({ livre, chapitre, verset, texte: texte.slice(0, 2000), trad: bible.trad });
+    if (error && error.code !== '23505') return erreur(error);
+    versetsMarques.ids.add(cle); toast(`🔖 ${ref} marqué. Retrouvez-le dans Bible → Versets marqués.`);
+  }
+  appliquerMarques();
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-marquer]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation(); basculerMarque(b.dataset.marquer);
+}, true);
+// Les versets affichés reçoivent leur marque dès qu'ils apparaissent
+new MutationObserver(() => { if (vue.querySelector('.verset[data-v]')) chargerVersetsMarques().then(() => appliquerMarques(vue)); })
+  .observe(vue, { childList: true });
+async function vueVersetsMarques() {
+  chargement();
+  const { data, error } = await sb.from('versets_marques').select('*').order('cree_le', { ascending: false });
+  if (error) throw error;
+  const l = data || [];
+  versetsMarques.ids = new Set(l.map((x) => `${x.livre}-${x.chapitre}-${x.verset}`)); versetsMarques.charge = true;
+  const parLivre = [...new Set(l.map((x) => x.livre))].sort((a, b) => a - b);
+  let ordre = 'date';
+  const dessiner = () => {
+    const liste = ordre === 'date' ? l : [...l].sort((a, b) => a.livre - b.livre || a.chapitre - b.chapitre || a.verset - b.verset);
+    vue.innerHTML = `
+      <a href="#/bible" class="retour">‹ Bible</a>
+      <h1 style="margin-bottom:4px">🔖 Versets marqués</h1>
+      <p class="doux petit" style="margin-top:0">${l.length} verset${l.length > 1 ? 's' : ''} · touchez 🔖 pendant l'écoute, ou touchez un verset puis « Marquer ».</p>
+      ${l.length ? `<div class="boutons" style="margin:8px 0"><button class="btn petit ${ordre === 'date' ? '' : 'secondaire'}" data-ordre="date">Les plus récents</button><button class="btn petit ${ordre === 'bible' ? '' : 'secondaire'}" data-ordre="bible">Ordre de la Bible</button></div>
+        ${ordre === 'bible' ? `<p class="doux petit">${parLivre.map((n) => esc(nomLivre(n))).join(' · ')}</p>` : ''}` : ''}
+      ${liste.length ? liste.map((x) => `
+        <div class="carte verset-marque">
+          <p>« ${esc(x.texte)} »</p>
+          <div class="vm-pied"><a href="#/bible/lire/${x.livre}/${x.chapitre}" data-aller-verset="${x.livre}-${x.chapitre}-${x.verset}"><b>${esc(nomLivre(x.livre))} ${x.chapitre}:${x.verset}</b></a>
+            <span class="doux petit">${esc(NOM_TRAD[x.trad] || '')} · ${momentPrecis(x.cree_le)}</span>
+            <span class="vm-actions"><button class="lien-bouton" data-partager-vm="${x.livre}-${x.chapitre}-${x.verset}" title="Partager">📤</button><button class="lien-bouton" data-retirer-vm="${x.livre}-${x.chapitre}-${x.verset}" title="Retirer la marque">✕</button></span></div>
+        </div>`).join('') : '<div class="vide">Aucun verset marqué pour le moment.<br>Pendant la lecture à voix haute, touchez 🔖 à côté de la référence ; ou touchez un verset puis « 🔖 Marquer ce verset ».</div>'}`;
+    $$('[data-ordre]').forEach((b) => b.onclick = () => { ordre = b.dataset.ordre; dessiner(); });
+    $$('[data-retirer-vm]').forEach((b) => b.onclick = async () => {
+      const k = b.dataset.retirerVm; await basculerMarque(k);
+      const i = l.findIndex((x) => `${x.livre}-${x.chapitre}-${x.verset}` === k); if (i >= 0) l.splice(i, 1); dessiner();
+    });
+    $$('[data-partager-vm]').forEach((b) => b.onclick = async () => {
+      const x = l.find((y) => `${y.livre}-${y.chapitre}-${y.verset}` === b.dataset.partagerVm);
+      const ref = `${nomLivre(x.livre)} ${x.chapitre}:${x.verset}`, msg = `« ${x.texte} »\n— ${ref}\n\n📖 Lu sur MongongoWay : ${URL_APPLI}#/bible/lire/${x.livre}/${x.chapitre}`;
+      if (navigator.share) { try { await navigator.share({ title: ref, text: msg }); } catch (_) {} }
+      else { try { await navigator.clipboard.writeText(msg); toast('✓ Verset copié.'); } catch (_) {} }
+    });
+    $$('[data-aller-verset]').forEach((a) => a.onclick = () => { try { sessionStorage.setItem('mw-verset-cible', a.dataset.allerVerset); } catch (_) {} });
+  };
+  dessiner();
+}
+// En arrivant sur un chapitre depuis « Versets marqués » : on centre le verset
+new MutationObserver(() => {
+  let k = null; try { k = sessionStorage.getItem('mw-verset-cible'); } catch (_) {}
+  const el = k && vue.querySelector(`.verset[data-v="${k}"]`);
+  if (!el) return;
+  try { sessionStorage.removeItem('mw-verset-cible'); } catch (_) {}
+  setTimeout(() => { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('verset-choisi'); setTimeout(() => el.classList.remove('verset-choisi'), 2500); }, 300);
+}).observe(vue, { childList: true });
+
 // ---------- Toucher un verset : écouter à partir de lui, le partager ou le copier ----------
 const NOM_TRAD = { ls1910: 'Louis Segond', kjv: 'King James' };
 const URL_APPLI = 'https://van86-hub.github.io/mongongo-way/';
@@ -11778,6 +11863,7 @@ document.addEventListener('click', (e) => {
   ouvrirModale(`
     <div class="verset-partage"><p>« ${esc(texte)} »</p><b>${esc(ref)}</b> <span class="doux petit">· ${esc(NOM_TRAD[bible.trad] || '')}</span></div>
     <button class="btn plein" id="v-ecouter">🔊 Écouter à partir de ce verset</button>
+    <button class="btn secondaire plein" style="margin-top:8px" id="v-marquer">${versetsMarques.ids.has(el.dataset.v) ? '✕ Retirer la marque 🔖' : '🔖 Marquer ce verset'}</button>
     <div class="titre-partage">Partager ce verset</div>
     <div class="grille-partage">
       <a class="partage-btn whatsapp" href="https://wa.me/?text=${encodeURIComponent(message)}" target="_blank" rel="noopener"><span>💬</span>WhatsApp</a>
@@ -11794,6 +11880,7 @@ document.addEventListener('click', (e) => {
     if (lectureVocale.active) arreterLectureVocale();
     ecouterVersets(false, Math.max(0, i));
   };
+  $('#v-marquer').onclick = async () => { fermerModale(); await basculerMarque(el.dataset.v, texte); };
   $('#v-copier').onclick = async () => { try { await navigator.clipboard.writeText(message); toast('✓ Verset copié avec sa référence.'); } catch (_) { toast('Copie impossible sur cet appareil.', true); } };
   $('#v-autres').onclick = async () => {
     if (navigator.share) { try { await navigator.share({ title: ref, text: message }); } catch (_) {} }
