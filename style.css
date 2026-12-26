@@ -1685,3 +1685,8 @@ details.outil-jauge summary { cursor: pointer; }
 .vm-pied { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vm-actions { margin-left: auto; display: flex; gap: 10px; }
 .vm-lien { margin-top: 8px; }
+
+/* 🎯 Recadrage de la photo de profil */
+.recadre { position: relative; overflow: hidden; margin: 0 auto; border-radius: 16px; background: #111; touch-action: none; cursor: grab; }
+.recadre img { position: absolute; max-width: none; user-select: none; pointer-events: none; }
+.recadre-rond { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(0,0,0,.55); border: 2px solid #fff; pointer-events: none; }

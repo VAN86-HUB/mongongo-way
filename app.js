@@ -4174,11 +4174,23 @@ async function vueProfil() {
       Kinshasa, République démocratique du Congo
     </div>`;
   $('#modif-lieu').onclick = () => formulaireLocalisation(lieu, () => vueProfil());
-  $('#changer-photo').onclick = () => $('#fichier-photo').click();
+  $('#changer-photo').onclick = () => {
+    if (!p.photo_path) return $('#fichier-photo').click();
+    ouvrirModale(`<h2 style="margin-top:0">📷 Photo de profil</h2>
+      <button class="btn plein" id="ph-nouvelle">🖼 Choisir une nouvelle photo</button>
+      <button class="btn secondaire plein" style="margin-top:10px" id="ph-centrer">🎯 Recentrer ma photo actuelle</button>
+      <button class="btn secondaire plein" style="margin-top:10px" data-fermer>Annuler</button>`);
+    $('#ph-nouvelle').onclick = () => { fermerModale(); $('#fichier-photo').click(); };
+    $('#ph-centrer').onclick = async () => {
+      const f = await recadrerPhoto(urlPhotoProfil(p.photo_path));
+      if (!f) return;
+      try { if (await changerPhotoProfil(f, true)) vueProfil(); } catch (err) { erreur(err); }
+    };
+  };
   $('#fichier-photo').onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
-    try { await changerPhotoProfil(f); vueProfil(); } catch (err) { erreur(err); }
+    try { if (await changerPhotoProfil(f)) vueProfil(); } catch (err) { erreur(err); }
   };
   $('#modif-naissance').onclick = () => formulaireNaissance(naiss, () => vueProfil());
 
@@ -8278,7 +8290,58 @@ function formulaireAnnonce(a = null, categorie = null) {
 }
 
 // ---------- Photo de profil ----------
-async function changerPhotoProfil(f) {
+// Recadrage : on déplace la photo du doigt et on zoome pour bien centrer le visage dans le rond.
+// Renvoie une image carrée 600×600 (JPEG), ou null si on annule.
+function recadrerPhoto(source) {
+  return new Promise((ok) => {
+    const url = typeof source === 'string' ? source : URL.createObjectURL(source);
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onerror = () => { toast('Impossible d\'ouvrir cette photo.', true); ok(null); };
+    img.onload = () => {
+      const T = 280;                        // taille du cadre à l'écran
+      const base = T / Math.min(img.naturalWidth, img.naturalHeight);
+      let zoom = 1, x = 0, y = 0;            // décalage du centre de la photo, en pixels écran
+      ouvrirModale(`<h2 style="margin-top:0">🎯 Centrez votre photo</h2>
+        <p class="doux petit" style="margin:0 0 10px">Faites glisser la photo pour placer votre visage dans le rond, et zoomez si besoin.</p>
+        <div class="recadre" id="recadre" style="width:${T}px;height:${T}px"><img id="recadre-img" src="${url}" alt="" draggable="false"><div class="recadre-rond"></div></div>
+        <label class="petit" style="display:block;margin-top:10px">🔍 Zoom<input type="range" id="recadre-zoom" min="1" max="4" step="0.01" value="1" style="width:100%"></label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+          <button class="btn secondaire" id="recadre-annuler">Annuler</button><button class="btn" id="recadre-ok">✓ Valider</button></div>`);
+      const im = $('#recadre-img'), cadre = $('#recadre');
+      const borner = () => {
+        const w = img.naturalWidth * base * zoom, h = img.naturalHeight * base * zoom;
+        x = Math.max(-(w - T) / 2, Math.min((w - T) / 2, x)); y = Math.max(-(h - T) / 2, Math.min((h - T) / 2, y));
+      };
+      const dessiner = () => {
+        borner();
+        const w = img.naturalWidth * base * zoom, h = img.naturalHeight * base * zoom;
+        im.style.width = w + 'px'; im.style.height = h + 'px';
+        im.style.left = (T - w) / 2 + x + 'px'; im.style.top = (T - h) / 2 + y + 'px';
+      };
+      dessiner();
+      let prise = null;
+      cadre.onpointerdown = (e) => { prise = { px: e.clientX, py: e.clientY, x, y }; cadre.setPointerCapture(e.pointerId); };
+      cadre.onpointermove = (e) => { if (!prise) return; x = prise.x + e.clientX - prise.px; y = prise.y + e.clientY - prise.py; dessiner(); };
+      cadre.onpointerup = cadre.onpointercancel = () => { prise = null; };
+      $('#recadre-zoom').oninput = (e) => { const z = Number(e.target.value); x *= z / zoom; y *= z / zoom; zoom = z; dessiner(); };
+      const finir = (r) => { if (typeof source !== 'string') URL.revokeObjectURL(url); fermerModale(); ok(r); };
+      $('#recadre-annuler').onclick = () => finir(null);
+      $('#recadre-ok').onclick = () => {
+        const S = 600, echelle = base * zoom;             // pixels écran par pixel de photo
+        const w = img.naturalWidth * echelle, h = img.naturalHeight * echelle;
+        const sx = ((w - T) / 2 - x) / echelle, sy = ((h - T) / 2 - y) / echelle, cote = T / echelle;
+        const c = document.createElement('canvas'); c.width = S; c.height = S;
+        const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, S, S);
+        ctx.drawImage(img, sx, sy, cote, cote, 0, 0, S, S);
+        try { c.toBlob((b) => finir(b ? new File([b], 'photo.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', 0.9); }
+        catch (_) { toast('Recadrage impossible sur cet appareil.', true); finir(null); }
+      };
+    };
+    img.src = url;
+  });
+}
+async function changerPhotoProfil(f, dejaRecadree = false) {
+  if (!dejaRecadree) { f = await recadrerPhoto(f); if (!f) return false; }
   const prete = await preparerPhoto(f);
   const fichier = prete.fichier || prete;
   const uid = etat.session.user.id;
@@ -8292,6 +8355,7 @@ async function changerPhotoProfil(f) {
   if (ancienne) sb.storage.from('avatars').remove([ancienne]);
   etat.profil.photo_path = chemin;
   toast('✓ Photo de profil mise à jour.');
+  return true;
 }
 
 // ---------- Date de naissance et anniversaires ----------
