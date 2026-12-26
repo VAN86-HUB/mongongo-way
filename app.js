@@ -1774,7 +1774,7 @@ async function vueAnnoncesComm(cible = null, filtreNiveau = '') {
         <div class="ann-tete"><span class="ann-niveau n-${a.niveau}">${NIVEAUX_COMM[a.niveau][0]} ${NIVEAUX_COMM[a.niveau][1]} ${esc(nomNiveau(h, comms || [], a.niveau, a.cible_id))}</span>
           ${a.auteur_id === uid || gestion ? `<span>${etatA === 'archivee' ? '' : `<button class="lien-bouton petit" data-modif-ann="${a.id}">✏️</button> `}<button class="lien-bouton petit" data-suppr-ann="${a.id}">🗑</button></span>` : ''}</div>
         <h3 style="margin:6px 0 4px">${esc(a.titre)}</h3>
-        ${periode(a)}
+        ${a.audience === 'coordonnateurs' ? '<span class="ann-coordo">🧑‍💼 Coordonnateurs seulement</span> ' : ''}${periode(a)}
         <div class="ann-texte">${texteRiche(a.contenu)}</div>
         <div class="ann-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path, 'avatar petit-avatar', a.auteur_id)}<span>${esc(a.profils?.nom_complet || 'Membre')} · ${momentPrecis(a.cree_le)}${a.modifie_le ? ' · modifiée' : ''}</span></div>
         ${etatA === 'archivee' && (a.auteur_id === uid || gestion) ? `<button class="btn petit" style="margin-top:8px" data-republier="${a.id}">🔁 Republier avec une nouvelle période</button>` : ''}
@@ -1806,8 +1806,14 @@ function formulaireAnnonceComm(h, comms, tribunes, a = null, republier = false) 
   const opts = tribunes.map(([n, id]) => `<option value="${n}|${id}" ${a && a.niveau === n && a.cible_id === id ? 'selected' : ''}>${NIVEAUX_COMM[n][0]} ${NIVEAUX_COMM[n][1]} ${esc(nomNiveau(h, comms, n, id))}</option>`).join('');
   ouvrirModale(`<h2 style="margin-top:0">${republier ? '🔁 Republier l\'annonce' : a ? '✏️ Modifier l\'annonce' : '✍ Nouvelle annonce'}</h2>
     <form id="f-ann">
-      ${a ? '' : `<label for="ann-pour">Pour qui ?</label><select id="ann-pour" required>${opts}</select>
+      ${a ? '' : `<label for="ann-pour">Où ?</label><select id="ann-pour" required>${opts}</select>
       <p class="doux petit" style="margin:4px 0 0">Une annonce de rameau est vue par toutes les communions de ce rameau ; de secteur, par tous ses rameaux ; de section, par tous ses secteurs.</p>`}
+      <div id="ann-public-zone"><label>Pour qui ?</label>
+        <div class="ann-public">
+          <label><input type="radio" name="ann-public" value="tous" ${a?.audience === 'coordonnateurs' ? '' : 'checked'}> 👥 Tous les croyants</label>
+          <label><input type="radio" name="ann-public" value="coordonnateurs" ${a?.audience === 'coordonnateurs' ? 'checked' : ''}> 🧑‍💼 Coordonnateurs seulement</label>
+        </div>
+        <p class="doux petit" style="margin:4px 0 0">« Coordonnateurs seulement » : seuls les coordonnateurs des communions concernées (et les responsables) la voient, pas les autres croyants.</p></div>
       <label for="ann-titre">Titre</label><input id="ann-titre" required minlength="2" maxlength="120" value="${esc(a?.titre || '')}" placeholder="Ex. : Veillée de prière samedi">
       <label for="ann-texte">Message</label><textarea id="ann-texte" rows="6" required maxlength="3000" placeholder="Date, heure, lieu, ce qu'il faut apporter…">${esc(a?.contenu || '')}</textarea>
       <label>Période de l'annonce</label>
@@ -1815,18 +1821,23 @@ function formulaireAnnonceComm(h, comms, tribunes, a = null, republier = false) 
       <p class="doux petit" style="margin:4px 0 0">Les croyants concernés sont prévenus le premier jour, puis reçoivent un rappel la veille de la fin. Après la fin, l'annonce est archivée : vous seul la voyez et pouvez la republier.</p>
       <button class="btn plein" type="submit" style="margin-top:12px">${republier ? '🔁 Republier et prévenir les croyants' : a ? 'Enregistrer' : '📢 Publier'}</button>
     </form>`);
+  // une annonce de communion s'adresse à toute la communion (le choix « coordonnateurs » n'a de sens qu'au-dessus)
+  const majPublic = () => { const niv = a ? a.niveau : ($('#ann-pour')?.value || '').split('|')[0]; $('#ann-public-zone').hidden = niv === 'communion'; };
+  $('#ann-pour')?.addEventListener('change', majPublic); majPublic();
   $('#f-ann').onsubmit = async (e) => {
     e.preventDefault();
     const b = e.submitter || $('#f-ann button'); b.disabled = true;
     const titre = $('#ann-titre').value.trim(), contenu = $('#ann-texte').value.trim();
     const date_debut = $('#ann-d1').value, date_fin = $('#ann-d2').value;
+    const niv = a ? a.niveau : $('#ann-pour').value.split('|')[0];
+    const audience = niv === 'communion' ? 'tous' : ($('input[name="ann-public"]:checked')?.value || 'tous');
     if (!date_debut || !date_fin || date_fin < date_debut) { b.disabled = false; return toast('La date de fin doit être après la date de début.', true); }
     if (date_fin < auj) { b.disabled = false; return toast('La période doit finir aujourd\'hui ou plus tard.', true); }
     let error;
-    if (a) ({ error } = await sb.from('communications').update({ titre, contenu, date_debut, date_fin, modifie_le: new Date().toISOString() }).eq('id', a.id));
+    if (a) ({ error } = await sb.from('communications').update({ titre, contenu, date_debut, date_fin, audience, modifie_le: new Date().toISOString() }).eq('id', a.id));
     else {
       const [niveau, cible_id] = $('#ann-pour').value.split('|');
-      ({ error } = await sb.from('communications').insert({ niveau, cible_id, auteur_id: etat.session.user.id, titre, contenu, date_debut, date_fin }));
+      ({ error } = await sb.from('communications').insert({ niveau, cible_id, auteur_id: etat.session.user.id, titre, contenu, date_debut, date_fin, audience }));
     }
     if (error) { b.disabled = false; return erreur(error); }
     const futur = date_debut > auj;
