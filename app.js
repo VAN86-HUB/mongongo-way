@@ -1716,7 +1716,126 @@ function cheminComm(h, rameauId) {
   const r = h.rameaux.find((x) => x.id === rameauId), se = r && h.secteurs.find((x) => x.id === r.secteur_id), sc = se && h.sections.find((x) => x.id === se.section_id);
   return { rameau: r, secteur: se, section: sc };
 }
+// ===== 📢 Annonces des sections, secteurs, rameaux et communions =====
+// Chacun ne voit que les annonces de sa communion et des niveaux au-dessus (rameau, secteur, section).
+const NIVEAUX_COMM = { communion: ['🏡', 'Communion'], rameau: ['🌿', 'Rameau'], secteur: ['🧭', 'Secteur'], section: ['🗺', 'Section'] };
+function nomNiveau(h, comms, niveau, id) {
+  const l = niveau === 'communion' ? comms.find((x) => x.id === id) : (h[niveau === 'rameau' ? 'rameaux' : niveau + 's'] || []).find((x) => x.id === id);
+  return l?.nom || '—';
+}
+// Où ce membre peut-il publier ? (coordonnateur, responsable nommé, administration)
+async function mesTribunes(h, comms) {
+  const uid = etat.session.user.id, gestion = estAdmin() || estModerateur();
+  if (gestion) return [
+    ...h.sections.map((x) => ['section', x.id]), ...h.secteurs.map((x) => ['secteur', x.id]),
+    ...h.rameaux.map((x) => ['rameau', x.id]), ...comms.filter((c) => c.statut === 'validee').map((c) => ['communion', c.id])];
+  const { data: resp } = await sb.from('responsables_niveaux').select('niveau, cible_id').eq('profil_id', uid);
+  return [...(resp || []).map((r) => [r.niveau, r.cible_id]), ...comms.filter((c) => c.hote_id === uid && c.statut === 'validee').map((c) => ['communion', c.id])];
+}
+async function vueAnnoncesComm(cible = null, filtreNiveau = '') {
+  chargement();
+  const uid = etat.session.user.id, gestion = estAdmin() || estModerateur();
+  const [h, { data: comms }, { data, error }] = await Promise.all([
+    chargerHierarchie(), sb.from('communions').select('id, nom, hote_id, statut, rameau_id'),
+    sb.from('communications').select('*, profils!auteur_id(nom_complet, photo_path)').order('cree_le', { ascending: false }).limit(150)]);
+  if (error) throw error;
+  const tribunes = await mesTribunes(h, comms || []);
+  const liste = (data || []).filter((a) => !filtreNiveau || a.niveau === filtreNiveau);
+  vue.innerHTML = `
+    <p style="margin:0 0 6px"><a href="#/communions">← Communions</a></p>
+    <h1 style="margin-bottom:4px">📢 Annonces</h1>
+    <p class="doux petit" style="margin-top:0">Les communications de votre <b>communion</b>, de votre <b>rameau</b>, de votre <b>secteur</b> et de votre <b>section</b>.${gestion ? ' Vous voyez toutes les annonces (administration).' : ''}</p>
+    ${tribunes.length ? '<button class="btn plein" id="ann-publier">✍ Publier une annonce</button>' : ''}
+    <div class="boutons" style="margin:10px 0">${[['', 'Toutes'], ...Object.entries(NIVEAUX_COMM).map(([k, [i, t]]) => [k, i + ' ' + t])].map(([k, t]) => `<button class="btn petit ${filtreNiveau === k ? '' : 'secondaire'}" data-niv="${k}">${t}</button>`).join('')}</div>
+    ${liste.length ? liste.map((a) => `
+      <article class="carte ann-comm ${a.id === cible ? 'cible' : ''}" id="ann-${a.id}">
+        <div class="ann-tete"><span class="ann-niveau n-${a.niveau}">${NIVEAUX_COMM[a.niveau][0]} ${NIVEAUX_COMM[a.niveau][1]} ${esc(nomNiveau(h, comms || [], a.niveau, a.cible_id))}</span>
+          ${a.auteur_id === uid || gestion ? `<span><button class="lien-bouton petit" data-modif-ann="${a.id}">✏️</button> <button class="lien-bouton petit" data-suppr-ann="${a.id}">🗑</button></span>` : ''}</div>
+        <h3 style="margin:6px 0 4px">${esc(a.titre)}</h3>
+        <div class="ann-texte">${texteRiche(a.contenu)}</div>
+        <div class="ann-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path, 'avatar petit-avatar', a.auteur_id)}<span>${esc(a.profils?.nom_complet || 'Membre')} · ${momentPrecis(a.cree_le)}${a.modifie_le ? ' · modifiée' : ''}</span></div>
+      </article>`).join('') : `<div class="vide">Aucune annonce pour le moment.${tribunes.length ? '' : ' Inscrivez-vous dans une communion pour recevoir ses annonces et celles de son rameau, de son secteur et de sa section.'}</div>`}`;
+  if (cible) setTimeout(() => $('#ann-' + cible)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 200);
+  $$('[data-niv]').forEach((b) => b.onclick = () => vueAnnoncesComm(null, b.dataset.niv));
+  $('#ann-publier')?.addEventListener('click', () => formulaireAnnonceComm(h, comms || [], tribunes));
+  $$('[data-suppr-ann]').forEach((b) => b.onclick = async () => {
+    if (!confirm('Supprimer définitivement cette annonce ?')) return;
+    const { error: er } = await sb.from('communications').delete().eq('id', b.dataset.supprAnn);
+    if (er) return erreur(er); toast('Annonce supprimée.'); vueAnnoncesComm(null, filtreNiveau);
+  });
+  $$('[data-modif-ann]').forEach((b) => b.onclick = () => formulaireAnnonceComm(h, comms || [], tribunes, (data || []).find((x) => x.id === b.dataset.modifAnn)));
+}
+function formulaireAnnonceComm(h, comms, tribunes, a = null) {
+  const opts = tribunes.map(([n, id]) => `<option value="${n}|${id}" ${a && a.niveau === n && a.cible_id === id ? 'selected' : ''}>${NIVEAUX_COMM[n][0]} ${NIVEAUX_COMM[n][1]} ${esc(nomNiveau(h, comms, n, id))}</option>`).join('');
+  ouvrirModale(`<h2 style="margin-top:0">${a ? '✏️ Modifier l\'annonce' : '✍ Nouvelle annonce'}</h2>
+    <form id="f-ann">
+      ${a ? '' : `<label for="ann-pour">Pour qui ?</label><select id="ann-pour" required>${opts}</select>
+      <p class="doux petit" style="margin:4px 0 0">Une annonce de rameau est vue par toutes les communions de ce rameau ; de secteur, par tous ses rameaux ; de section, par tous ses secteurs.</p>`}
+      <label for="ann-titre">Titre</label><input id="ann-titre" required minlength="2" maxlength="120" value="${esc(a?.titre || '')}" placeholder="Ex. : Veillée de prière samedi">
+      <label for="ann-texte">Message</label><textarea id="ann-texte" rows="6" required maxlength="3000" placeholder="Date, heure, lieu, ce qu'il faut apporter…">${esc(a?.contenu || '')}</textarea>
+      <button class="btn plein" type="submit" style="margin-top:12px">${a ? 'Enregistrer' : '📢 Publier et prévenir les croyants'}</button>
+    </form>`);
+  $('#f-ann').onsubmit = async (e) => {
+    e.preventDefault();
+    const b = e.submitter || $('#f-ann button'); b.disabled = true;
+    const titre = $('#ann-titre').value.trim(), contenu = $('#ann-texte').value.trim();
+    let error;
+    if (a) ({ error } = await sb.from('communications').update({ titre, contenu, modifie_le: new Date().toISOString() }).eq('id', a.id));
+    else {
+      const [niveau, cible_id] = $('#ann-pour').value.split('|');
+      ({ error } = await sb.from('communications').insert({ niveau, cible_id, auteur_id: etat.session.user.id, titre, contenu }));
+    }
+    if (error) { b.disabled = false; return erreur(error); }
+    fermerModale(); toast(a ? '✓ Annonce modifiée.' : '📢 Annonce publiée : les croyants concernés sont prévenus.'); vueAnnoncesComm();
+  };
+}
+// Administration : responsables des sections, secteurs et rameaux (ils peuvent publier des annonces)
+async function vueResponsablesComm() {
+  if (!(estAdmin() || estModerateur())) { location.hash = '#/communions'; return; }
+  chargement();
+  const [h, { data, error }] = await Promise.all([chargerHierarchie(),
+    sb.from('responsables_niveaux').select('*, profils!profil_id(nom_complet, photo_path)').order('cree_le')]);
+  if (error) throw error;
+  const resp = data || [];
+  const bloc = (niveau, liste, cle) => liste.map((x) => {
+    const r = resp.filter((y) => y.niveau === niveau && y.cible_id === x.id);
+    return `<div class="resp-ligne"><div><b>${NIVEAUX_COMM[niveau][0]} ${esc(x.nom)}</b>${cle ? ` <span class="doux petit">${esc(cle(x))}</span>` : ''}</div>
+      <div class="resp-noms">${r.map((y) => `<span class="act-puce">${esc(y.profils?.nom_complet || 'Membre')} <button class="lien-bouton" data-retirer-resp="${y.id}" title="Retirer">✕</button></span>`).join('')}
+      <button class="btn petit secondaire" data-nommer="${niveau}|${x.id}">＋ Nommer</button></div></div>`;
+  }).join('');
+  const sec = (id) => h.sections.find((x) => x.id === id)?.nom || '', sect = (id) => h.secteurs.find((x) => x.id === id);
+  vue.innerHTML = `
+    <p style="margin:0 0 6px"><a href="#/communions">← Communions</a></p>
+    <h1 style="margin-bottom:4px">👥 Responsables</h1>
+    <p class="doux petit" style="margin-top:0">Les responsables nommés ici peuvent publier des annonces pour leur section, leur secteur ou leur rameau. Les coordonnateurs publient déjà pour leur communion.</p>
+    <h3>🗺 Sections</h3>${bloc('section', h.sections) || '<p class="doux">Aucune section.</p>'}
+    <h3>🧭 Secteurs</h3>${bloc('secteur', h.secteurs, (x) => sec(x.section_id)) || '<p class="doux">Aucun secteur.</p>'}
+    <h3>🌿 Rameaux</h3>${bloc('rameau', h.rameaux, (x) => { const s2 = sect(x.secteur_id); return s2 ? s2.nom + ' · ' + sec(s2.section_id) : ''; }) || '<p class="doux">Aucun rameau.</p>'}`;
+  $$('[data-retirer-resp]').forEach((b) => b.onclick = async () => {
+    if (!confirm('Retirer ce responsable ?')) return;
+    const { error: er } = await sb.from('responsables_niveaux').delete().eq('id', b.dataset.retirerResp);
+    if (er) return erreur(er); vueResponsablesComm();
+  });
+  $$('[data-nommer]').forEach((b) => b.onclick = () => {
+    const [niveau, cible] = b.dataset.nommer.split('|');
+    ouvrirModale(`<h2 style="margin-top:0">＋ Nommer un responsable</h2><label for="resp-q">Nom du croyant</label><input id="resp-q" placeholder="Tapez au moins 2 lettres" autocomplete="off"><div id="resp-res" class="liste-nominative"></div>`);
+    let t = null;
+    $('#resp-q').oninput = (e) => { clearTimeout(t); t = setTimeout(async () => {
+      const q = e.target.value.trim(); if (q.length < 2) { $('#resp-res').innerHTML = ''; return; }
+      const { data: p } = await sb.from('profils').select('id, nom_complet, photo_path').ilike('nom_complet', `%${q.replace(/[%_]/g, '')}%`).limit(8);
+      $('#resp-res').innerHTML = (p || []).map((x) => `<button class="ligne-nom" data-choisir="${x.id}">${avatar(x.nom_complet, x.photo_path)}<span>${esc(x.nom_complet)}</span></button>`).join('') || '<p class="doux petit">Aucun croyant trouvé.</p>';
+      $$('[data-choisir]').forEach((c) => c.onclick = async () => {
+        const { error: er } = await sb.from('responsables_niveaux').insert({ niveau, cible_id: cible, profil_id: c.dataset.choisir, nomme_par: etat.session.user.id });
+        if (er) return er.code === '23505' ? toast('Déjà responsable.') : erreur(er);
+        fermerModale(); toast('✓ Responsable nommé.'); vueResponsablesComm();
+      });
+    }, 300); };
+  });
+}
+
 async function vueCommunions(sous) {
+  if (sous === 'annonces' || sous?.startsWith('annonces/')) return vueAnnoncesComm(sous.split('/')[1] || null);
+  if (sous === 'responsables') return vueResponsablesComm();
   if (sous === 'nouvelle') return formulaireCommunion();
   if (sous && sous.startsWith('modifier-')) return formulaireCommunion(sous.slice(9));
   if (sous) return vueUneCommunion(sous);
@@ -1751,6 +1870,8 @@ async function vueCommunions(sous) {
     <p class="doux petit" style="margin-top:0">Trouvez une communion près de chez vous et rejoignez-la. Sur la carte, chaque cercle montre une <b>zone approximative</b> : l'adresse exacte est donnée aux inscrits.</p>
     <div class="boutons" style="margin-bottom:10px">
       <button class="btn petit" id="pres-de-moi">📍 Près de moi</button>
+      <a class="btn secondaire petit" href="#/communions/annonces">📢 Annonces</a>
+      ${gestion ? '<a class="btn secondaire petit" href="#/communions/responsables">👥 Responsables</a>' : ''}
       ${moiHote.length ? `<a class="btn secondaire petit" href="#/communions/${moiHote[0].id}">🏡 Ma communion${moiHote[0].statut !== 'validee' ? ' (en attente)' : ''}</a>` : '<a class="btn secondaire petit" href="#/communions/nouvelle">＋ Je suis coordonnateur : créer ma communion</a>'}
     </div>
     ${(demandesGestion || []).length ? `<div class="carte comm-attente"><b>🙋 Demandes de coordination (${demandesGestion.length})</b>${demandesGestion.map((d) => `<a class="comm-ligne" href="#/communions/${d.communion_id}"><span><b>${esc(d.profils?.nom_complet || 'Membre')}</b> <span class="doux petit">· ${esc(toutes.find((c) => c.id === d.communion_id)?.nom || '')}</span></span><span>›</span></a>`).join('')}</div>` : ''}
@@ -1894,6 +2015,7 @@ async function vueUneCommunion(id) {
       ${!hote && c.statut === 'validee' ? (moiInscrit ? '<button class="btn secondaire" id="comm-quitter">Se désinscrire</button>'
         : moiAttente ? '<button class="btn secondaire" id="comm-quitter">⏳ En attente du coordonnateur · annuler</button>'
         : '<button class="btn" id="comm-rejoindre">✅ Demander à m\'inscrire</button>') : ''}
+      ${(hote || gestion || moiInscrit) && c.statut === 'validee' ? '<a class="btn secondaire" href="#/communions/annonces">📢 Annonces</a>' : ''}
       ${hote || gestion ? `<a class="btn secondaire" href="#/communions/modifier-${c.id}">✏ Modifier</a>` : ''}
       ${!hote && c.statut === 'validee' ? (maDemande ? '<button class="btn secondaire" id="comm-annuler-demande">⏳ Demande de coordination envoyée · annuler</button>' : '<button class="btn secondaire" id="comm-coordonner">🙋 Devenir coordonnateur</button>') : ''}
       ${hote || gestion ? '<button class="btn danger" id="comm-suppr">🗑</button>' : ''}
@@ -9553,6 +9675,7 @@ async function vueNotifications() {
     if (n.genre === 'profil') { location.hash = '#/profil'; return; }
     if (n.genre === 'playlist') { location.hash = '#/playlists'; return; }
     if (n.genre === 'communion') { location.hash = '#/communions/' + (n.communion_id || ''); return; }
+    if (n.genre === 'communication') { location.hash = '#/communions/annonces/' + (n.communication_id || ''); return; }
     if (n.genre === 'plan_lecture' && n.plan_lecture_id) { location.hash = '#/bible/plan/' + n.plan_lecture_id; return; }
     if (n.genre === 'priorite_activite' && n.enseignement_id) { location.hash = '#/enseignements/partage/' + n.enseignement_id; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
