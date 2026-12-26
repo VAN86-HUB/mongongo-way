@@ -1730,7 +1730,18 @@ async function mesTribunes(h, comms) {
     ...h.sections.map((x) => ['section', x.id]), ...h.secteurs.map((x) => ['secteur', x.id]),
     ...h.rameaux.map((x) => ['rameau', x.id]), ...comms.filter((c) => c.statut === 'validee').map((c) => ['communion', c.id])];
   const { data: resp } = await sb.from('responsables_niveaux').select('niveau, cible_id').eq('profil_id', uid);
-  return [...(resp || []).map((r) => [r.niveau, r.cible_id]), ...comms.filter((c) => c.hote_id === uid && c.statut === 'validee').map((c) => ['communion', c.id])];
+  const t = [];
+  // coordonnateur : sa communion, son rameau, son secteur et sa section
+  comms.filter((c) => c.hote_id === uid && c.statut === 'validee').forEach((c) => {
+    const ch = cheminComm(h, c.rameau_id);
+    t.push(['communion', c.id]);
+    if (ch.rameau) t.push(['rameau', ch.rameau.id]);
+    if (ch.secteur) t.push(['secteur', ch.secteur.id]);
+    if (ch.section) t.push(['section', ch.section.id]);
+  });
+  (resp || []).forEach((r) => t.push([r.niveau, r.cible_id]));
+  const vus = new Set();
+  return t.filter(([n, id]) => !vus.has(n + id) && vus.add(n + id)).sort((a, b) => ['section', 'secteur', 'rameau', 'communion'].indexOf(a[0]) - ['section', 'secteur', 'rameau', 'communion'].indexOf(b[0]));
 }
 async function vueAnnoncesComm(cible = null, filtreNiveau = '') {
   chargement();
@@ -1740,21 +1751,30 @@ async function vueAnnoncesComm(cible = null, filtreNiveau = '') {
     sb.from('communications').select('*, profils!auteur_id(nom_complet, photo_path)').order('cree_le', { ascending: false }).limit(150)]);
   if (error) throw error;
   const tribunes = await mesTribunes(h, comms || []);
-  const liste = (data || []).filter((a) => !filtreNiveau || a.niveau === filtreNiveau);
+  const auj = jourKinshasa();
+  const toutes = (data || []).filter((a) => !filtreNiveau || a.niveau === filtreNiveau);
+  const liste = toutes.filter((a) => a.date_debut <= auj && a.date_fin >= auj);
+  const programmees = toutes.filter((a) => a.date_debut > auj), archivees = toutes.filter((a) => a.date_fin < auj);
+  const periode = (a) => `<span class="ann-periode">📅 du ${dateCourteJ(a.date_debut)} au ${dateCourteJ(a.date_fin)}</span>`;
+  const carte = (a, etatA = '') => `
+      <article class="carte ann-comm ${a.id === cible ? 'cible' : ''} ${etatA}" id="ann-${a.id}">
+        <div class="ann-tete"><span class="ann-niveau n-${a.niveau}">${NIVEAUX_COMM[a.niveau][0]} ${NIVEAUX_COMM[a.niveau][1]} ${esc(nomNiveau(h, comms || [], a.niveau, a.cible_id))}</span>
+          ${a.auteur_id === uid || gestion ? `<span>${etatA === 'archivee' ? '' : `<button class="lien-bouton petit" data-modif-ann="${a.id}">✏️</button> `}<button class="lien-bouton petit" data-suppr-ann="${a.id}">🗑</button></span>` : ''}</div>
+        <h3 style="margin:6px 0 4px">${esc(a.titre)}</h3>
+        ${periode(a)}
+        <div class="ann-texte">${texteRiche(a.contenu)}</div>
+        <div class="ann-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path, 'avatar petit-avatar', a.auteur_id)}<span>${esc(a.profils?.nom_complet || 'Membre')} · ${momentPrecis(a.cree_le)}${a.modifie_le ? ' · modifiée' : ''}</span></div>
+        ${etatA === 'archivee' && (a.auteur_id === uid || gestion) ? `<button class="btn petit" style="margin-top:8px" data-republier="${a.id}">🔁 Republier avec une nouvelle période</button>` : ''}
+      </article>`;
   vue.innerHTML = `
     <p style="margin:0 0 6px"><a href="#/communions">← Communions</a></p>
     <h1 style="margin-bottom:4px">📢 Annonces</h1>
     <p class="doux petit" style="margin-top:0">Les communications de votre <b>communion</b>, de votre <b>rameau</b>, de votre <b>secteur</b> et de votre <b>section</b>.${gestion ? ' Vous voyez toutes les annonces (administration).' : ''}</p>
     ${tribunes.length ? '<button class="btn plein" id="ann-publier">✍ Publier une annonce</button>' : ''}
     <div class="boutons" style="margin:10px 0">${[['', 'Toutes'], ...Object.entries(NIVEAUX_COMM).map(([k, [i, t]]) => [k, i + ' ' + t])].map(([k, t]) => `<button class="btn petit ${filtreNiveau === k ? '' : 'secondaire'}" data-niv="${k}">${t}</button>`).join('')}</div>
-    ${liste.length ? liste.map((a) => `
-      <article class="carte ann-comm ${a.id === cible ? 'cible' : ''}" id="ann-${a.id}">
-        <div class="ann-tete"><span class="ann-niveau n-${a.niveau}">${NIVEAUX_COMM[a.niveau][0]} ${NIVEAUX_COMM[a.niveau][1]} ${esc(nomNiveau(h, comms || [], a.niveau, a.cible_id))}</span>
-          ${a.auteur_id === uid || gestion ? `<span><button class="lien-bouton petit" data-modif-ann="${a.id}">✏️</button> <button class="lien-bouton petit" data-suppr-ann="${a.id}">🗑</button></span>` : ''}</div>
-        <h3 style="margin:6px 0 4px">${esc(a.titre)}</h3>
-        <div class="ann-texte">${texteRiche(a.contenu)}</div>
-        <div class="ann-pied">${avatar(a.profils?.nom_complet, a.profils?.photo_path, 'avatar petit-avatar', a.auteur_id)}<span>${esc(a.profils?.nom_complet || 'Membre')} · ${momentPrecis(a.cree_le)}${a.modifie_le ? ' · modifiée' : ''}</span></div>
-      </article>`).join('') : `<div class="vide">Aucune annonce pour le moment.${tribunes.length ? '' : ' Inscrivez-vous dans une communion pour recevoir ses annonces et celles de son rameau, de son secteur et de sa section.'}</div>`}`;
+    ${liste.length ? liste.map((a) => carte(a)).join('') : `<div class="vide">Aucune annonce en cours.${tribunes.length ? '' : ' Inscrivez-vous dans une communion pour recevoir ses annonces et celles de son rameau, de son secteur et de sa section.'}</div>`}
+    ${programmees.length ? `<h3>⏳ Programmées <span class="doux petit">(${programmees.length}) — publiées et notifiées le premier jour de leur période</span></h3>${programmees.map((a) => carte(a, 'programmee')).join('')}` : ''}
+    ${archivees.length ? `<details class="ann-archives" ${archivees.some((a) => a.id === cible) ? 'open' : ''}><summary>🗄 Archivées (${archivees.length}) — visibles seulement par ${gestion ? 'leur auteur et l\'administration' : 'vous'}</summary>${archivees.map((a) => carte(a, 'archivee')).join('')}</details>` : ''}`;
   if (cible) setTimeout(() => $('#ann-' + cible)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 200);
   $$('[data-niv]').forEach((b) => b.onclick = () => vueAnnoncesComm(null, b.dataset.niv));
   $('#ann-publier')?.addEventListener('click', () => formulaireAnnonceComm(h, comms || [], tribunes));
@@ -1764,29 +1784,43 @@ async function vueAnnoncesComm(cible = null, filtreNiveau = '') {
     if (er) return erreur(er); toast('Annonce supprimée.'); vueAnnoncesComm(null, filtreNiveau);
   });
   $$('[data-modif-ann]').forEach((b) => b.onclick = () => formulaireAnnonceComm(h, comms || [], tribunes, (data || []).find((x) => x.id === b.dataset.modifAnn)));
+  $$('[data-republier]').forEach((b) => b.onclick = () => formulaireAnnonceComm(h, comms || [], tribunes, (data || []).find((x) => x.id === b.dataset.republier), true));
 }
-function formulaireAnnonceComm(h, comms, tribunes, a = null) {
+const dateCourteJ = (j) => j ? `${j.slice(8, 10)}/${j.slice(5, 7)}/${j.slice(0, 4)}` : '';
+function formulaireAnnonceComm(h, comms, tribunes, a = null, republier = false) {
+  const auj = jourKinshasa();
+  const d1 = republier || !a ? auj : a.date_debut, d2 = republier || !a ? decalerJour(auj, 7) : a.date_fin;
   const opts = tribunes.map(([n, id]) => `<option value="${n}|${id}" ${a && a.niveau === n && a.cible_id === id ? 'selected' : ''}>${NIVEAUX_COMM[n][0]} ${NIVEAUX_COMM[n][1]} ${esc(nomNiveau(h, comms, n, id))}</option>`).join('');
-  ouvrirModale(`<h2 style="margin-top:0">${a ? '✏️ Modifier l\'annonce' : '✍ Nouvelle annonce'}</h2>
+  ouvrirModale(`<h2 style="margin-top:0">${republier ? '🔁 Republier l\'annonce' : a ? '✏️ Modifier l\'annonce' : '✍ Nouvelle annonce'}</h2>
     <form id="f-ann">
       ${a ? '' : `<label for="ann-pour">Pour qui ?</label><select id="ann-pour" required>${opts}</select>
       <p class="doux petit" style="margin:4px 0 0">Une annonce de rameau est vue par toutes les communions de ce rameau ; de secteur, par tous ses rameaux ; de section, par tous ses secteurs.</p>`}
       <label for="ann-titre">Titre</label><input id="ann-titre" required minlength="2" maxlength="120" value="${esc(a?.titre || '')}" placeholder="Ex. : Veillée de prière samedi">
       <label for="ann-texte">Message</label><textarea id="ann-texte" rows="6" required maxlength="3000" placeholder="Date, heure, lieu, ce qu'il faut apporter…">${esc(a?.contenu || '')}</textarea>
-      <button class="btn plein" type="submit" style="margin-top:12px">${a ? 'Enregistrer' : '📢 Publier et prévenir les croyants'}</button>
+      <label>Période de l'annonce</label>
+      <div class="ann-dates"><label class="petit">Du<input type="date" id="ann-d1" required min="${a && !republier ? '' : auj}" value="${d1}"></label><label class="petit">Au<input type="date" id="ann-d2" required min="${auj}" value="${d2}"></label></div>
+      <p class="doux petit" style="margin:4px 0 0">Les croyants concernés sont prévenus le premier jour, puis reçoivent un rappel la veille de la fin. Après la fin, l'annonce est archivée : vous seul la voyez et pouvez la republier.</p>
+      <button class="btn plein" type="submit" style="margin-top:12px">${republier ? '🔁 Republier et prévenir les croyants' : a ? 'Enregistrer' : '📢 Publier'}</button>
     </form>`);
   $('#f-ann').onsubmit = async (e) => {
     e.preventDefault();
     const b = e.submitter || $('#f-ann button'); b.disabled = true;
     const titre = $('#ann-titre').value.trim(), contenu = $('#ann-texte').value.trim();
+    const date_debut = $('#ann-d1').value, date_fin = $('#ann-d2').value;
+    if (!date_debut || !date_fin || date_fin < date_debut) { b.disabled = false; return toast('La date de fin doit être après la date de début.', true); }
+    if (date_fin < auj) { b.disabled = false; return toast('La période doit finir aujourd\'hui ou plus tard.', true); }
     let error;
-    if (a) ({ error } = await sb.from('communications').update({ titre, contenu, modifie_le: new Date().toISOString() }).eq('id', a.id));
+    if (a) ({ error } = await sb.from('communications').update({ titre, contenu, date_debut, date_fin, modifie_le: new Date().toISOString() }).eq('id', a.id));
     else {
       const [niveau, cible_id] = $('#ann-pour').value.split('|');
-      ({ error } = await sb.from('communications').insert({ niveau, cible_id, auteur_id: etat.session.user.id, titre, contenu }));
+      ({ error } = await sb.from('communications').insert({ niveau, cible_id, auteur_id: etat.session.user.id, titre, contenu, date_debut, date_fin }));
     }
     if (error) { b.disabled = false; return erreur(error); }
-    fermerModale(); toast(a ? '✓ Annonce modifiée.' : '📢 Annonce publiée : les croyants concernés sont prévenus.'); vueAnnoncesComm();
+    const futur = date_debut > auj;
+    fermerModale();
+    toast(futur ? `⏳ Annonce programmée : elle paraîtra le ${dateCourteJ(date_debut)} et les croyants seront prévenus ce jour-là.`
+      : republier ? '🔁 Annonce republiée : les croyants concernés sont prévenus.' : a ? '✓ Annonce modifiée.' : '📢 Annonce publiée : les croyants concernés sont prévenus.');
+    vueAnnoncesComm();
   };
 }
 // Administration : responsables des sections, secteurs et rameaux (ils peuvent publier des annonces)

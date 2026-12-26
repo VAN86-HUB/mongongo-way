@@ -1664,3 +1664,10 @@ details.outil-jauge summary { cursor: pointer; }
 .resp-ligne { padding: 10px 0; border-bottom: 1px solid var(--ligne); }
 .resp-noms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
 .ligne-nom { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; padding: 8px 4px; text-align: left; font: inherit; color: inherit; border-bottom: 1px solid var(--ligne); }
+
+.ann-periode { display: inline-block; font-size: .8em; color: var(--texte-doux); margin-bottom: 6px; }
+.ann-comm.programmee { border-left: 4px solid var(--or); }
+.ann-comm.archivee { opacity: .75; }
+.ann-archives summary { cursor: pointer; font-weight: 700; margin: 14px 0 8px; }
+.ann-dates { display: flex; gap: 10px; }
+.ann-dates label { flex: 1; display: flex; flex-direction: column; gap: 4px; }
