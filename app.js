@@ -1143,7 +1143,7 @@ async function bandeFlammes(zone) {
 function allumerFlamme() {
   let fichier = null, genre = null;
   ouvrirModale(`<h2 style="margin-top:0">🔥 Allumer une flamme</h2>
-    <p class="doux petit" style="margin-top:0">Une photo avec un texte, ou une vidéo. Une vidéo longue est découpée en flammes de ${FLAMME_VIDEO_MAX} secondes (${FLAMME_SEQUENCES} au plus), qui se suivent. Tous les croyants la voient pendant 24 h, puis elle s'éteint d'elle-même.</p>
+    <p class="doux petit" style="margin-top:0">Une photo, une vidéo, ou simplement un texte. Une vidéo longue est découpée en flammes de ${FLAMME_VIDEO_MAX} secondes (${FLAMME_SEQUENCES} au plus), qui se suivent. Tous les croyants la voient pendant 24 h, puis elle s'éteint d'elle-même.</p>
     <div class="boutons" style="margin-bottom:10px">
       <label class="btn secondaire">📷 Photo<input type="file" id="fl-photo" accept="image/*" hidden></label>
       <label class="btn secondaire">🎬 Vidéo<input type="file" id="fl-video" accept="video/*" hidden></label>
@@ -1152,9 +1152,9 @@ function allumerFlamme() {
     <div class="fl-son-zone"><button type="button" class="btn secondaire plein" id="fl-son-btn">🎵 Ajouter un son</button><div id="fl-son-panneau" class="fl-son-panneau" hidden></div></div>
     <textarea id="fl-legende" maxlength="300" rows="3" placeholder="Votre texte (facultatif) : un verset, une pensée, un témoignage…"></textarea>
     <p class="doux petit" id="fl-compte" style="text-align:right;margin:2px 0 8px">0/300</p>
-    <button class="btn plein" id="fl-allumer" disabled>🔥 Allumer</button>
+    <button class="btn plein" id="fl-allumer">🔥 Allumer</button>
     <button class="btn secondaire plein" style="margin-top:8px" data-fermer>Annuler</button>`);
-  const pret = () => { $('#fl-allumer').disabled = !fichier; };
+  const pret = () => {};   // le bouton reste actif : on explique ce qui manque au moment d'allumer
   const son = { choix: null };   // { titre_id, nom, debut } ou { style, nom }
   brancherChoixSon(son);
   $('#fl-legende').oninput = () => { $('#fl-compte').textContent = `${$('#fl-legende').value.length}/300`; };
@@ -1189,7 +1189,12 @@ function allumerFlamme() {
     pret();
   };
   $('#fl-allumer').onclick = async (e) => {
-    const b = e.currentTarget, uid = etat.session.user.id, legende = $('#fl-legende').value.trim() || null;
+    const b = e.currentTarget, uid = etat.session.user.id;
+    let legende = $('#fl-legende').value.trim() || null;
+    if (!fichier && !legende) return toast('Choisissez une photo ou une vidéo, ou écrivez un texte.', true);
+    if (!fichier) {   // texte seul : il devient une image (texte blanc sur fond de couleur)
+      fichier = await imageTexteFlamme(legende); genre = 'photo'; legende = null;
+    }
     b.disabled = true; b.textContent = 'Envoi…';
     let chemin = null;
     try {
@@ -1332,6 +1337,35 @@ async function nomSonFlamme(f) {
   if (f.son_style) return `🌍 Radio gospel · ${STYLES_FOND.find((x) => x.id === f.son_style)?.nom || ''}`;
   const t = (await chargerCatalogue()).find((x) => x.id === f.son_titre_id);
   return t ? `🎵 ${t.titre}${t.artistes?.nom_scene ? ' — ' + t.artistes.nom_scene : ''}` : '🎵 Musique MongongoWay';
+}
+// Flamme « texte seul » : on dessine le texte au centre d'une image verticale colorée
+async function imageTexteFlamme(texte) {
+  const W = 1080, H = 1920, fonds = ['#1f3a46', '#3a2470', '#6b3f8f', '#14532d', '#7c2d12', '#1e3a8a', '#141022'];
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, W, H); const f = fonds[Math.floor(Math.random() * fonds.length)];
+  g.addColorStop(0, f); g.addColorStop(1, '#0d0a18'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  try { await document.fonts?.ready; } catch (_) {}
+  const police = getComputedStyle(document.body).fontFamily || 'sans-serif';
+  let taille = texte.length < 60 ? 84 : texte.length < 140 ? 68 : 54;
+  const couper = () => {
+    ctx.font = `700 ${taille}px ${police}`;
+    const lignes = [];
+    for (const par of texte.split(/\n/)) {
+      let l = '';
+      for (const mot of par.split(/\s+/)) { const t = l ? l + ' ' + mot : mot; if (ctx.measureText(t).width > W - 160 && l) { lignes.push(l); l = mot; } else l = t; }
+      lignes.push(l);
+    }
+    return lignes;
+  };
+  let lignes = couper();
+  while (lignes.length * taille * 1.3 > H - 400 && taille > 34) { taille -= 4; lignes = couper(); }
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const h = lignes.length * taille * 1.3; let y = (H - h) / 2 + taille * 0.65;
+  for (const l of lignes) { ctx.fillText(l, W / 2, y); y += taille * 1.3; }
+  ctx.font = `500 34px ${police}`; ctx.fillStyle = 'rgba(232,176,75,.9)'; ctx.fillText('🔥 MongongoWay', W / 2, H - 120);
+  const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+  return new File([b], 'flamme-texte.jpg', { type: 'image/jpeg' });
 }
 function nbSequences(d, debut = 0) { return Math.max(1, Math.min(FLAMME_SEQUENCES, Math.ceil((d - debut - 1) / FLAMME_VIDEO_MAX))); }
 function texteDecoupage(d, debut = 0) {
