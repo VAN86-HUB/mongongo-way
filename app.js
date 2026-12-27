@@ -1098,7 +1098,7 @@ function iconeJaime(id, aime, plein = false) {
 // =========================================================
 // 🔥 FLAMMES : photo + texte ou courte vidéo (30 s), qui s'éteignent après 24 h
 // =========================================================
-const FLAMME_VIDEO_MAX = 30, FLAMME_SEQUENCES = 5, FLAMME_PHOTO_MS = 6000;   // vidéo longue : jusqu'à 5 flammes de 30 s
+const FLAMME_VIDEO_MAX = 30, FLAMME_SEQUENCES = 5, FLAMME_PHOTO_MS = 6000, FLAMME_PHOTO_SON_MS = 15000;   // photo avec un son : 15 s   // vidéo longue : jusqu'à 5 flammes de 30 s
 const urlFlamme = (c) => sb.storage.from('flammes').getPublicUrl(c).data.publicUrl;
 var flammes = { groupes: [], vues: new Set(), aimes: new Set(), ouvert: false, g: 0, i: 0, minuterie: null, pause: false, debut: 0, reste: 0, musique: false };
 async function chargerFlammes() {
@@ -1149,11 +1149,14 @@ function allumerFlamme() {
       <label class="btn secondaire">🎬 Vidéo<input type="file" id="fl-video" accept="video/*" hidden></label>
     </div>
     <div id="fl-apercu" class="fl-apercu"></div>
+    <div class="fl-son-zone"><button type="button" class="btn secondaire plein" id="fl-son-btn">🎵 Ajouter un son</button><div id="fl-son-panneau" class="fl-son-panneau" hidden></div></div>
     <textarea id="fl-legende" maxlength="300" rows="3" placeholder="Votre texte (facultatif) : un verset, une pensée, un témoignage…"></textarea>
     <p class="doux petit" id="fl-compte" style="text-align:right;margin:2px 0 8px">0/300</p>
     <button class="btn plein" id="fl-allumer" disabled>🔥 Allumer</button>
     <button class="btn secondaire plein" style="margin-top:8px" data-fermer>Annuler</button>`);
   const pret = () => { $('#fl-allumer').disabled = !fichier; };
+  const son = { choix: null };   // { titre_id, nom, debut } ou { style, nom }
+  brancherChoixSon(son);
   $('#fl-legende').oninput = () => { $('#fl-compte').textContent = `${$('#fl-legende').value.length}/300`; };
   $('#fl-photo').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -1191,7 +1194,8 @@ function allumerFlamme() {
     let chemin = null;
     try {
       if (genre === 'video' && fichier.duree > FLAMME_VIDEO_MAX + 1) {   // vidéo longue : plusieurs flammes qui se suivent
-        await allumerFlammesSequences(fichier, legende, fichier.debut || 0);
+        arreterApercuSon();
+        await allumerFlammesSequences(fichier, legende, fichier.debut || 0, son.choix);
         fermerModale(); bandeFlammes($('#zone-flammes'));
         return;
       }
@@ -1206,6 +1210,8 @@ function allumerFlamme() {
         if (eu) { chemin = null; throw new Error(/fetch|network/i.test(eu.message) ? 'La photo n\'a pas pu être envoyée (connexion coupée). Réessayez.' : eu.message); }
         var ligne = { media_path: chemin, media_type: 'photo', legende };
       }
+      Object.assign(ligne, champsSon(son.choix));
+      arreterApercuSon();
       const { error } = await sb.from('flammes').insert(ligne);
       if (error) throw error;
       fermerModale(); toast('🔥 Votre flamme est allumée pour 24 h.');
@@ -1218,13 +1224,122 @@ function allumerFlamme() {
     }
   };
 }
+// ===== 🎵 Son d'une flamme : une chanson MongongoWay, ou une radio gospel internationale (en direct) =====
+const STYLES_SON_FLAMME = () => STYLES_FOND.filter((x) => x.q);
+const champsSon = (c) => !c ? { son_titre_id: null, son_style: null, son_debut: 0 }
+  : c.titre_id ? { son_titre_id: c.titre_id, son_style: null, son_debut: Math.round(c.debut || 0) } : { son_titre_id: null, son_style: c.style, son_debut: 0 };
+const apercuSon = { audio: null };
+function arreterApercuSon() { try { apercuSon.audio?.pause(); } catch (_) {} apercuSon.audio = null; }
+const stationsCache = new Map();
+async function urlRadioStyle(id) {
+  if (!stationsCache.has(id)) { const st = STYLES_FOND.find((x) => x.id === id); stationsCache.set(id, st ? await stationsDuStyle(st) : []); }
+  return stationsCache.get(id);
+}
+function brancherChoixSon(son) {
+  const pan = $('#fl-son-panneau'), btn = $('#fl-son-btn');
+  // Le son s'arrête quand on ferme la fenêtre
+  new MutationObserver((_, o) => { if ($('#modale').classList.contains('cache') || !$('#fl-son-btn')) { arreterApercuSon(); o.disconnect(); } })
+    .observe($('#modale'), { attributes: true, childList: true, subtree: false });
+  const majBouton = () => {
+    btn.innerHTML = son.choix ? `🎵 ${esc(son.choix.nom)} <span class="doux petit">· changer</span>` : '🎵 Ajouter un son';
+    btn.classList.toggle('choisi', !!son.choix);
+  };
+  let onglet = 'mongongo', recherche = '';
+  const jouer = (url, debut = 0) => {
+    arreterApercuSon();
+    const a = new Audio(); a.src = url; apercuSon.audio = a;
+    a.onloadedmetadata = () => { try { if (debut) a.currentTime = debut; } catch (_) {} };
+    a.play().catch(() => {});
+    return a;
+  };
+  const dessiner = async () => {
+    pan.innerHTML = `<div class="fl-son-onglets">
+        <button type="button" class="${onglet === 'mongongo' ? 'actif' : ''}" data-onglet="mongongo">🎶 MongongoWay</button>
+        <button type="button" class="${onglet === 'gospel' ? 'actif' : ''}" data-onglet="gospel">🌍 Gospel international</button>
+        <button type="button" class="${!son.choix ? 'actif' : ''}" data-sans>🔇 Sans son</button></div>
+      <div id="fl-son-contenu"><p class="doux petit">Chargement…</p></div>`;
+    $$('[data-onglet]', pan).forEach((b) => b.onclick = () => { onglet = b.dataset.onglet; dessiner(); });
+    $('[data-sans]', pan).onclick = () => { son.choix = null; arreterApercuSon(); majBouton(); pan.hidden = true; };
+    const z = $('#fl-son-contenu', pan);
+    if (onglet === 'mongongo') {
+      const cat = (await chargerCatalogue()).filter((t) => t.audio_path);
+      const filtre = () => {
+        const q = recherche.toLowerCase();
+        const l = cat.filter((t) => !q || `${t.titre} ${t.artistes?.nom_scene || ''}`.toLowerCase().includes(q)).slice(0, 40);
+        $('#fl-son-liste', z).innerHTML = l.map((t) => `<button type="button" class="fl-son-ligne ${son.choix?.titre_id === t.id ? 'actif' : ''}" data-titre="${t.id}">
+          <b>${esc(t.titre)}</b><span class="doux petit">${esc(t.artistes?.nom_scene || '')}</span></button>`).join('') || '<p class="doux petit">Aucune chanson trouvée.</p>';
+        $$('[data-titre]', z).forEach((b) => b.onclick = async () => {
+          const t = cat.find((x) => x.id === b.dataset.titre);
+          son.choix = { titre_id: t.id, nom: `${t.titre}${t.artistes?.nom_scene ? ' — ' + t.artistes.nom_scene : ''}`, debut: 0 };
+          majBouton(); filtre();
+          let url; try { url = await urlAudio(t); } catch (_) { return toast('Écoute impossible pour cette chanson.', true); }
+          const a = jouer(url, 0);
+          $('#fl-son-debut-zone', z).innerHTML = `<label class="petit">▶ L'extrait commence à <b id="fl-son-debut-val">0:00</b>
+            <input type="range" id="fl-son-debut" min="0" max="${Math.max(0, Math.floor((t.duree_sec || 240) - 15))}" step="1" value="0" style="width:100%"></label>`;
+          a.addEventListener('loadedmetadata', () => { const r = $('#fl-son-debut'); if (r && a.duration) r.max = Math.max(0, Math.floor(a.duration - 15)); });
+          $('#fl-son-debut').oninput = (e) => { const v = Number(e.target.value); son.choix.debut = v; $('#fl-son-debut-val').textContent = duree(v); try { a.currentTime = v; a.play().catch(() => {}); } catch (_) {} };
+        });
+      };
+      z.innerHTML = `<input id="fl-son-q" placeholder="🔎 Chercher une chanson ou un artiste" value="${esc(recherche)}" autocomplete="off">
+        <div id="fl-son-liste" class="fl-son-liste"></div><div id="fl-son-debut-zone"></div>`;
+      $('#fl-son-q', z).oninput = (e) => { recherche = e.target.value; filtre(); };
+      filtre();
+    } else {
+      z.innerHTML = `<p class="doux petit" style="margin:4px 0 8px">Une <b>radio gospel en direct</b> accompagne votre flamme : la chanson entendue est celle que la radio diffuse à ce moment-là.</p>
+        <div class="fl-son-styles">${STYLES_SON_FLAMME().map((x) => `<button type="button" class="btn petit ${son.choix?.style === x.id ? '' : 'secondaire'}" data-style="${x.id}">${esc(x.nom)}</button>`).join('')}</div>`;
+      $$('[data-style]', z).forEach((b) => b.onclick = async () => {
+        const st = STYLES_FOND.find((x) => x.id === b.dataset.style);
+        son.choix = { style: st.id, nom: `Radio gospel · ${st.nom}` }; majBouton(); dessiner();
+        const stations = await urlRadioStyle(st.id);
+        if (!stations.length) return toast('Aucune radio disponible pour ce style en ce moment.', true);
+        let i = 0; const essayer = () => { const s2 = stations[i++]; if (!s2) return; const a = jouer(s2.url); a.onerror = essayer; };
+        essayer();
+      });
+    }
+  };
+  btn.onclick = () => { pan.hidden = !pan.hidden; if (!pan.hidden) dessiner(); else arreterApercuSon(); };
+}
+// Lecture du son pendant qu'on regarde une flamme
+async function lancerSonFlamme(f) {
+  arreterSonFlamme();
+  if (!f.son_titre_id && !f.son_style) return;
+  const jeton = (flammes.jetonSon = (flammes.jetonSon || 0) + 1);
+  const jouer = (url, debut = 0, suivant = null) => {
+    if (jeton !== flammes.jetonSon) return;
+    const a = new Audio(); a.src = url; flammes.son = a;
+    a.onloadedmetadata = () => { try { if (debut) a.currentTime = debut; } catch (_) {} };
+    if (suivant) a.onerror = suivant;
+    if (!flammes.pause) a.play().catch(() => {});
+  };
+  try {
+    if (f.son_titre_id) {
+      let t = (await chargerCatalogue()).find((x) => x.id === f.son_titre_id);
+      if (!t) ({ data: t } = await sb.from('titres').select('id, audio_path, video_path').eq('id', f.son_titre_id).maybeSingle());
+      if (t) jouer(await urlAudio(t), f.son_debut || 0);
+    } else {
+      const stations = await urlRadioStyle(f.son_style); let i = 0;
+      const essayer = () => { const s2 = stations[i++]; if (s2) jouer(s2.url, 0, essayer); };
+      essayer();
+    }
+  } catch (_) { /* son facultatif */ }
+}
+function arreterSonFlamme() {
+  flammes.jetonSon = (flammes.jetonSon || 0) + 1;
+  if (flammes.son) { try { flammes.son.pause(); flammes.son.removeAttribute('src'); flammes.son.load(); } catch (_) {} }
+  flammes.son = null;
+}
+async function nomSonFlamme(f) {
+  if (f.son_style) return `🌍 Radio gospel · ${STYLES_FOND.find((x) => x.id === f.son_style)?.nom || ''}`;
+  const t = (await chargerCatalogue()).find((x) => x.id === f.son_titre_id);
+  return t ? `🎵 ${t.titre}${t.artistes?.nom_scene ? ' — ' + t.artistes.nom_scene : ''}` : '🎵 Musique MongongoWay';
+}
 function nbSequences(d, debut = 0) { return Math.max(1, Math.min(FLAMME_SEQUENCES, Math.ceil((d - debut - 1) / FLAMME_VIDEO_MAX))); }
 function texteDecoupage(d, debut = 0) {
   const n = nbSequences(d, debut), fin = Math.min(d, debut + FLAMME_VIDEO_MAX * FLAMME_SEQUENCES);
   return `✂ Vidéo de ${duree(Math.round(d))} : on garde de <b>${duree(Math.round(debut))}</b> à <b>${duree(Math.round(fin))}</b>, découpé en <b>${n} flamme${n > 1 ? 's' : ''}</b> de ${FLAMME_VIDEO_MAX} s qui se suivent.`;
 }
 // Vidéo longue : découpage en séquences de 30 s, envoi de chacune, puis une flamme par séquence (dans l'ordre)
-async function allumerFlammesSequences(fichier, legende, debut = 0) {
+async function allumerFlammesSequences(fichier, legende, debut = 0, choixSon = null) {
   const infos = await dureeVideo(fichier);
   let ecranAllume = null; try { ecranAllume = await navigator.wakeLock?.request('screen'); } catch (_) {}
   const nPrevu = nbSequences(infos.d, debut);
@@ -1256,7 +1371,9 @@ async function allumerFlammesSequences(fichier, legende, debut = 0) {
     }
     for (let i = 0; i < n; i++) {   // une par une : elles s'affichent dans l'ordre
       const leg = n > 1 ? `${legende ? legende.slice(0, 290) + ' ' : ''}(${i + 1}/${n})` : legende;
-      const { data, error } = await sb.from('flammes').insert({ media_path: chemins[i], media_type: 'video', legende: leg, duree_sec: Math.round(seqs[i].duree * 10) / 10 }).select('id').single();
+      // le son continue d'une flamme à l'autre : chaque séquence reprend 30 s plus loin dans la chanson
+      const cs = champsSon(choixSon); if (cs.son_titre_id) cs.son_debut = (cs.son_debut || 0) + i * FLAMME_VIDEO_MAX;
+      const { data, error } = await sb.from('flammes').insert({ media_path: chemins[i], media_type: 'video', legende: leg, duree_sec: Math.round(seqs[i].duree * 10) / 10, ...cs }).select('id').single();
       if (error) throw error;
       ids.push(data.id);
     }
@@ -1283,6 +1400,7 @@ function ouvrirFlammes(g) {
 }
 function fermerFlammes(depuisRetour = false) {
   clearTimeout(flammes.minuterie);
+  arreterSonFlamme();
   const el = $('#flamme-plein'); if (el) { el.querySelector('video')?.pause(); el.remove(); }
   document.body.classList.remove('sans-defilement');
   if (flammes.ouvert && !depuisRetour) { flammes.ouvert = false; history.back(); }
@@ -1313,6 +1431,7 @@ function pauseFlamme(oui) {
   const v = el.querySelector('video'), barre = el.querySelector('.fp-barres span.actif i');
   if (oui && !flammes.pause) {
     flammes.pause = true;
+    try { flammes.son?.pause(); } catch (_) {}
     if (v) v.pause();
     else {
       clearTimeout(flammes.minuterie);
@@ -1321,6 +1440,7 @@ function pauseFlamme(oui) {
     }
   } else if (!oui && flammes.pause) {
     flammes.pause = false;
+    flammes.son?.play().catch(() => {});
     if (v) v.play().catch(() => {});
     else lancerMinuterieFlamme(flammes.reste);
   }
@@ -1340,6 +1460,7 @@ function afficherFlamme() {
       ? `<video src="${esc(urlFlamme(f.media_path))}" playsinline autoplay preload="auto"></video>`
       : `<img src="${esc(urlFlamme(f.media_path))}" alt="">`}</div>
     <div class="fp-zone gauche" data-fp="-1"></div><div class="fp-zone droite" data-fp="1"></div>
+    ${f.son_titre_id || f.son_style ? '<div class="fp-son" id="fp-son">🎵 …</div>' : ''}
     ${f.legende ? `<div class="fp-legende">${esc(f.legende)}</div>` : ''}
     <div class="fp-pied">
       ${mienne ? '<button class="fp-btn large" id="fp-vues">👁 … vues</button>'
@@ -1420,9 +1541,16 @@ function afficherFlamme() {
       flammes.i = Math.min(flammes.i, gr.liste.length - 1); afficherFlamme();
     };
   });
-  const v = el.querySelector('video');
+  const v = el.querySelector('video'), avecSon = !!(f.son_titre_id || f.son_style);
+  if (avecSon) {
+    if (!audio.paused) audio.pause();
+    lancerSonFlamme(f);
+    nomSonFlamme(f).then((n) => { const z = $('#fp-son'); if (z) z.textContent = n; });
+    if (f.son_titre_id) $('#fp-son')?.addEventListener('click', () => { fermerFlammes(); setTimeout(() => { location.hash = '#/titre/' + f.son_titre_id; }, 80); });
+  } else arreterSonFlamme();
   if (v) {
     if (!audio.paused) audio.pause();
+    if (avecSon) v.muted = true;   // la musique choisie remplace le son de la vidéo
     clearTimeout(flammes.minuterie);
     const barre = el.querySelector('.fp-barres span.actif i');
     let passee = false;
@@ -1436,7 +1564,7 @@ function afficherFlamme() {
     v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
   } else {
     const img = el.querySelector('.fp-media img');
-    const go = () => lancerMinuterieFlamme(FLAMME_PHOTO_MS);
+    const go = () => lancerMinuterieFlamme(avecSon ? FLAMME_PHOTO_SON_MS : FLAMME_PHOTO_MS);
     if (img.complete) go(); else { img.onload = go; img.onerror = go; }
   }
 }

@@ -1690,3 +1690,16 @@ details.outil-jauge summary { cursor: pointer; }
 .recadre { position: relative; overflow: hidden; margin: 0 auto; border-radius: 16px; background: #111; touch-action: none; cursor: grab; }
 .recadre img { position: absolute; max-width: none; user-select: none; pointer-events: none; }
 .recadre-rond { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(0,0,0,.55); border: 2px solid #fff; pointer-events: none; }
+
+/* 🎵 Son des flammes */
+.fl-son-zone { margin: 8px 0; }
+#fl-son-btn.choisi { border-color: var(--or); color: var(--texte); text-align: left; }
+.fl-son-panneau { margin-top: 8px; padding: 10px; border: 1px solid var(--ligne); border-radius: 14px; background: rgba(106,90,205,.05); }
+.fl-son-onglets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.fl-son-onglets button { border: 1px solid var(--ligne); background: none; border-radius: 14px; padding: 5px 10px; font: inherit; font-size: .85em; color: inherit; }
+.fl-son-onglets button.actif { background: var(--or); color: #1b1405; border-color: var(--or); font-weight: 700; }
+.fl-son-liste { max-height: 200px; overflow-y: auto; margin: 6px 0; }
+.fl-son-ligne { display: flex; flex-direction: column; align-items: flex-start; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--ligne); padding: 7px 4px; font: inherit; color: inherit; text-align: left; }
+.fl-son-ligne.actif { background: rgba(232,176,75,.18); }
+.fl-son-styles { display: flex; flex-wrap: wrap; gap: 6px; }
+.fp-son { position: absolute; top: 74px; left: 14px; z-index: 4; max-width: 75%; background: rgba(0,0,0,.45); color: #fff; padding: 5px 12px; border-radius: 16px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
