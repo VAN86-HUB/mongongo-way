@@ -6879,6 +6879,9 @@ const photosDe = (p) => (p?.images?.length ? p.images : p?.image_path ? [p.image
 
 // Réduit une photo (1600 px max., JPEG) pour un envoi rapide ; garde l'original en cas d'échec
 async function reduireImage(f) {
+  // Copie immédiate en mémoire : sur Android, le fichier choisi peut devenir illisible quelques instants plus tard
+  // (l'envoi partait alors dans le vide, sans message).
+  try { f = new File([await f.arrayBuffer()], f.name || 'photo.jpg', { type: f.type || 'image/jpeg' }); } catch (_) { /* on garde l'original */ }
   try {
     if (!/^image\/(jpeg|png|webp|heic|heif)/.test(f.type) && !/\.(jpe?g|png|webp|heic)$/i.test(f.name)) return f;
     const bmp = await createImageBitmap(f);

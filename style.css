@@ -1703,3 +1703,6 @@ details.outil-jauge summary { cursor: pointer; }
 .fl-son-ligne.actif { background: rgba(232,176,75,.18); }
 .fl-son-styles { display: flex; flex-wrap: wrap; gap: 6px; }
 .fp-son { position: absolute; top: 74px; left: 14px; z-index: 4; max-width: 75%; background: rgba(0,0,0,.45); color: #fff; padding: 5px 12px; border-radius: 16px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+
+/* Les messages (toasts) passent toujours devant les fenêtres */
+.toast { z-index: 9800; }
