@@ -6548,7 +6548,6 @@ async function vueFil(onglet = 'actualites') {
       let t = '';
       if (ep.interdit_jusqua) t = `⛔ Vous ne pouvez plus publier jusqu'au ${new Date(ep.interdit_jusqua).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}, à la suite d'un signalement.`;
       else if (ep.surveillance) t = '👁 Vos publications sont lues par l\'administration avant d\'être visibles.';
-      else if (ep.validees < ep.seuil) t = `🔎 Vos ${ep.seuil} premières publications sont vérifiées avant d'être visibles (${ep.validees}/${ep.seuil} validée${ep.validees > 1 ? 's' : ''}). Ensuite, vous publiez librement.`;
       if (t) $('#form-pub').insertAdjacentHTML('afterend', `<p class="etat-pub doux petit">${t}</p>`);
     });
   }
