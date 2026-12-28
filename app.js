@@ -4730,6 +4730,34 @@ function depuisLe(d) {
   return j === 1 ? 'hier' : `il y a ${j} j`;
 }
 const dureeTexte = (m) => (!m ? '—' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
+// 🏆 Classement des membres selon ce qu'ils publient (vous et votre page Theway-music n'y figurez pas)
+const COLONNES_CLASSEMENT = [['total', 'Total'], ['publications', '📝 Publications'], ['evenements', '📅 Événements'], ['directs', '🔴 Directs'],
+  ['flammes', '🔥 Flammes'], ['offres_emploi', '🧑‍💼 Offres d\'emploi'], ['appels_offres', '📢 Appels d\'offres'], ['autres_annonces', '🛒 Autres annonces'],
+  ['annonces_communion', '🏠 Annonces communion'], ['chansons', '🎵 Chansons']];
+const classementEtat = { jours: 30, tri: 'total' };
+async function ongletClassementAdmin(zone) {
+  zone.innerHTML = '<div class="vide">Chargement du classement…</div>';
+  const { data, error } = await sb.rpc('classement_contributeurs', { p_jours: classementEtat.jours });
+  if (error) { zone.innerHTML = ''; return erreur(error); }
+  const tri = classementEtat.tri;
+  const lignes = (data || []).filter((l) => l.profil_id !== '9cb22db2-35ad-4f2a-b50d-d817274886be')   // Theway-music = vous
+    .sort((a, b) => Number(b[tri]) - Number(a[tri]) || Number(b.total) - Number(a.total) || (a.nom_complet || '').localeCompare(b.nom_complet || ''));
+  const actifs = lignes.filter((l) => Number(l[tri]) > 0);
+  const medaille = (i) => ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
+  const periodes = [[7, '7 jours'], [30, '30 jours'], [90, '3 mois'], [0, 'Depuis le début']];
+  zone.innerHTML = `
+    <div class="boutons" style="margin:0 0 8px">${periodes.map(([j, t]) => `<button class="btn ${j === classementEtat.jours ? '' : 'secondaire'} petit" data-cl-periode="${j}">${t}</button>`).join('')}</div>
+    <p class="doux petit" style="margin:0 0 8px">Classés par <b>${COLONNES_CLASSEMENT.find((c) => c[0] === tri)[1]}</b>. Touchez un titre de colonne pour classer autrement. Seul ce qui est publié compte (pas ce qui attend la validation). Vous n'y figurez pas.</p>
+    ${actifs.length ? `<div class="podium">${actifs.slice(0, 3).map((l, i) => `<a href="#/membre/${l.profil_id}" class="podium-place p${i + 1}">${avatar(l.nom_complet, l.photo_path)}<span class="podium-med">${medaille(i)}</span><b>${esc(l.nom_complet || 'Membre')}</b><span class="doux petit">${l[tri]} ${tri === 'total' ? 'contenus' : ''}</span></a>`).join('')}</div>` : ''}
+    <div class="tableau-activites"><table>
+      <thead><tr><th>#</th><th>Membre</th>${COLONNES_CLASSEMENT.map(([c, t]) => `<th data-cl-tri="${c}" class="${c === tri ? 'trie' : ''}">${t}${c === tri ? ' ▼' : ''}</th>`).join('')}</tr></thead>
+      <tbody>${lignes.map((l, i) => `<tr class="${Number(l[tri]) > 0 ? '' : 'inactif'}"><td>${Number(l[tri]) > 0 ? medaille(i) : ''}</td>
+        <th><a href="#/membre/${l.profil_id}">${avatar(l.nom_complet, l.photo_path)}<span><b>${esc(l.nom_complet || 'Membre')}</b></span></a></th>
+        ${COLONNES_CLASSEMENT.map(([c]) => `<td>${Number(l[c]) ? (c === 'total' ? `<b>${l[c]}</b>` : l[c]) : '<span class="doux">·</span>'}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>`;
+  $$('[data-cl-periode]', zone).forEach((b) => b.onclick = () => { classementEtat.jours = Number(b.dataset.clPeriode); ongletClassementAdmin(zone); });
+  $$('[data-cl-tri]', zone).forEach((b) => b.onclick = () => { classementEtat.tri = b.dataset.clTri; ongletClassementAdmin(zone); });
+}
 async function ongletActivitesAdmin(zone) {
   zone.innerHTML = '<div class="vide">Chargement des activités…</div>';
   const unJour = !!activitesEtat.jour, COLS = unJour ? COLONNES_JOUR : COLONNES_ACTIVITE;
@@ -5119,6 +5147,7 @@ async function vueAdmin(onglet = 'artistes') {
       <button data-o="tarifs" class="${onglet === 'tarifs' ? 'actif' : ''}">Tarifs</button>
       <button data-o="partenaires" class="${onglet === 'partenaires' ? 'actif' : ''}">🤝 Partenaires</button>
       <button data-o="activites" class="${onglet === 'activites' ? 'actif' : ''}">📋 Activités</button>
+      <button data-o="classement" class="${onglet === 'classement' ? 'actif' : ''}">🏆 Classement</button>
       <button data-o="programmes" class="${onglet === 'programmes' ? 'actif' : ''}">📖 Programmes</button>
       <button data-o="outils" class="${onglet === 'outils' ? 'actif' : ''}">🖥 Outils</button>
     </div>
@@ -5150,6 +5179,7 @@ async function vueAdmin(onglet = 'artistes') {
   }
   if (onglet === 'partenaires') return ongletPartenairesAdmin(zone);
   if (onglet === 'activites') return ongletActivitesAdmin(zone);
+  if (onglet === 'classement') return ongletClassementAdmin(zone);
   if (onglet === 'programmes') return ongletProgrammesAdmin(zone);
   if (onglet === 'outils') return ongletOutilsAdmin(zone);
   if (onglet === 'signalements') {
