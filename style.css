@@ -1706,3 +1706,15 @@ details.outil-jauge summary { cursor: pointer; }
 
 /* Les messages (toasts) passent toujours devant les fenêtres */
 .toast { z-index: 9800; }
+
+/* 📜 Lecture du jour dans la barre du fil ; raccourcis sur une seule ligne, sans défilement */
+.onglets-fil .lecture-fil { position: relative; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; font-size: 20px; border-radius: 999px; }
+.onglets-fil .lecture-fil i { position: absolute; top: 4px; right: 2px; font-style: normal; font-size: 10px; font-weight: 800; line-height: 1; }
+.onglets-fil .lecture-fil.fait i { background: #2e9e5b; color: #fff; border-radius: 50%; width: 15px; height: 15px; display: flex; align-items: center; justify-content: center; }
+.onglets-fil .lecture-fil i.a-faire { width: 9px; height: 9px; border-radius: 50%; background: #e04848; top: 7px; right: 6px; }
+.rangee-bible-accueil { flex-wrap: nowrap !important; overflow: hidden !important; margin: 2px 0 8px !important; padding: 0 !important; }
+.rangee-bible-accueil { gap: 6px !important; justify-content: space-between; }
+.rangee-bible-accueil > a { flex: 1 1 auto; min-width: 0; justify-content: center; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 7px 9px !important; font-size: 13.5px !important; position: relative; overflow: visible; }
+/* « NOUVEAU » devient une pastille rouge dans le coin, pour garder la ligne sur une seule largeur d'écran */
+.rangee-bible-accueil .puce-accueil.ens small { position: absolute; top: -6px; right: -2px; font-size: 8.5px !important; padding: 1px 5px !important; margin: 0 !important; line-height: 1.3; }
+.rangee-bible-accueil { overflow: visible !important; padding-top: 7px !important; margin-top: -3px !important; }

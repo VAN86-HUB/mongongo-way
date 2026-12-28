@@ -10246,6 +10246,7 @@ function ongletsFil(actif, nbAutre, enDirect, nouveautes = null) {
       <button data-fil="actualites" class="${actif === 'actualites' ? 'actif' : ''}">Actualités${p('actualites')}</button>
       <button data-fil="evenements" class="${actif === 'evenements' ? 'actif' : ''}">Événements${p('evenements')}</button>
       <button data-fil="directs" class="${actif === 'directs' ? 'actif' : ''}">${enDirect ? '<span class="point-direct"></span> ' : ''}Directs</button>
+      ${boutonLectureFil()}
       <button class="loupe-fil" data-loupe title="Rechercher un membre" aria-label="Rechercher un membre"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
     </div>`;
 }
@@ -11190,6 +11191,12 @@ async function vueBibleSuivi(date) {
 }
 
 // Ligne fine sur l'Accueil : la lecture du jour (✓ quand elle est faite)
+// 📜 Lecture du jour : un bouton fixe dans la barre Actualités · Événements · Directs
+const lectureFil = { href: '', fait: false, titre: '' };
+function boutonLectureFil() {
+  if (!lectureFil.href) return '<a class="loupe-fil lecture-fil" hidden></a>';
+  return `<a class="loupe-fil lecture-fil ${lectureFil.fait ? 'fait' : ''}" href="${lectureFil.href}" title="${esc(lectureFil.fait ? 'Lecture du jour faite' : 'Lecture du jour : ' + lectureFil.titre)}" aria-label="Lecture du jour">📜${lectureFil.fait ? '<i>✓</i>' : '<i class="a-faire"></i>'}</a>`;
+}
 async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-accueil')) {
   if (!zone || !etat.session) return;
   // Une seule rangée de raccourcis, qui défile sur le côté : Bible · Communions · Lecture du jour · Enseignement
@@ -11202,7 +11209,9 @@ async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-a
         await livresBible();
         const auj = dateKin();
         const [p, { data: lu }] = await Promise.all([programmeDuJour(auj), sb.from('bible_lectures').select('date_prevue').eq('profil_id', etat.session.user.id).eq('date_prevue', auj).maybeSingle()]);
-        if (p && !p.avant) lecture = `<a class="puce-accueil lecture ${lu ? 'fait' : ''}" href="#/bible${lu ? '' : '/jour/' + auj}" title="${esc(refPassage(p))}">${lu ? '✓ Lecture faite' : '📜 Lecture du jour'}</a>`;
+        if (p && !p.avant) Object.assign(lectureFil, { href: `#/bible/jour/${auj}`, fait: !!lu, titre: refPassage(p) });
+        else Object.assign(lectureFil, { href: '', fait: false, titre: '' });
+        document.querySelectorAll('.onglets-fil .lecture-fil').forEach((b) => { b.outerHTML = boutonLectureFil(); });
       } catch (_) {}
     })(),
     (async () => {
