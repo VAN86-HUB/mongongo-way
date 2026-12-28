@@ -1726,3 +1726,5 @@ details.outil-jauge summary { cursor: pointer; }
 .onglets-fil .pastille { margin-left: 3px; }
 .rangee-bible-accueil > a { font-size: clamp(11.5px, 3.5vw, 15px) !important; padding: 7px clamp(5px, 2vw, 10px) !important; overflow: hidden; }
 .rangee-bible-accueil > a.puce-accueil.ens { overflow: visible; }
+
+.etat-pub { margin: -6px 4px 12px; }

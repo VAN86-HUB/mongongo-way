@@ -5154,7 +5154,7 @@ async function vueAdmin(onglet = 'artistes') {
   if (onglet === 'outils') return ongletOutilsAdmin(zone);
   if (onglet === 'signalements') {
     const { data: sig, error: errSig } = await sb.from('signalements')
-      .select('*, auteur:profils!auteur_id(nom_complet), cible:profils!cible_profil_id(nom_complet), publications(id, texte, evt_titre, statut), annonces(id, titre, statut)')
+      .select('*, auteur:profils!auteur_id(nom_complet), cible:profils!cible_profil_id(nom_complet), publications(id, texte, evt_titre, statut, auteur_id, profils!auteur_id(nom_complet)), annonces(id, titre, statut)')
       .order('statut').order('cree_le', { ascending: false }).limit(100);
     if (errSig) erreur(errSig);
     const liste = sig || [];
@@ -5169,6 +5169,7 @@ async function vueAdmin(onglet = 'artistes') {
         </div>
         ${x.statut === 'nouveau' ? `<div class="boutons">
           ${x.publications?.statut === 'publie' || x.annonces?.statut === 'publie' ? '<button class="btn danger petit" data-masquer>Masquer le contenu</button>' : ''}
+          ${x.publications?.auteur_id || x.cible_profil_id ? `<button class="btn secondaire petit" data-restreindre="${x.publications?.auteur_id || x.cible_profil_id}" data-nom="${esc(x.publications?.profils?.nom_complet || x.cible?.nom_complet || '')}">🛡 Restreindre l'auteur</button>` : ''}
           <button class="btn petit" data-sig-statut="traite">✓ Traité</button>
           <button class="btn secondaire petit" data-sig-statut="rejete">Rejeter</button></div>` : ''}
       </div>`).join('') || '<div class="vide"><span class="grand">⚑</span>Aucun signalement.</div>';
@@ -6533,8 +6534,24 @@ async function vueFil(onglet = 'actualites') {
     }
     return chemins;
   };
-  const apresEnvoi = () => toast(estAdmin() || estModerateur() ? 'Publié.' : 'Envoyé ! Visible par tous après validation de l\'administrateur.');
+  const apresEnvoi = (statut) => toast(statut === 'publie' ? '✓ Publié.' : 'Envoyé ! Visible par tous après validation de l\'administrateur.');
+  const erreurPub = (err) => {
+    const m = /PUBLICATION_INTERDITE:(.+)$/.exec(err?.message || '');
+    if (m) { toast(`⛔ Vous ne pouvez plus publier jusqu'au ${m[1].trim()}, à la suite d'un signalement.`, true); return; }
+    erreur(err);
+  };
 
+  // Où en est le membre : 5 premières publications vérifiées, surveillance ou interdiction
+  if ($('#form-pub') && !estAdmin() && !estModerateur()) {
+    sb.rpc('mon_etat_publication').then(({ data: ep }) => {
+      if (!ep || !$('#form-pub')) return;
+      let t = '';
+      if (ep.interdit_jusqua) t = `⛔ Vous ne pouvez plus publier jusqu'au ${new Date(ep.interdit_jusqua).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}, à la suite d'un signalement.`;
+      else if (ep.surveillance) t = '👁 Vos publications sont lues par l\'administration avant d\'être visibles.';
+      else if (ep.validees < ep.seuil) t = `🔎 Vos ${ep.seuil} premières publications sont vérifiées avant d'être visibles (${ep.validees}/${ep.seuil} validée${ep.validees > 1 ? 's' : ''}). Ensuite, vous publiez librement.`;
+      if (t) $('#form-pub').insertAdjacentHTML('afterend', `<p class="etat-pub doux petit">${t}</p>`);
+    });
+  }
   $('#form-pub')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const texte = $('#pub-texte').value.trim(), fichiers = photosPub.fichiers(), vid = await videoPub?.fichier();
@@ -6543,10 +6560,10 @@ async function vueFil(onglet = 'actualites') {
     try {
       const video_path = await envoyerVideoPub(vid, b);
       const images = await envoyerImages(fichiers, b);
-      const { error: e2 } = await sb.from('publications').insert({ auteur_id: uid, type: 'message', texte: texte || null, images, image_path: images[0] || null, video_path });
+      const { data: cree, error: e2 } = await sb.from('publications').insert({ auteur_id: uid, type: 'message', texte: texte || null, images, image_path: images[0] || null, video_path }).select('statut').single();
       if (e2) { if (images.length) sb.storage.from('publications').remove(images); if (video_path) sb.storage.from('videos-pub').remove([video_path]); throw e2; }
-      apresEnvoi(); vueFil('actualites');
-    } catch (err) { erreur(err); b.disabled = false; b.textContent = libelle; }
+      apresEnvoi(cree?.statut); vueFil('actualites');
+    } catch (err) { erreurPub(err); b.disabled = false; b.textContent = libelle; }
   });
   $('#btn-annoncer')?.addEventListener('click', () => { $('#form-evt').classList.toggle('cache'); });
   brancherChampsBillet();
@@ -6564,11 +6581,11 @@ async function vueFil(onglet = 'actualites') {
         auteur_id: uid, type: 'evenement', evt_titre: $('#evt-titre').value.trim(), evt_date: d.toISOString(),
         evt_lieu: $('#evt-lieu').value.trim() || null, texte: $('#evt-texte').value.trim() || null, images, image_path: images[0] || null, video_path,
         ...lireChampsBillet()
-      }).select('id').single();
+      }).select('id, statut').single();
       if (e2) { if (images.length) sb.storage.from('publications').remove(images); throw e2; }
       if (cats.length) await enregistrerCategories(cree.id, cats);
-      apresEnvoi(); vueFil('evenements');
-    } catch (err) { erreur(err); b.disabled = false; b.textContent = libelle; }
+      apresEnvoi(cree?.statut); vueFil('evenements');
+    } catch (err) { erreurPub(err); b.disabled = false; b.textContent = libelle; }
   });
 
   // J'aime, commentaires, suppression
@@ -8701,6 +8718,41 @@ async function vueModeration() {
   };
 }
 // ---------- 🔑 Mot de passe oublié : réinitialisation par l'administrateur, puis nouveau mot de passe choisi par le membre ----------
+// 🛡 Après un signalement : interdire de publier pendant un temps, ou lire chaque publication avant validation
+async function fenetreRestriction(id, nom) {
+  const { data: r } = await sb.from('restrictions_publication').select('*').eq('profil_id', id).maybeSingle();
+  const { data: nbv } = await sb.rpc('publications_validees', { p_profil: id });
+  const actifInterdit = r?.interdit_jusqua && new Date(r.interdit_jusqua) > new Date();
+  ouvrirModale(`<h2 style="margin-top:0">🛡 Droit de publier</h2>
+    <p style="margin-top:0"><b>${esc(nom || 'Ce membre')}</b> · ${nbv ?? 0} publication${nbv > 1 ? 's' : ''} validée${nbv > 1 ? 's' : ''}
+      ${(nbv ?? 0) >= 5 ? ' · publie librement' : ` · encore ${5 - (nbv ?? 0)} à valider avant de publier librement`}</p>
+    <div class="carte" style="margin:8px 0">
+      ${actifInterdit ? `<p>⛔ <b>Interdit de publier</b> jusqu'au ${momentPrecis(r.interdit_jusqua)}.</p>` : '<p class="doux petit" style="margin:0 0 6px">⛔ Interdire de publier pendant :</p>'}
+      <div class="boutons">${[[1, '1 jour'], [3, '3 jours'], [7, '7 jours'], [30, '30 jours']].map(([j, t]) => `<button class="btn ${actifInterdit ? 'secondaire' : 'danger'} petit" data-jours="${j}">${t}</button>`).join('')}
+        ${actifInterdit ? '<button class="btn petit" data-jours="0">Lever l\'interdiction</button>' : ''}</div>
+    </div>
+    <div class="carte" style="margin:8px 0">
+      <label class="interrupteur-ligne" style="margin:0"><input type="checkbox" id="rs-surv" ${r?.surveillance ? 'checked' : ''}> <span>👁 <b>Lire avant publication</b><br><span class="doux petit">Chaque publication de ce membre attend votre validation, même après ses 5 premières.</span></span></label>
+    </div>
+    <label for="rs-motif">Motif (facultatif)</label><input id="rs-motif" maxlength="500" value="${esc(r?.motif || '')}" placeholder="Ex. : publication signalée pour propos déplacés">
+    <button class="btn secondaire plein" style="margin-top:12px" data-fermer>Fermer</button>`);
+  const enregistrer = async (champs, message) => {
+    const { error } = await sb.from('restrictions_publication').upsert({ profil_id: id, motif: $('#rs-motif').value.trim() || null, decide_par: etat.session.user.id, decide_le: new Date().toISOString(), ...champs });
+    if (error) return erreur(error);
+    toast(message); fenetreRestriction(id, nom);
+  };
+  $$('[data-jours]').forEach((b) => b.onclick = () => {
+    const j = Number(b.dataset.jours);
+    enregistrer({ interdit_jusqua: j ? new Date(Date.now() + j * 864e5).toISOString() : null, surveillance: $('#rs-surv').checked },
+      j ? `⛔ ${nom || 'Le membre'} ne peut plus publier pendant ${j} jour${j > 1 ? 's' : ''}.` : '✓ Interdiction levée.');
+  });
+  $('#rs-surv').onchange = (e) => enregistrer({ surveillance: e.target.checked, interdit_jusqua: actifInterdit ? r.interdit_jusqua : null },
+    e.target.checked ? '👁 Ses publications seront lues avant d\'être visibles.' : '✓ Il publie de nouveau librement (s\'il a 5 publications validées).');
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-restreindre]');
+  if (b) { e.preventDefault(); fenetreRestriction(b.dataset.restreindre, b.dataset.nom); }
+});
 function reinitialiserMotDePasse(p) {
   ouvrirModale(`<h2 style="margin-top:0">🔑 Réinitialiser le mot de passe</h2>
     <p>Un <b>mot de passe provisoire</b> sera créé pour <b>${esc(p.nom_complet || 'ce membre')}</b>. À sa prochaine connexion, il devra choisir lui-même un nouveau mot de passe.</p>
@@ -8867,6 +8919,7 @@ async function vueMembre(id) {
           <button class="btn ${genrePage === 'dirigeant' ? '' : 'secondaire'} petit" data-page="dirigeant">👑 Dirigeant</button>
           ${genrePage ? '<button class="lien-bouton petit" data-page="">Retirer</button>' : ''}</div>` : ''}
         ${estAdmin() && !moi ? '<div style="margin-top:8px"><button class="btn secondaire petit" id="reinit-mdp">🔑 Réinitialiser le mot de passe</button></div>' : ''}
+        ${(estAdmin() || estModerateur()) && !moi ? `<div style="margin-top:8px"><button class="btn secondaire petit" data-restreindre="${p.id}" data-nom="${esc(p.nom_complet || '')}">🛡 Droit de publier</button></div>` : ''}
         ${estAdmin() && !moi && p.role !== 'admin' ? `<div style="margin-top:8px">${estModB ? '<span class="badge publie">🛡 Administrateur B</span> <button class="lien-bouton petit" id="mod-b" data-oui="0">Retirer ce rôle</button>' : '<button class="btn secondaire petit" id="mod-b" data-oui="1">🛡 Nommer administrateur B</button>'}</div>` : ''}
         <div class="compteurs-membre"><span><b>${nb.priorites}</b> priorité${nb.priorites > 1 ? 's' : ''}</span><span><b>${nb.choisi_par}</b> l'${nb.choisi_par > 1 ? 'ont' : 'a'} choisi${moi ? '(e)' : ''}</span><span><b>${elements.length}</b> partage${elements.length > 1 ? 's' : ''}</span></div>
       </div>
