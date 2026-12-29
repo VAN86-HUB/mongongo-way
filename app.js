@@ -8982,6 +8982,9 @@ async function vueMembre(id) {
     const g = b.dataset.page || null;
     const { error: e2 } = await sb.rpc('definir_page', { p_profil: p.id, p_genre: g });
     if (e2) return erreur(e2);
+    // on met tout de suite à jour la liste des pages (sinon le bouton « Retirer » n'apparaissait pas)
+    if (g) pagesSpeciales.set(id, g); else pagesSpeciales.delete(id);
+    try { await chargerPagesSpeciales(); } catch (_) {}
     toast(g ? `${p.nom_complet || 'Ce compte'} est maintenant une page ${NOM_PAGE[g]}.` : 'Page spéciale retirée : compte ordinaire.');
     vueMembre(id);
   });
