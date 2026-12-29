@@ -9016,7 +9016,10 @@ async function vueMembre(id) {
     ${estAdmin() || moi || art || pro ? `<div class="carte cp-apropos"><h3>À propos</h3>
       ${estAdmin() || moi ? `<div class="cp-ligne" title="Visible seulement par ${moi && !estAdmin() ? 'vous et ' : ''}l'administration">📍 ${lieuMembre ? esc(lieuMembre.ville + ', ' + lieuMembre.pays) : '<span class="doux">pays et ville non renseignés</span>'} <span class="doux petit">· 🔒 ${moi && !estAdmin() ? 'vous et l\'administration' : 'administration seulement'}</span></div>` : ''}
       ${art ? `<a class="cp-ligne" href="#/a/${art.id}">♪ Page artiste <span class="doux">›</span></a>` : ''}
-      ${pro ? `<a class="cp-ligne" href="#/cv/${p.id}">💼 Profil professionnel <span class="doux">›</span></a>` : ''}
+      ${moi ? (pro
+          ? `<a class="cp-ligne" href="#/cv/${p.id}">💼 Mon profil professionnel <span class="doux">voir ›</span></a><a class="cp-ligne" href="#/pro">✏️ Modifier mon profil professionnel <span class="doux">›</span></a>`
+          : '<a class="cp-ligne cp-creer-pro" href="#/pro">💼 <span><b>Créer mon profil professionnel</b><br><span class="doux petit">Métier, expériences, CV : pour les recruteurs et le carnet d\'adresses</span></span> <span class="doux">›</span></a>')
+        : pro ? `<a class="cp-ligne" href="#/cv/${p.id}">💼 Profil professionnel <span class="doux">›</span></a>` : ''}
     </div>` : ''}
     ${(estAdmin() || estModerateur()) && !moi ? `<details class="cp-admin"><summary>🛡 Administration</summary>
       <div class="cp-admin-corps">

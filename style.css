@@ -1774,3 +1774,4 @@ a.cp-ligne span.doux { margin-left: auto; }
 .cp-admin summary { cursor: pointer; font-weight: 700; color: #5a4bc0; }
 .cp-admin-corps { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; }
 .cp-plus-menu[hidden] { display: none; }
+.cp-creer-pro { background: rgba(232,176,75,.12); border-radius: 12px; padding: 10px !important; margin-top: 4px; }
