@@ -113,6 +113,51 @@ function avatar(nom, photo, classe = 'avatar petit-avatar', lien = null) {
 }
 // ---------- Pages Artiste (⭐ dorée) et Dirigeant (👑) ----------
 let pagesSpeciales = new Map();   // profil → 'artiste' | 'dirigeant'
+// 🎨 Secteurs artistiques : un artiste peut en avoir plusieurs (musicien et comédien, par exemple)
+const SECTEURS_ARTISTE = {
+  chanteur: '🎤 Chanteur·se', instrumentiste: '🎸 Instrumentiste', compositeur: '🎼 Compositeur·rice', producteur: '🎧 Producteur·rice / son',
+  comedien: '🎭 Comédien·ne (théâtre)', acteur: '🎬 Acteur·rice (cinéma, séries)', videaste: '📹 Vidéaste / réalisateur·rice', danseur: '💃 Danseur·se / chorégraphe',
+  poete: '🖋 Poète / slameur·se', humoriste: '😄 Humoriste', peintre: '🎨 Peintre / dessinateur·rice', photographe: '📷 Photographe',
+  ecrivain: '✍️ Écrivain·e / auteur·rice', animateur: '🎙 Animateur·rice / présentateur·rice', styliste: '🧵 Styliste / mode', autre: '✨ Autre' };
+async function remplirSecteurs(racine = document) {
+  for (const z of $$('[data-secteurs]', racine)) {
+    const id = z.dataset.secteurs, moi = id === etat.session?.user.id, gestion = estAdmin() || estModerateur();
+    const [{ data: l }, { data: artiste }] = await Promise.all([
+      sb.from('artistes_secteurs').select('secteur, precision').eq('profil_id', id), sb.rpc('est_artiste', { p: id })]);
+    const liste = l || [];
+    if (!artiste && !liste.length) { z.innerHTML = ''; continue; }
+    const nom = $('h1')?.textContent || '';
+    z.innerHTML = `${liste.map((x) => `<span class="secteur-puce">${esc(x.secteur === 'autre' && x.precision ? '✨ ' + x.precision : SECTEURS_ARTISTE[x.secteur])}</span>`).join('')}
+      ${moi || gestion ? `<button class="lien-bouton petit" data-choisir-secteurs="${id}">${liste.length ? '✏️ Secteurs' : '🎨 Indiquer ' + (moi ? 'mes secteurs artistiques' : 'ses secteurs artistiques')}</button>` : ''}`;
+    z.querySelector('[data-choisir-secteurs]')?.addEventListener('click', () => choisirSecteurs(id, nom, () => remplirSecteurs(racine)));
+  }
+}
+async function choisirSecteurs(id, nom = '', apres = null) {
+  const { data: l } = await sb.from('artistes_secteurs').select('secteur, precision').eq('profil_id', id);
+  const choisis = new Set((l || []).map((x) => x.secteur)), autre = (l || []).find((x) => x.secteur === 'autre')?.precision || '';
+  const moi = id === etat.session.user.id;
+  ouvrirModale(`<h2 style="margin-top:0">🎨 Secteurs artistiques</h2>
+    <p class="doux petit" style="margin-top:0">${moi ? 'Dans quel(s) domaine(s) êtes-vous artiste ?' : `Dans quel(s) domaine(s) ${esc(nom || 'ce membre')} est-il artiste ?`} Cochez-en autant que nécessaire.</p>
+    <div class="secteurs-choix">${Object.entries(SECTEURS_ARTISTE).map(([k, t]) => `<label class="${choisis.has(k) ? 'actif' : ''}"><input type="checkbox" value="${k}" ${choisis.has(k) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
+    <input id="sec-autre" maxlength="60" placeholder="Précisez « Autre » (ex. : sculpteur, DJ…)" value="${esc(autre)}" ${choisis.has('autre') ? '' : 'hidden'} style="margin-top:8px">
+    <button class="btn plein" id="sec-ok" style="margin-top:12px">Enregistrer</button>
+    <button class="btn secondaire plein" style="margin-top:8px" data-fermer>Annuler</button>`);
+  $$('.secteurs-choix input').forEach((c) => c.onchange = () => { c.parentElement.classList.toggle('actif', c.checked); if (c.value === 'autre') $('#sec-autre').hidden = !c.checked; });
+  $('#sec-ok').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    const sel = $$('.secteurs-choix input:checked').map((c) => c.value);
+    if (!sel.length) { b.disabled = false; return toast('Cochez au moins un secteur.', true); }
+    const prec = $('#sec-autre').value.trim() || null;
+    const { error: e1 } = await sb.from('artistes_secteurs').delete().eq('profil_id', id).not('secteur', 'in', `(${sel.join(',')})`);
+    if (e1) { b.disabled = false; return erreur(e1); }
+    const { error: e2 } = await sb.from('artistes_secteurs').upsert(sel.map((k) => ({ profil_id: id, secteur: k, precision: k === 'autre' ? prec : null })));
+    if (e2) { b.disabled = false; return erreur(e2); }
+    fermerModale(); toast('✓ Secteurs artistiques enregistrés.');
+    if (apres) apres(); else remplirSecteurs();
+  };
+}
+// Les zones « secteurs » se remplissent dès qu'une page de profil s'affiche
+new MutationObserver(() => { if (vue.querySelector('[data-secteurs]:empty')) remplirSecteurs(vue); }).observe(vue, { childList: true });
 async function chargerPagesSpeciales() {
   const { data } = await sb.from('pages_speciales').select('profil_id, genre');
   pagesSpeciales = new Map((data || []).map((x) => [x.profil_id, x.genre]));
@@ -4293,6 +4338,7 @@ async function vueProfil() {
       <input type="file" id="fichier-photo" accept="image/*" class="cache">
       <div>
         <h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>
+        <div class="secteurs-art" data-secteurs="${etat.session.user.id}"></div>
         <div class="doux">${esc(p.telephone || '')}${estAdmin() ? ' · <span style="color:var(--or)">Administrateur</span>' : ''}</div>
       </div>
     </div>
@@ -8942,6 +8988,7 @@ async function vueMembre(id) {
       <div style="min-width:0"><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>${moi ? '' : `<div class="petit" data-presence="${p.id}"></div>`}
         <div class="doux">${genrePage ? `<span class="etiquette-page ${genrePage}">${genrePage === 'artiste' ? '★ Page Artiste' : '👑 Dirigeant'}</span>` : p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div>
         ${pro?.titre ? `<div class="doux petit">💼 ${esc(pro.titre)}</div>` : ''}
+        <div class="secteurs-art" data-secteurs="${p.id}"></div>
         ${estAdmin() || moi ? `<div class="petit" title="Visible seulement par ${moi && !estAdmin() ? 'vous et ' : ''}l'administration">📍 ${lieuMembre ? esc(lieuMembre.ville + ', ' + lieuMembre.pays) : '<span class="doux">pays et ville non renseignés</span>'} <span class="doux">· 🔒 ${moi && !estAdmin() ? 'visible par vous et l\'administration' : 'administration seulement'}</span></div>` : ''}
         ${(estAdmin() || estModerateur()) && !moi ? `<div class="designer-page" style="margin-top:8px"><span class="doux petit">Page spéciale :</span>
           <button class="btn ${genrePage === 'artiste' ? '' : 'secondaire'} petit" data-page="artiste">★ Artiste</button>
@@ -8986,7 +9033,8 @@ async function vueMembre(id) {
     if (g) pagesSpeciales.set(id, g); else pagesSpeciales.delete(id);
     try { await chargerPagesSpeciales(); } catch (_) {}
     toast(g ? `${p.nom_complet || 'Ce compte'} est maintenant une page ${NOM_PAGE[g]}.` : 'Page spéciale retirée : compte ordinaire.');
-    vueMembre(id);
+    await vueMembre(id);
+    if (g === 'artiste') choisirSecteurs(id, p.nom_complet);
   });
   $('#btn-bloquer')?.addEventListener('click', () => basculerBlocage(id, p.nom_complet, () => vueMembre(id)));
   $('#btn-signaler-membre')?.addEventListener('click', () => signaler({ cible_profil_id: id }, 'ce membre'));

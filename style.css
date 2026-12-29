@@ -1736,3 +1736,11 @@ details.outil-jauge summary { cursor: pointer; }
 .podium-place.p1 { background: rgba(232,176,75,.25); padding-top: 18px; }
 .podium-med { font-size: 1.4em; line-height: 1; }
 .tableau-activites th.trie { color: var(--or); }
+
+/* 🎨 Secteurs artistiques */
+.secteurs-art { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 4px 0; }
+.secteurs-art:empty { display: none; }
+.secteur-puce { font-size: .8em; padding: 2px 9px; border-radius: 12px; background: rgba(232,176,75,.18); color: var(--texte); }
+.secteurs-choix { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.secteurs-choix label { display: flex; gap: 6px; align-items: center; padding: 8px; border: 1px solid var(--ligne); border-radius: 12px; font-size: .88em; cursor: pointer; }
+.secteurs-choix label.actif { border-color: var(--or); background: rgba(232,176,75,.15); }
