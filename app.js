@@ -9743,6 +9743,63 @@ async function vuePro() {
 }
 
 // ---------- Vue « CV » d'un membre (ce que voit un recruteur) ----------
+// 📥 Télécharger un CV : on le demande au propriétaire ; s'il accorde, un seul téléchargement est possible
+async function brancherTelechargementCv(id, uid, nom, cvPath) {
+  if (id !== uid) {
+    const z = $('#zone-dl-cv'); if (!z) return;
+    const { data: d } = await sb.from('demandes_cv').select('*').eq('cv_profil_id', id).eq('demandeur_id', uid).order('cree_le', { ascending: false }).limit(1).maybeSingle();
+    const dessiner = (dem) => {
+      z.innerHTML = dem?.statut === 'accordee' ? '<button class="btn" id="dl-cv">⬇ Télécharger le CV</button>'
+        : dem?.statut === 'en_attente' ? '<button class="btn secondaire" disabled>⏳ Demande envoyée</button>'
+        : `<button class="btn secondaire" id="demander-cv">📥 Demander à télécharger</button>${dem?.statut === 'telechargee' ? '<span class="doux petit" style="align-self:center">✓ déjà téléchargé une fois</span>' : dem?.statut === 'refusee' ? '<span class="doux petit" style="align-self:center">demande précédente refusée</span>' : ''}`;
+      $('#demander-cv')?.addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        const { data: n, error } = await sb.from('demandes_cv').insert({ cv_profil_id: id, demandeur_id: uid }).select('*').single();
+        if (error) { e.currentTarget.disabled = false; return error.code === '23505' ? toast('Vous avez déjà une demande en cours.') : erreur(error); }
+        toast(`📥 Demande envoyée à ${nom}. Vous serez prévenu de sa réponse.`); dessiner(n);
+      });
+      $('#dl-cv')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget; b.disabled = true; b.textContent = 'Téléchargement…';
+        try {
+          const u = await urlFichierPro(cvPath);
+          if (!u) throw new Error('CV indisponible.');
+          const r = await fetch(u); if (!r.ok) throw new Error('Le téléchargement a échoué. Réessayez.');
+          const blob = await r.blob();
+          const { data: ok, error } = await sb.rpc('marquer_cv_telecharge', { p_id: dem.id });
+          if (error) throw error;
+          if (!ok) throw new Error('Cette autorisation a déjà été utilisée.');
+          // enregistrement dans les Téléchargements du téléphone
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+          a.download = `CV-${(nom || 'membre').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-')}.pdf`;
+          document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+          toast('✓ CV téléchargé : retrouvez-le dans les Téléchargements de votre téléphone.');
+          dessiner({ ...dem, statut: 'telechargee' });
+        } catch (err) { b.disabled = false; b.textContent = '⬇ Télécharger le CV'; erreur(err); }
+      });
+    };
+    dessiner(d);
+    return;
+  }
+  // Propriétaire : demandes reçues
+  const z = $('#demandes-cv'); if (!z) return;
+  const charger = async () => {
+    const { data } = await sb.from('demandes_cv').select('*, profils!demandeur_id(nom_complet, photo_path)').eq('cv_profil_id', uid).order('cree_le', { ascending: false }).limit(30);
+    const l = data || [], att = l.filter((x) => x.statut === 'en_attente'), autres = l.filter((x) => x.statut !== 'en_attente');
+    const etiquette = { accordee: '✅ accordée', refusee: '❌ refusée', telechargee: '⬇ téléchargé' };
+    z.innerHTML = l.length ? `<div class="carte"><h3 style="margin-top:0">📥 Demandes de téléchargement ${att.length ? `<span class="badge en_attente">${att.length}</span>` : ''}</h3>
+      ${att.map((x) => `<div class="ligne-priorite">${avatar(x.profils?.nom_complet, x.profils?.photo_path, undefined, x.demandeur_id)}<a href="#/membre/${x.demandeur_id}" style="flex:1;min-width:0"><b>${esc(x.profils?.nom_complet || 'Membre')}</b><div class="doux petit">${momentPrecis(x.cree_le)}</div></a>
+        <button class="btn petit" data-accorder="${x.id}">Accorder</button><button class="lien-bouton petit" data-refuser="${x.id}" style="color:var(--rouge)">Refuser</button></div>`).join('')}
+      ${autres.length ? `<details style="margin-top:6px"><summary class="doux petit">Historique (${autres.length})</summary>${autres.map((x) => `<div class="doux petit" style="padding:4px 0">${esc(x.profils?.nom_complet || 'Membre')} · ${etiquette[x.statut] || x.statut} · ${momentPrecis(x.decide_le || x.cree_le)}</div>`).join('')}</details>` : ''}
+      <p class="doux petit" style="margin:6px 0 0">Une autorisation permet un seul téléchargement.</p></div>` : '';
+    $$('[data-accorder],[data-refuser]', z).forEach((b) => b.onclick = async () => {
+      const oui = !!b.dataset.accorder;
+      const { error } = await sb.rpc('repondre_demande_cv', { p_id: b.dataset.accorder || b.dataset.refuser, p_accord: oui });
+      if (error) return erreur(error);
+      toast(oui ? '✅ Téléchargement accordé : le membre est prévenu.' : 'Demande refusée.'); charger();
+    });
+  };
+  charger();
+}
 async function vueCv(id) {
   chargement();
   const uid = etat.session.user.id;
@@ -9788,9 +9845,9 @@ async function vueCv(id) {
     </div>
     ${id !== uid ? `<div class="actions" style="justify-content:flex-start">
       <a class="btn" href="#/messages/${id}/dossier/-">✉ Contacter</a>
-      ${pp.cv_path ? '<button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button>' : ''}
+      ${pp.cv_path ? '<button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button><span id="zone-dl-cv"></span>' : ''}
       ${!dejaRecommande ? '<button class="btn secondaire" id="recommander">👍 Recommander</button>' : ''}
-    </div>` : pp.cv_path ? '<div class="actions" style="justify-content:flex-start"><button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button></div>' : ''}
+    </div>` : pp.cv_path ? '<div class="actions" style="justify-content:flex-start"><button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button></div><div id="demandes-cv"></div>' : ''}
     ${pp.resume ? `<div class="carte"><h3 style="margin-top:0">Présentation</h3><p style="margin:0">${texteRiche(pp.resume)}</p></div>` : ''}
     ${actsCv?.length ? `<div class="carte"><h3 style="margin-top:0">Activités</h3>${actsCv.map((a) => `<div class="cv-element"><b>🛠 ${esc(a.activite)}</b>${a.details ? ` <span class="doux petit">· ${esc(a.details)}</span>` : ''}<div class="doux petit">📍 ${lieuActivite(a)}</div>${miniPhotos(a.photos)}</div>`).join('')}</div>` : ''}
     ${urlsGalerie.length ? `<div class="carte"><h3 style="margin-top:0">En images</h3><div class="galerie-pro lecture">${urlsGalerie.map((g, i) => `<figure><img src="${esc(g.url)}" alt="" data-galerie-i="${i}">${g.legende ? `<figcaption>${esc(g.legende)}</figcaption>` : ''}</figure>`).join('')}</div></div>` : ''}
@@ -9818,6 +9875,7 @@ async function vueCv(id) {
 
   $$('[data-galerie-i]').forEach((im) => im.onclick = () => visionneuse(urlsGalerie.map((g) => g.url), +im.dataset.galerieI));
   $('#ouvrir-cv')?.addEventListener('click', async () => { const u = await urlFichierPro(pp.cv_path); if (u) window.open(u, '_blank'); else toast('CV indisponible.', true); });
+  if (pp.cv_path) brancherTelechargementCv(id, uid, nom, pp.cv_path);
   $('#recommander')?.addEventListener('click', () => {
     ouvrirModale(`<h2 style="margin-top:0">Recommander ${esc(nom)}</h2>
       <p class="doux petit">Dites en quelques lignes pourquoi vous recommandez cette personne (travail, qualités, sérieux…). Votre nom sera affiché.</p>
@@ -10114,6 +10172,7 @@ async function vueNotifications() {
     if (n.genre === 'playlist') { location.hash = '#/playlists'; return; }
     if (n.genre === 'communion') { location.hash = '#/communions/' + (n.communion_id || ''); return; }
     if (n.genre === 'communication') { location.hash = '#/communions/annonces/' + (n.communication_id || ''); return; }
+    if (n.genre === 'cv') { location.hash = '#/cv/' + ((n.texte || '').startsWith('📥') ? etat.session.user.id : n.acteur_id); return; }
     if (n.genre === 'plan_lecture' && n.plan_lecture_id) { location.hash = '#/bible/plan/' + n.plan_lecture_id; return; }
     if (n.genre === 'priorite_activite' && n.enseignement_id) { location.hash = '#/enseignements/partage/' + n.enseignement_id; return; }
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
