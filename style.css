@@ -1744,3 +1744,33 @@ details.outil-jauge summary { cursor: pointer; }
 .secteurs-choix { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .secteurs-choix label { display: flex; gap: 6px; align-items: center; padding: 8px; border: 1px solid var(--ligne); border-radius: 12px; font-size: .88em; cursor: pointer; }
 .secteurs-choix label.actif { border-color: var(--or); background: rgba(232,176,75,.15); }
+
+/* 👤 Profil d'un membre : carte élégante */
+.carte-profil { background: var(--carte, #fff); border-radius: 22px; overflow: hidden; margin-bottom: 12px; box-shadow: 0 6px 22px rgba(20,16,34,.08); padding-bottom: 14px; }
+.cp-bandeau { height: 96px; background: linear-gradient(135deg, #6a5acd, #3a2470 60%, #c98a1c); }
+.carte-profil.tete-page.artiste .cp-bandeau { background: linear-gradient(135deg, #c98a1c, #7a4a0a 60%, #3a2470); }
+.carte-profil.tete-page.dirigeant .cp-bandeau { background: linear-gradient(135deg, #1e3a8a, #141022 60%, #c98a1c); }
+.cp-tete { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: -52px; padding: 0 16px; }
+.cp-tete .photo-membre { background: none; border: 0; padding: 0; }
+.cp-tete .photo-membre .avatar { width: 104px !important; height: 104px !important; font-size: 40px; border: 4px solid var(--carte, #fff); box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+.cp-tete h1 { margin: 8px 0 0; font-size: 1.45em; line-height: 1.2; }
+.cp-puces { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
+.cp-puce { font-size: .8em; padding: 3px 10px; border-radius: 14px; border: 1px solid var(--ligne); background: var(--fond, transparent); }
+.cp-puce.page.artiste { border-color: var(--or); color: #9a6a10; }
+.cp-tete .secteurs-art { justify-content: center; margin-top: 6px; }
+.cp-stats { display: flex; justify-content: space-around; margin: 14px 14px 0; padding: 10px 0; border-radius: 16px; background: rgba(106,90,205,.06); }
+.cp-stats div { display: flex; flex-direction: column; align-items: center; }
+.cp-stats b { font-size: 1.3em; line-height: 1.1; }
+.cp-stats span { font-size: .75em; color: var(--texte-doux); }
+.cp-actions { display: flex; gap: 8px; margin: 12px 14px 0; }
+.cp-actions > * { flex: 1; justify-content: center; text-align: center; white-space: nowrap; }
+.cp-actions .cp-plus { flex: 0 0 48px; padding-left: 0; padding-right: 0; }
+.cp-plus-menu { display: flex; gap: 8px; justify-content: center; margin: 10px 14px 0; }
+.cp-apropos h3 { margin: 0 0 6px; font-size: 1em; }
+.cp-ligne { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid var(--ligne); color: inherit; text-decoration: none; flex-wrap: wrap; }
+.cp-apropos h3 + .cp-ligne { border-top: 0; }
+a.cp-ligne span.doux { margin-left: auto; }
+.cp-admin { margin: 0 0 12px; border: 1px dashed #b9aee0; border-radius: 16px; padding: 10px 14px; }
+.cp-admin summary { cursor: pointer; font-weight: 700; color: #5a4bc0; }
+.cp-admin-corps { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.cp-plus-menu[hidden] { display: none; }

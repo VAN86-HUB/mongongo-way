@@ -8983,34 +8983,51 @@ async function vueMembre(id) {
   const lieuMembre = estAdmin() || moi ? (await sb.from('localisations').select('pays, ville').eq('profil_id', p.id).maybeSingle()).data : null;
   const estModB = estAdmin() && !moi ? !!(await sb.from('moderateurs').select('profil_id').eq('profil_id', p.id).maybeSingle()).data : false;
   vue.innerHTML = `
-    <div class="profil-tete membre-tete ${genrePage ? 'tete-page ' + genrePage : ''}">
-      <button class="photo-membre" id="photo-membre" ${urlPhoto ? '' : 'disabled'} title="${urlPhoto ? 'Afficher en grand' : ''}"><span class="avec-badge-page grand">${avatar(p.nom_complet, p.photo_path, 'avatar')}${badgePage(genrePage)}</span></button>
-      <div style="min-width:0"><h1 style="margin:0">${esc(p.nom_complet || 'Membre')}</h1>${moi ? '' : `<div class="petit" data-presence="${p.id}"></div>`}
-        <div class="doux">${genrePage ? `<span class="etiquette-page ${genrePage}">${genrePage === 'artiste' ? '★ Page Artiste' : '👑 Dirigeant'}</span>` : p.role === 'admin' ? 'Administrateur' : art ? 'Artiste' : 'Croyant'} · membre depuis ${dateCourte(p.cree_le)}</div>
-        ${pro?.titre ? `<div class="doux petit">💼 ${esc(pro.titre)}</div>` : ''}
+    <div class="carte-profil ${genrePage ? 'tete-page ' + genrePage : ''}">
+      <div class="cp-bandeau"></div>
+      <div class="cp-tete">
+        <button class="photo-membre" id="photo-membre" ${urlPhoto ? '' : 'disabled'} title="${urlPhoto ? 'Afficher en grand' : ''}"><span class="avec-badge-page grand">${avatar(p.nom_complet, p.photo_path, 'avatar')}${badgePage(genrePage)}</span></button>
+        <h1>${esc(p.nom_complet || 'Membre')}</h1>
+        ${moi ? '' : `<div class="petit" data-presence="${p.id}"></div>`}
+        <div class="cp-puces">
+          <span class="cp-puce ${genrePage ? 'page ' + genrePage : ''}">${genrePage ? (genrePage === 'artiste' ? '★ Page Artiste' : '👑 Dirigeant') : p.role === 'admin' ? '🛡 Administrateur' : art ? '♪ Artiste' : '🙏 Croyant'}</span>
+          ${pro?.titre ? `<span class="cp-puce">💼 ${esc(pro.titre)}</span>` : ''}
+          <span class="cp-puce">📅 depuis ${esc(dateCourte(p.cree_le))}</span>
+        </div>
         <div class="secteurs-art" data-secteurs="${p.id}"></div>
-        ${estAdmin() || moi ? `<div class="petit" title="Visible seulement par ${moi && !estAdmin() ? 'vous et ' : ''}l'administration">📍 ${lieuMembre ? esc(lieuMembre.ville + ', ' + lieuMembre.pays) : '<span class="doux">pays et ville non renseignés</span>'} <span class="doux">· 🔒 ${moi && !estAdmin() ? 'visible par vous et l\'administration' : 'administration seulement'}</span></div>` : ''}
-        ${(estAdmin() || estModerateur()) && !moi ? `<div class="designer-page" style="margin-top:8px"><span class="doux petit">Page spéciale :</span>
-          <button class="btn ${genrePage === 'artiste' ? '' : 'secondaire'} petit" data-page="artiste">★ Artiste</button>
-          <button class="btn ${genrePage === 'dirigeant' ? '' : 'secondaire'} petit" data-page="dirigeant">👑 Dirigeant</button>
-          ${genrePage ? '<button class="lien-bouton petit" data-page="">Retirer</button>' : ''}</div>` : ''}
-        ${estAdmin() && !moi ? '<div style="margin-top:8px"><button class="btn secondaire petit" id="reinit-mdp">🔑 Réinitialiser le mot de passe</button></div>' : ''}
-        ${(estAdmin() || estModerateur()) && !moi ? `<div style="margin-top:8px"><button class="btn secondaire petit" data-restreindre="${p.id}" data-nom="${esc(p.nom_complet || '')}">🛡 Droit de publier</button></div>` : ''}
-        ${estAdmin() && !moi && p.role !== 'admin' ? `<div style="margin-top:8px">${estModB ? '<span class="badge publie">🛡 Administrateur B</span> <button class="lien-bouton petit" id="mod-b" data-oui="0">Retirer ce rôle</button>' : '<button class="btn secondaire petit" id="mod-b" data-oui="1">🛡 Nommer administrateur B</button>'}</div>` : ''}
-        <div class="compteurs-membre"><span><b>${nb.priorites}</b> priorité${nb.priorites > 1 ? 's' : ''}</span><span><b>${nb.choisi_par}</b> l'${nb.choisi_par > 1 ? 'ont' : 'a'} choisi${moi ? '(e)' : ''}</span><span><b>${elements.length}</b> partage${elements.length > 1 ? 's' : ''}</span></div>
       </div>
+      <div class="cp-stats">
+        <div><b>${nb.priorites}</b><span>priorité${nb.priorites > 1 ? 's' : ''}</span></div>
+        <div><b>${nb.choisi_par}</b><span>l'${nb.choisi_par > 1 ? 'ont' : 'a'} choisi${moi ? '(e)' : ''}</span></div>
+        <div><b>${elements.length}</b><span>partage${elements.length > 1 ? 's' : ''}</span></div>
+      </div>
+      <div class="cp-actions">
+        ${moi ? '<a class="btn plein" href="#/profil">⚙ Paramètres du profil</a>'
+          : `${genrePage && !contactDirectPermis(p.id) ? '' : `<a class="btn" href="#/messages/${p.id}">✉ Message</a>`}
+            ${genrePage ? `<span class="btn secondaire" style="cursor:default" title="Les pages Artiste et Dirigeant sont automatiquement prioritaires pour tous">${genrePage === 'artiste' ? '★' : '👑'} Prioritaire</span>`
+              : `<button class="btn ${jeLaiChoisi ? 'secondaire' : ''}" id="btn-priorite">${jeLaiChoisi ? '⭐ Priorité' : ilMaChoisi ? '⭐ Choisir aussi' : '☆ Ma priorité'}</button>`}
+            <button class="btn secondaire cp-plus" id="cp-plus" title="Plus d'actions">⋯</button>`}
+      </div>
+      ${moi ? '' : `<div class="cp-plus-menu" id="cp-plus-menu" hidden>
+        <button class="btn secondaire petit" id="btn-bloquer">${mesBlocages.has(p.id) ? '✓ Débloquer' : '🚫 Bloquer'}</button>
+        <button class="btn secondaire petit" id="btn-signaler-membre">⚑ Signaler</button></div>`}
     </div>
     ${!moi && ilMaChoisi ? `<div class="bandeau-priorite">⭐ <span><b>${esc(p.nom_complet || 'Ce membre')}</b> vous a choisi(e) comme priorité.${jeLaiChoisi ? ' Vous êtes priorités l\'un de l\'autre : vous partagez vos anniversaires.' : ''}</span></div>` : ''}
-    <div class="actions" style="justify-content:flex-start">
-      ${moi ? '<a class="btn secondaire" href="#/profil">⚙ Paramètres du profil</a>'
-        : `${genrePage ? `<span class="btn secondaire" style="cursor:default" title="Les pages Artiste et Dirigeant sont automatiquement prioritaires pour tous">${genrePage === 'artiste' ? '★' : '👑'} Prioritaire pour tous</span>`
-          : `<button class="btn ${jeLaiChoisi ? 'secondaire' : ''}" id="btn-priorite">${jeLaiChoisi ? '⭐ Dans mes priorités' : ilMaChoisi ? '⭐ Choisir aussi comme priorité' : '☆ Ma priorité'}</button>`}
-      ${genrePage && !contactDirectPermis(p.id) ? '' : `<a class="btn secondaire" href="#/messages/${p.id}">✉ Message</a>`}
-      <button class="btn secondaire" id="btn-bloquer">${mesBlocages.has(p.id) ? '✓ Débloquer' : '🚫 Bloquer'}</button>
-      <button class="btn secondaire" id="btn-signaler-membre">⚑ Signaler</button>`}
-      ${art ? `<a class="btn secondaire" href="#/a/${art.id}">♪ Page artiste</a>` : ''}
-      ${pro ? `<a class="btn secondaire" href="#/cv/${p.id}">💼 Profil professionnel</a>` : ''}
-    </div>
+    ${estAdmin() || moi || art || pro ? `<div class="carte cp-apropos"><h3>À propos</h3>
+      ${estAdmin() || moi ? `<div class="cp-ligne" title="Visible seulement par ${moi && !estAdmin() ? 'vous et ' : ''}l'administration">📍 ${lieuMembre ? esc(lieuMembre.ville + ', ' + lieuMembre.pays) : '<span class="doux">pays et ville non renseignés</span>'} <span class="doux petit">· 🔒 ${moi && !estAdmin() ? 'vous et l\'administration' : 'administration seulement'}</span></div>` : ''}
+      ${art ? `<a class="cp-ligne" href="#/a/${art.id}">♪ Page artiste <span class="doux">›</span></a>` : ''}
+      ${pro ? `<a class="cp-ligne" href="#/cv/${p.id}">💼 Profil professionnel <span class="doux">›</span></a>` : ''}
+    </div>` : ''}
+    ${(estAdmin() || estModerateur()) && !moi ? `<details class="cp-admin"><summary>🛡 Administration</summary>
+      <div class="cp-admin-corps">
+        <div class="designer-page"><span class="doux petit">Page spéciale :</span>
+          <button class="btn ${genrePage === 'artiste' ? '' : 'secondaire'} petit" data-page="artiste">★ Artiste</button>
+          <button class="btn ${genrePage === 'dirigeant' ? '' : 'secondaire'} petit" data-page="dirigeant">👑 Dirigeant</button>
+          ${genrePage ? '<button class="lien-bouton petit" data-page="">Retirer</button>' : ''}</div>
+        <button class="btn secondaire petit" data-restreindre="${p.id}" data-nom="${esc(p.nom_complet || '')}">🛡 Droit de publier</button>
+        ${estAdmin() ? '<button class="btn secondaire petit" id="reinit-mdp">🔑 Réinitialiser le mot de passe</button>' : ''}
+        ${estAdmin() && p.role !== 'admin' ? (estModB ? '<div><span class="badge publie">🛡 Administrateur B</span> <button class="lien-bouton petit" id="mod-b" data-oui="0">Retirer ce rôle</button></div>' : '<button class="btn secondaire petit" id="mod-b" data-oui="1">🛡 Nommer administrateur B</button>') : ''}
+      </div></details>` : ''}
     ${moi ? `<div class="carte" id="mes-priorites">
       <h3 style="margin-top:0">⭐ Mes priorités <span class="doux petit">(${mesChoix.length})</span></h3>
       <label class="interrupteur-ligne"><input type="checkbox" id="presence-visible" checked> <span>🟢 <b>Montrer ma présence en ligne</b> à mes priorités réciproques<br><span class="doux petit">Si vous la cachez, vous ne voyez pas non plus la leur.</span></span></label>
@@ -9023,6 +9040,7 @@ async function vueMembre(id) {
     <h2>${moi ? 'Mes publications, événements et directs' : 'Publications, événements et directs'}</h2>
     <div id="fil-membre">${timeline || `<div class="vide"><span class="grand">✦</span>${moi ? 'Vous n\'avez encore rien partagé.' : 'Rien de partagé pour le moment.'}</div>`}</div>`;
   $('#photo-membre')?.addEventListener('click', () => { if (urlPhoto) visionneuse([urlPhoto]); });
+  $('#cp-plus')?.addEventListener('click', () => { const m = $('#cp-plus-menu'); m.hidden = !m.hidden; });
   if (genrePage) zonePageSpeciale($('#zone-page-speciale'), p, genrePage, moi);
   $('#reinit-mdp')?.addEventListener('click', () => reinitialiserMotDePasse(p));
   vue.querySelectorAll('[data-page]').forEach((b) => b.onclick = async () => {
