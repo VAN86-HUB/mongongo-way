@@ -9749,7 +9749,7 @@ async function brancherTelechargementCv(id, uid, nom, cvPath) {
     const z = $('#zone-dl-cv'); if (!z) return;
     const { data: d } = await sb.from('demandes_cv').select('*').eq('cv_profil_id', id).eq('demandeur_id', uid).order('cree_le', { ascending: false }).limit(1).maybeSingle();
     const dessiner = (dem) => {
-      z.innerHTML = dem?.statut === 'accordee' ? '<button class="btn" id="dl-cv">⬇ Télécharger le CV</button>'
+      z.innerHTML = dem?.statut === 'accordee' ? '<button class="btn secondaire" id="lire-cv">📄 Lire le CV</button><button class="btn" id="dl-cv">⬇ Télécharger le CV</button>'
         : dem?.statut === 'en_attente' ? '<button class="btn secondaire" disabled>⏳ Demande envoyée</button>'
         : `<button class="btn secondaire" id="demander-cv">📥 Demander à télécharger</button>${dem?.statut === 'telechargee' ? '<span class="doux petit" style="align-self:center">✓ déjà téléchargé une fois</span>' : dem?.statut === 'refusee' ? '<span class="doux petit" style="align-self:center">demande précédente refusée</span>' : ''}`;
       $('#demander-cv')?.addEventListener('click', async (e) => {
@@ -9758,6 +9758,7 @@ async function brancherTelechargementCv(id, uid, nom, cvPath) {
         if (error) { e.currentTarget.disabled = false; return error.code === '23505' ? toast('Vous avez déjà une demande en cours.') : erreur(error); }
         toast(`📥 Demande envoyée à ${nom}. Vous serez prévenu de sa réponse.`); dessiner(n);
       });
+      $('#lire-cv')?.addEventListener('click', async () => { const u = await urlFichierPro(cvPath); if (u) window.open(u, '_blank'); else toast('CV indisponible.', true); });
       $('#dl-cv')?.addEventListener('click', async (e) => {
         const b = e.currentTarget; b.disabled = true; b.textContent = 'Téléchargement…';
         try {
@@ -9845,7 +9846,7 @@ async function vueCv(id) {
     </div>
     ${id !== uid ? `<div class="actions" style="justify-content:flex-start">
       <a class="btn" href="#/messages/${id}/dossier/-">✉ Contacter</a>
-      ${pp.cv_path ? '<button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button><span id="zone-dl-cv"></span>' : ''}
+      ${pp.cv_path ? `${estAdmin() || estModerateur() ? '<button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button>' : ''}<span id="zone-dl-cv"></span>` : ''}
       ${!dejaRecommande ? '<button class="btn secondaire" id="recommander">👍 Recommander</button>' : ''}
     </div>` : pp.cv_path ? '<div class="actions" style="justify-content:flex-start"><button class="btn secondaire" id="ouvrir-cv">📄 CV en PDF</button></div><div id="demandes-cv"></div>' : ''}
     ${pp.resume ? `<div class="carte"><h3 style="margin-top:0">Présentation</h3><p style="margin:0">${texteRiche(pp.resume)}</p></div>` : ''}
