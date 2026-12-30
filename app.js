@@ -11310,11 +11310,40 @@ async function vueBibleJour(date) {
 
 async function vueBibleChapitre(livre, chap) {
   if (!livre) {
-    const bloc = (t) => bible.livres.filter((l) => l.testament === t).map((l) => `<a href="#/bible/lire/${l.num}/1" class="puce-livre">${esc(bible.trad === 'kjv' ? l.nom_en : l.nom_fr)}</a>`).join('');
+    // Livres rangés par familles, en tuiles régulières (nom + nombre de chapitres)
+    const en = bible.trad === 'kjv';
+    const FAMILLES = [
+      ['AT', '📜', en ? 'Pentateuch' : 'Pentateuque', 1, 5, 'f1'], ['AT', '🏛', en ? 'Historical books' : 'Livres historiques', 6, 17, 'f2'],
+      ['AT', '🎶', en ? 'Poetry & wisdom' : 'Poétiques et sagesse', 18, 22, 'f3'], ['AT', '🔥', en ? 'Major prophets' : 'Grands prophètes', 23, 27, 'f4'],
+      ['AT', '📯', en ? 'Minor prophets' : 'Petits prophètes', 28, 39, 'f5'], ['NT', '✝️', en ? 'Gospels' : 'Évangiles', 40, 43, 'f6'],
+      ['NT', '🕊', en ? 'History' : 'Histoire de l\'Église', 44, 44, 'f7'], ['NT', '✉️', en ? 'Letters of Paul' : 'Épîtres de Paul', 45, 57, 'f8'],
+      ['NT', '📨', en ? 'General letters' : 'Épîtres générales', 58, 65, 'f9'], ['NT', '🌅', en ? 'Prophecy' : 'Prophétie', 66, 66, 'f10']];
+    const tuile = (l) => `<a href="#/bible/lire/${l.num}/1" class="tuile-livre${((en ? l.nom_en : l.nom_fr) || '').length > 14 && !/ /.test(((en ? l.nom_en : l.nom_fr) || '').slice(2)) ? ' long' : ''}" data-nom="${esc(((en ? l.nom_en : l.nom_fr) || '').toLowerCase())}"><b>${esc(en ? l.nom_en : l.nom_fr).replace(/^(\d) (?=.{1,12}$)/, '$1\u00a0')}</b><span>${l.nb_chapitres} ${en ? 'ch.' : 'chap.'}</span></a>`;
+    const famille = ([t, ico, nom, d, f, c]) => `<section class="famille-livres ${c}"><h4>${ico} ${esc(nom)} <span>${f - d + 1}</span></h4>
+      <div class="grille-livres">${bible.livres.filter((l) => l.num >= d && l.num <= f).map(tuile).join('')}</div></section>`;
     vue.innerHTML = `<a href="#/bible" class="retour">‹ Bible</a>
-      <div class="tete-bible"><h1>📚 Lire la Bible</h1>${choixTraduction()}</div>
-      <h3>${bible.trad === 'kjv' ? 'Old Testament' : 'Ancien Testament'}</h3><div class="livres-bible">${bloc('AT')}</div>
-      <h3>${bible.trad === 'kjv' ? 'New Testament' : 'Nouveau Testament'}</h3><div class="livres-bible">${bloc('NT')}</div>`;
+      <div class="tete-bible"><h1>📚 ${en ? 'Read the Bible' : 'Lire la Bible'}</h1>${choixTraduction()}</div>
+      <input id="cherche-livre" class="cherche-livre" placeholder="🔎 ${en ? 'Find a book…' : 'Trouver un livre…'}" autocomplete="off">
+      <div class="testaments"><button class="actif" data-test="AT">${en ? 'Old Testament' : 'Ancien Testament'} <span>39</span></button><button data-test="NT">${en ? 'New Testament' : 'Nouveau Testament'} <span>27</span></button></div>
+      <div id="livres-at">${FAMILLES.filter((x) => x[0] === 'AT').map(famille).join('')}</div>
+      <div id="livres-nt" hidden>${FAMILLES.filter((x) => x[0] === 'NT').map(famille).join('')}</div>`;
+    let testament = sessionStorage.getItem('mw-testament') || 'AT';
+    const montrer = () => {
+      $$('[data-test]').forEach((b) => b.classList.toggle('actif', b.dataset.test === testament));
+      $('#livres-at').hidden = testament !== 'AT'; $('#livres-nt').hidden = testament !== 'NT';
+      try { sessionStorage.setItem('mw-testament', testament); } catch (_) {}
+    };
+    $$('[data-test]').forEach((b) => b.onclick = () => { testament = b.dataset.test; $('#cherche-livre').value = ''; filtrer(''); montrer(); });
+    const sansAccent = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const filtrer = (q) => {
+      q = sansAccent(q.trim());
+      if (q) { $('#livres-at').hidden = false; $('#livres-nt').hidden = false; $$('[data-test]').forEach((b) => b.classList.remove('actif')); }
+      $$('.tuile-livre').forEach((t) => { t.hidden = !!q && !sansAccent(t.dataset.nom).includes(q); });
+      $$('.famille-livres').forEach((f) => { f.hidden = !f.querySelector('.tuile-livre:not([hidden])'); });
+      if (!q) montrer();
+    };
+    $('#cherche-livre').oninput = (e) => filtrer(e.target.value);
+    montrer();
     brancherTraduction(() => vueBibleChapitre(0));
     return;
   }
