@@ -5986,6 +5986,11 @@ async function chargerTemoignages(ens, zone, i) {
 }
 async function vueEnseignements(artisteId) {
   chargement();
+  // Deux onglets : 🎙 audio (dimanche) et 📄 PDF (mercredi). #/enseignements/pdf ou #/enseignements/<id>/pdf ouvre le PDF.
+  let onglet = 'audio';
+  try { onglet = sessionStorage.getItem('mw-ens-onglet') || 'audio'; } catch (_) {}
+  if (artisteId === 'pdf') { onglet = 'pdf'; artisteId = null; }
+  if (location.hash.split('/')[3] === 'pdf') onglet = 'pdf';
   // Lien d'une notification : #/enseignements/partage/<id de l'enseignement> → on ouvre ses partages du cœur
   if (artisteId === 'partage') {
     const ensId = location.hash.split('/')[3];
@@ -6022,11 +6027,14 @@ async function vueEnseignements(artisteId) {
       <img class="pochette pochette-grande" src="${esc(pochette)}" alt="">
       <div>
         <div class="doux petit">ESPACE</div>
-        <h1 style="margin:2px 0 4px">Enseignement audio</h1>
+        <h1 style="margin:2px 0 4px">Enseignements</h1>
         <a href="#/a/${a.id}" style="color:var(--or);font-weight:600">${esc(a.nom_scene)}</a>
-        <div class="doux petit" style="margin-top:4px">${pistes.length} enseignement${pistes.length > 1 ? 's' : ''} · du plus récent au plus ancien</div>
+        <div class="doux petit" style="margin-top:4px">🎙 Audio le dimanche · 📄 PDF le mercredi</div>
       </div>
     </div>
+    <div class="testaments ens-onglets"><button data-ens-onglet="audio">🎙 Audio <span>dimanche · ${pistes.length}</span></button><button data-ens-onglet="pdf">📄 PDF <span>mercredi · <b id="ens-nb-pdf">…</b></span></button></div>
+    <div id="ens-zone-pdf" hidden></div>
+    <div id="ens-zone-audio">
     <div class="actions" style="justify-content:flex-start">
       ${pistes.length ? '<button class="btn" id="ens-tout">▶ Tout écouter</button>' : ''}
       ${estAdmin() ? `<button class="btn secondaire" id="ens-tous-lecteurs">👂 Tous les lecteurs</button>` : ''}
@@ -6061,7 +6069,18 @@ async function vueEnseignements(artisteId) {
       <div class="ens-temo-bloc">
         <button class="temo-bouton" data-temo="${i}">💛 <b data-nb-temo="${i}">${e.nb_temoignages || 0}</b> ${motPartage(e.nb_temoignages || 0)} · <span class="temo-action">Lire et partager</span></button>
         <div class="zone-temo cache" id="temo-${i}"></div>
-      </div>`; }).join('') || '<div class="vide"><span class="grand">🎓</span>Aucun enseignement publié pour le moment.</div>'}</div>`;
+      </div>`; }).join('') || '<div class="vide"><span class="grand">🎓</span>Aucun enseignement publié pour le moment.</div>'}</div>
+    </div>`;
+  const montrerOnglet = (o) => {
+    onglet = o;
+    $$('[data-ens-onglet]').forEach((b) => b.classList.toggle('actif', b.dataset.ensOnglet === o));
+    $('#ens-zone-audio').hidden = o !== 'audio'; $('#ens-zone-pdf').hidden = o !== 'pdf';
+    try { sessionStorage.setItem('mw-ens-onglet', o); } catch (_) {}
+  };
+  $$('[data-ens-onglet]').forEach((b) => b.onclick = () => montrerOnglet(b.dataset.ensOnglet));
+  montrerOnglet(onglet);
+  history.replaceState(null, '', `#/enseignements/${a.id}`);
+  enseignementsPdf(a, peutPublier);
 
   const ecouter = (i) => { etat.file = pistes; jouer(pistes[i]); };   // l'écoute est comptée dans jouer()
   $('#ens-tout')?.addEventListener('click', () => ecouter(0));
@@ -6172,6 +6191,130 @@ async function vueEnseignements(artisteId) {
   });
 }
 
+// ---------- 📄 Enseignements en PDF (le mercredi) : lire, télécharger, partager vers WhatsApp ----------
+const urlPdf = (chemin) => sb.storage.from('enseignements-pdf').getPublicUrl(chemin).data.publicUrl;
+const tailleMo = (o) => o ? (o / 1048576 < 1 ? Math.max(1, Math.round(o / 1024)) + ' Ko' : (o / 1048576).toFixed(1).replace('.', ',') + ' Mo') : '';
+function prochainMercredi() {
+  const d = new Date(jourKinshasa() + 'T12:00:00'); const ecart = (3 - d.getDay() + 7) % 7;
+  d.setDate(d.getDate() + ecart); return d.toISOString().slice(0, 10);
+}
+const nomFichierPdf = (e) => ('MongongoWay - ' + e.theme).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf';
+async function fichierPdf(e) {
+  const r = await fetch(urlPdf(e.pdf_path)); if (!r.ok) throw new Error('Fichier PDF introuvable.');
+  return new File([await r.blob()], nomFichierPdf(e), { type: 'application/pdf' });
+}
+async function enseignementsPdf(a, peutPublier) {
+  const zone = $('#ens-zone-pdf'); if (!zone) return;
+  const { data: liste, error } = await sb.from('enseignements_pdf').select('*').eq('artiste_id', a.id).order('cree_le', { ascending: false });
+  if (error) { zone.innerHTML = `<p class="doux">${esc(error.message)}</p>`; return; }
+  const nb = $('#ens-nb-pdf'); if (nb) nb.textContent = liste.length;
+  zone.innerHTML = `
+    ${peutPublier ? `<details class="carte" id="pdf-ajout" ${liste.length ? '' : 'open'}>
+      <summary><b>＋ Publier un enseignement PDF</b></summary>
+      <label for="pdf-fichier">Fichier PDF</label>
+      <input type="file" id="pdf-fichier" accept="application/pdf,.pdf">
+      <p class="doux petit" style="margin:4px 0 0">PDF uniquement, 25 Mo au plus. Les membres reçoivent une notification.</p>
+      <label for="pdf-theme">Thème *</label>
+      <input id="pdf-theme" maxlength="200" placeholder="Ex. : La prière persévérante">
+      <label for="pdf-date">Mercredi du</label>
+      <input type="date" id="pdf-date" value="${prochainMercredi()}">
+      <div class="progression cache" id="pdf-prog"><div></div></div>
+      <p class="doux petit cache" id="pdf-etat"></p>
+      <button class="btn plein" id="pdf-publier">Publier le PDF</button>
+    </details>` : ''}
+    <div class="liste" id="pdf-liste">${liste.map((e, i) => `
+      <div class="ligne-pdf">
+        <div class="pdf-ico">PDF</div>
+        <div class="pdf-infos">
+          <b>${esc(e.theme)}</b>
+          <span class="doux petit">${e.date_mercredi ? 'Mercredi ' + dateLongue(e.date_mercredi) : 'Publié le ' + dateCourte(e.cree_le)}${e.nb_pages ? ' · ' + e.nb_pages + ' page' + (e.nb_pages > 1 ? 's' : '') : ''}${e.taille ? ' · ' + tailleMo(e.taille) : ''}</span>
+          ${peutPublier ? `<span class="doux petit">📖 ${e.nb_lectures} lecture${e.nb_lectures > 1 ? 's' : ''} · 📤 ${e.nb_partages} partage${e.nb_partages > 1 ? 's' : ''}</span>` : ''}
+          <div class="pdf-actions">
+            <button class="btn petit" data-pdf-lire="${i}">📖 Lire</button>
+            <button class="btn secondaire petit pdf-wa" data-pdf-wa="${i}">🟢 WhatsApp</button>
+            <button class="btn secondaire petit" data-pdf-dl="${i}">⬇ Télécharger</button>
+            ${peutPublier ? `<button class="lien-bouton petit" style="color:var(--rouge)" data-pdf-suppr="${i}">Supprimer</button>` : ''}
+          </div>
+        </div>
+      </div>`).join('') || '<div class="vide"><span class="grand">📄</span>Aucun enseignement PDF pour le moment.</div>'}</div>`;
+
+  const compter = (e, genre) => { if (etat.session) sb.rpc('compter_enseignement_pdf', { p_id: e.id, p_genre: genre }).then(() => {}); };
+  $('#pdf-liste').onclick = async (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    const k = (x) => liste[Number(b.dataset[x])];
+    if (b.dataset.pdfLire) { const e = k('pdfLire'); compter(e, 'lecture'); window.open(urlPdf(e.pdf_path), '_blank', 'noopener'); return; }
+    if (b.dataset.pdfDl || b.dataset.pdfWa) {
+      const e = k(b.dataset.pdfDl ? 'pdfDl' : 'pdfWa'), texte = b.textContent;
+      b.disabled = true; b.textContent = 'Préparation…';
+      try {
+        const f = await fichierPdf(e);
+        if (b.dataset.pdfDl) {
+          const u = URL.createObjectURL(f), l = document.createElement('a');
+          l.href = u; l.download = f.name; document.body.appendChild(l); l.click(); l.remove();
+          setTimeout(() => URL.revokeObjectURL(u), 60000);
+          compter(e, 'lecture'); toast('⬇ PDF enregistré dans les téléchargements.');
+        } else {
+          const message = `📄 Enseignement du mercredi : « ${e.theme} »\nPartagé depuis MongongoWay ${URL_APPLI}`;
+          if (navigator.canShare && navigator.canShare({ files: [f] })) {
+            try { await navigator.share({ files: [f], title: e.theme, text: message }); compter(e, 'partage'); }
+            catch (x) { if (x?.name !== 'AbortError') throw x; }
+          } else {
+            // Appareil sans partage de fichier : on envoie le lien du PDF dans WhatsApp
+            window.open('https://wa.me/?text=' + encodeURIComponent(message + '\n' + urlPdf(e.pdf_path)), '_blank', 'noopener');
+            compter(e, 'partage');
+          }
+        }
+      } catch (x) { erreur(x); }
+      b.disabled = false; b.textContent = texte;
+      return;
+    }
+    if (b.dataset.pdfSuppr) {
+      const e = k('pdfSuppr');
+      if (!confirm(`Supprimer définitivement l'enseignement PDF « ${e.theme} » ?`)) return;
+      b.disabled = true;
+      const { error: e3 } = await sb.from('enseignements_pdf').delete().eq('id', e.id);
+      if (e3) { b.disabled = false; return erreur(e3); }
+      await sb.storage.from('enseignements-pdf').remove([e.pdf_path]);
+      toast('Enseignement PDF supprimé.');
+      enseignementsPdf(a, peutPublier);
+    }
+  };
+
+  let themeAuto = '';
+  $('#pdf-fichier')?.addEventListener('change', (ev) => {
+    const f = ev.target.files[0], champ = $('#pdf-theme'); if (!f || !champ) return;
+    const nom = (f.name || '').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (nom && (!champ.value.trim() || champ.value.trim() === themeAuto)) { champ.value = nom; themeAuto = nom; }
+  });
+  $('#pdf-publier')?.addEventListener('click', async () => {
+    const f = $('#pdf-fichier').files[0], theme = $('#pdf-theme').value.trim();
+    if (!f) return toast('Choisissez le fichier PDF.', true);
+    if (!/\.pdf$/i.test(f.name || '') && f.type !== 'application/pdf') return toast('Ce fichier n\'est pas un PDF.', true);
+    if (f.size > 25 * 1024 * 1024) return toast('PDF trop lourd (plus de 25 Mo).', true);
+    if (!theme) { $('#pdf-theme').focus(); return toast('Indiquez le thème de l\'enseignement.', true); }
+    const b = $('#pdf-publier'), prog = $('#pdf-prog'), info = $('#pdf-etat');
+    b.disabled = true; prog.classList.remove('cache'); info.classList.remove('cache');
+    const avancer = (x, msg) => { prog.firstElementChild.style.width = Math.round(x * 100) + '%'; info.textContent = msg; };
+    try {
+      avancer(0.03, 'Lecture du fichier…');
+      const octets = new Uint8Array(await f.arrayBuffer());
+      if (String.fromCharCode(...octets.slice(0, 5)) !== '%PDF-') throw new Error('Ce fichier n\'est pas un vrai PDF.');
+      // Nombre de pages (quand il est lisible dans le fichier)
+      let nbPages = null;
+      try { const t = new TextDecoder('latin1').decode(octets); const m = [...t.matchAll(/\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)/g)].map((x) => +x[1]); if (m.length) nbPages = Math.max(...m); } catch (_) {}
+      const chemin = `${etat.session.user.id}/enseignement-${Date.now()}.pdf`;
+      const fichier = new File([octets], 'enseignement.pdf', { type: 'application/pdf' });
+      await envoyerFichier('enseignements-pdf', chemin, fichier, 'application/pdf', (x) => { if (x !== null) avancer(0.05 + x * 0.9, 'Envoi du PDF…'); });
+      avancer(0.97, 'Publication…');
+      const { error: e5 } = await sb.from('enseignements_pdf').insert({ artiste_id: a.id, theme, pdf_path: chemin, taille: f.size, nb_pages: nbPages, date_mercredi: $('#pdf-date').value || null });
+      if (e5) { sb.storage.from('enseignements-pdf').remove([chemin]); throw e5; }
+      avancer(1, 'Publié ✓');
+      toast('✓ Enseignement PDF publié : les membres sont prévenus.');
+      enseignementsPdf(a, peutPublier);
+    } catch (err) { b.disabled = false; prog.classList.add('cache'); info.classList.add('cache'); erreur(err); }
+  });
+}
+
 async function vuePageArtiste(id) {
   chargement();
   const [{ data: a, error }, { data: titres, error: e2 }] = await Promise.all([
@@ -6198,7 +6341,7 @@ async function vuePageArtiste(id) {
       <div><h1 style="margin:0">${esc(a.nom_scene)}</h1><div class="doux">${types[a.type] || ''} · ${ordre.length} titre${ordre.length > 1 ? 's' : ''}</div></div>
     </div>
     ${a.biographie ? `<p class="doux">${esc(a.biographie)}</p>` : ''}
-    ${a.enseignements ? `<a class="carte lien-enseignements" href="#/enseignements/${a.id}"><span class="ens-ico">🎓</span><span><b>Enseignement audio</b><br><span class="doux petit">Les enseignements de ${esc(a.nom_scene)}, du plus récent au plus ancien</span></span><span class="doux">›</span></a>` : ''}
+    ${a.enseignements ? `<a class="carte lien-enseignements" href="#/enseignements/${a.id}"><span class="ens-ico">🎓</span><span><b>Enseignements</b><br><span class="doux petit">🎙 Audio le dimanche · 📄 PDF le mercredi</span></span><span class="doux">›</span></a>` : ''}
     <div class="actions" style="justify-content:flex-start">
       <button class="btn" data-tout="audio">▶ Tout écouter dans l'ordre${verrou}</button>
       ${ordre.some((t) => t.video_path) ? `<button class="btn secondaire" data-tout="video">▶ Clips à la suite${verrou}</button>` : ''}
@@ -10209,7 +10352,7 @@ async function vueNotifications() {
     if (n.genre === 'paiement') { location.hash = etat.profil?.role === 'admin' && /à encaisser/.test(n.texte) ? '#/admin/paiements' : n.publication_id ? '#/pub/' + n.publication_id : n.titre_id ? '#/titre/' + n.titre_id : '#/paiements'; return; }
     if (n.genre === 'annonce') { location.hash = '#/affaires/mes'; return; }
     if (n.genre === 'candidature') { location.hash = '#/candidatures'; return; }
-    if (/^🎓/.test(n.texte || '')) { location.hash = '#/enseignements'; return; }
+    if (/^🎓/.test(n.texte || '')) { location.hash = /^🎓 Nouvel enseignement PDF/.test(n.texte) ? '#/enseignements/pdf' : '#/enseignements'; return; }
     if (n.genre === 'priorite' && n.acteur_id) { location.hash = '#/membre/' + n.acteur_id; return; }
     if (n.annonce_id) { location.hash = '#/annonce/' + n.annonce_id; return; }
     if (n.titre_id) { location.hash = '#/titre/' + n.titre_id; return; }
