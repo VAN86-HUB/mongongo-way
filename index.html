@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Sora:wght@300;400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=216">
+  <link rel="stylesheet" href="style.css?v=217">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('mw-theme')==='jour'?'jour':'nuit'}catch(e){document.documentElement.dataset.theme='nuit'}</script>
 </head>
 <body>
@@ -48,14 +48,28 @@
 
   <!-- Lecteur audio -->
   <div id="lecteur" class="lecteur cache">
-    <img id="lecteur-pochette" class="lecteur-pochette" alt="">
-    <div class="lecteur-infos">
-      <div id="lecteur-titre" class="lecteur-titre"></div>
-      <div class="lecteur-artiste"><span id="lecteur-artiste"></span> · <span id="lecteur-mode" class="lecteur-mode" role="button" tabindex="0">🔀 Aléatoire</span></div>
-      <input id="lecteur-barre" class="lecteur-barre" type="range" min="0" max="100" value="0" step="0.1" aria-label="Position">
+    <div class="lecteur-haut">
+      <img id="lecteur-pochette" class="lecteur-pochette" alt="">
+      <div class="lecteur-infos">
+        <div id="lecteur-titre" class="lecteur-titre"></div>
+        <div class="lecteur-artiste"><span id="lecteur-artiste"></span></div>
+      </div>
+      <button id="lecteur-fermer" class="lecteur-fermer" aria-label="Arrêter et fermer le lecteur" title="Arrêter et fermer">✕</button>
     </div>
-    <button id="lecteur-bouton" class="lecteur-bouton" aria-label="Lecture / pause">▶</button>
-    <button id="lecteur-fermer" class="lecteur-fermer" aria-label="Arrêter et fermer le lecteur" title="Arrêter et fermer">✕</button>
+    <div class="lecteur-bas">
+      <span id="lecteur-pos" class="lecteur-temps">0:00</span>
+      <input id="lecteur-barre" class="lecteur-barre" type="range" min="0" max="100" value="0" step="0.1" aria-label="Position">
+      <span id="lecteur-duree" class="lecteur-temps">0:00</span>
+    </div>
+    <div class="lecteur-cmd">
+      <span id="lecteur-mode" class="lecteur-mode" role="button" tabindex="0">🔀 Aléatoire</span>
+      <div class="lecteur-centre">
+        <button id="lecteur-prec" class="lecteur-saut" aria-label="Titre précédent"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+        <button id="lecteur-bouton" class="lecteur-bouton" aria-label="Lecture / pause"></button>
+        <button id="lecteur-suiv" class="lecteur-saut" aria-label="Titre suivant"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
+      </div>
+      <span id="lecteur-etat" class="lecteur-etat"></span>
+    </div>
     <audio id="audio" preload="none"></audio>
   </div>
 
@@ -70,6 +84,6 @@
   <div id="toast" class="toast" role="status"></div>
   <div id="modale" class="modale cache"><div class="modale-boite" id="modale-boite"></div></div>
 
-  <script type="module" src="app.js?v=216"></script>
+  <script type="module" src="app.js?v=217"></script>
 </body>
 </html>

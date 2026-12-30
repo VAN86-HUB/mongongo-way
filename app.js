@@ -2939,7 +2939,7 @@ async function jouer(t, depuisHistorique = false, urlPrete = null) {
     }
     etat.enCours = t;
     afficherLecteur(t);
-    $('#lecteur-bouton').textContent = '…';
+    etatBouton('charge');
     etat.chargementAudio = true;
     // Lien déjà préparé (chanson suivante) : on enchaîne tout de suite, sans attendre le réseau — indispensable écran éteint
     try { audio.src = urlPrete || await urlAudio(t); await audio.play(); } finally { etat.chargementAudio = false; }
@@ -2956,7 +2956,7 @@ async function jouer(t, depuisHistorique = false, urlPrete = null) {
       navigator.mediaSession.setActionHandler('nexttrack', () => suivant(1));
       navigator.mediaSession.setActionHandler('previoustrack', () => suivant(-1));
     }
-  } catch (e) { erreur(e); $('#lecteur-bouton').textContent = '▶'; }
+  } catch (e) { erreur(e); etatBouton('pause'); }
   rafraichirLignes();
 }
 function afficherLecteur(t) {
@@ -3044,13 +3044,13 @@ function fermerLecteur() {
   etat.enCours = null;
   document.body.classList.remove('avec-lecteur', 'en-lecture');
   $('#lecteur').classList.add('cache');
-  $('#lecteur-barre').value = 0;
+  $('#lecteur-barre').value = 0; majTemps();
   if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch (_) {} }
   rafraichirLignes();
 }
 $('#lecteur-fermer')?.addEventListener('click', fermerLecteur);
 $('#lecteur-titre').onclick = () => etat.enCours && (location.hash = `#/titre/${etat.enCours.id}`);
-audio.addEventListener('play', () => { $$('video').forEach((v) => { if (!v.paused) v.pause(); }); $('#lecteur-bouton').textContent = '❚❚'; rafraichirLignes(); document.body.classList.add('en-lecture'); });
+audio.addEventListener('play', () => { $$('video').forEach((v) => { if (!v.paused) v.pause(); }); etatBouton('lecture'); rafraichirLignes(); document.body.classList.add('en-lecture'); });
 
 // En quittant la page d'un titre pendant le clip : la chanson continue dans le lecteur du bas (avec ❚❚ Pause), au même endroit
 function confierClipAuLecteur() {
@@ -3063,17 +3063,41 @@ function confierClipAuLecteur() {
   afficherLecteur(t);
   audio.src = src;
   audio.addEventListener('loadedmetadata', () => { try { audio.currentTime = pos; } catch (_) {} }, { once: true });
-  audio.play().catch(() => { $('#lecteur-bouton').textContent = '▶'; });
+  audio.play().catch(() => { etatBouton('pause'); });
   if ('mediaSession' in navigator) {
     const pochette = urlPochette(t.pochette_path);
     try { navigator.mediaSession.metadata = new MediaMetadata({ title: t.titre, artist: t.artistes?.nom_scene || 'MongongoWay', album: 'MongongoWay', artwork: pochette ? [{ src: pochette, sizes: '512x512' }] : [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch (_) {}
   }
 }
-audio.addEventListener('pause', () => { $('#lecteur-bouton').textContent = '▶'; rafraichirLignes(); document.body.classList.remove('en-lecture'); });
+audio.addEventListener('pause', () => { etatBouton('pause'); rafraichirLignes(); document.body.classList.remove('en-lecture'); });
 audio.addEventListener('ended', enchainer);
-audio.addEventListener('timeupdate', () => {
-  if (audio.duration) $('#lecteur-barre').value = (audio.currentTime / audio.duration) * 100;
-});
+// Lecteur du bas : temps écoulé / durée, barre remplie, état clair (lecture, pause, chargement)
+const minSec = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`; };
+function majTemps() {
+  const d = isFinite(audio.duration) ? audio.duration : 0, p = audio.currentTime || 0, pct = d ? (p / d) * 100 : 0;
+  const b = $('#lecteur-barre'); if (!b) return;
+  if (!b.dataset.glisse) b.value = pct;
+  b.style.setProperty('--pct', (b.dataset.glisse ? b.value : pct) + '%');
+  $('#lecteur-pos').textContent = minSec(b.dataset.glisse && d ? (b.value / 100) * d : p);
+  $('#lecteur-duree').textContent = d ? minSec(d) : '--:--';
+}
+function etatBouton(e) {
+  const b = $('#lecteur-bouton'); if (!b) return;
+  b.dataset.etat = e;
+  b.innerHTML = e === 'lecture' ? '<svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+    : e === 'charge' ? '<span class="lecteur-rond"></span>' : '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>';
+  b.setAttribute('aria-label', e === 'lecture' ? 'Pause' : 'Lecture');
+  const t = $('#lecteur-etat');
+  if (t) { t.textContent = e === 'lecture' ? '● En lecture' : e === 'charge' ? 'Chargement…' : '❚❚ En pause'; t.className = 'lecteur-etat ' + e; }
+}
+etatBouton('pause');
+audio.addEventListener('timeupdate', majTemps);
+audio.addEventListener('loadedmetadata', majTemps);
+audio.addEventListener('durationchange', majTemps);
+audio.addEventListener('waiting', () => { if (!audio.paused) etatBouton('charge'); });
+audio.addEventListener('playing', () => etatBouton('lecture'));
+$('#lecteur-prec')?.addEventListener('click', () => { if (audio.currentTime > 5) audio.currentTime = 0; else suivant(-1); });
+$('#lecteur-suiv')?.addEventListener('click', () => suivant(1));
 // ---------- Écoute en arrière-plan : écran éteint ou autre application ouverte ----------
 // Commandes sur l'écran de verrouillage et dans la barre de notifications (lecture, pause, avancer, suivant…)
 if ('mediaSession' in navigator) {
@@ -3093,8 +3117,11 @@ if ('mediaSession' in navigator) {
   audio.addEventListener('loadedmetadata', position);
   audio.addEventListener('seeked', position);
 }
-$('#lecteur-barre').addEventListener('input', (e) => {
+$('#lecteur-barre').addEventListener('input', (e) => { e.target.dataset.glisse = '1'; majTemps(); });
+$('#lecteur-barre').addEventListener('change', (e) => {
+  delete e.target.dataset.glisse;
   if (audio.duration) audio.currentTime = (e.target.value / 100) * audio.duration;
+  majTemps();
 });
 
 // =========================================================
