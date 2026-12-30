@@ -1797,7 +1797,7 @@ a.cp-ligne span.doux { margin-left: auto; }
 .lecteur { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; height: 150px; padding: 8px 12px 8px; }
 .lecteur-cmd { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px; }
 .lecteur-centre { display: flex; align-items: center; gap: 14px; }
-.lecteur-cmd .lecteur-mode { justify-self: start; }
+.lecteur-cmd .lecteur-mode { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .lecteur-cmd .lecteur-etat { justify-self: end; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .lecteur-haut { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lecteur-bas { display: flex; align-items: center; gap: 8px; min-width: 0; }
