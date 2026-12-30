@@ -5884,21 +5884,14 @@ const dateLongue = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString('fr-F
 async function raccourciEnseignements(zone, fine = false) {
   if (!zone) return;
   try {
+    // Une nouvelle publication (audio ou PDF) n'est signalée que par la notification : pas de bandeau ni de badge « Nouveau »
+    if (fine) return;
     const { data: arts } = await sb.from('artistes').select('id, nom_scene').eq('enseignements', true).limit(1);
-    const a = arts?.[0]; if (!a) return;
-    const { data: der } = await sb.from('enseignements_audio').select('theme, date_qg, date_kinshasa, cree_le').eq('artiste_id', a.id).order('cree_le', { ascending: false }).limit(1);
-    const e = der?.[0];
-    if (!zone.isConnected) return;
-    if (fine) { // Accueil : une ligne fine, seulement pendant 28 h après la publication
-      if (!e || Date.now() - new Date(e.cree_le) > 28 * 36e5) return;
-      zone.innerHTML = `<a class="ligne-ens-accueil" href="#/enseignements/${a.id}"><span>🎓</span><span class="lea-texte"><b>Nouvel enseignement :</b> « ${esc(e.theme)} »</span><span class="lea-fleche">›</span></a>`;
-      return;
-    }
-    const nouveau = e && Date.now() - new Date(e.cree_le) < 7 * 864e5;
+    const a = arts?.[0]; if (!a || !zone.isConnected) return;
     zone.innerHTML = `<a class="carte lien-enseignements raccourci-ens" href="#/enseignements/${a.id}">
       <span class="ens-ico">🎓</span>
-      <span><b>Enseignements</b>${nouveau ? ' <span class="badge-nouveau">Nouveau</span>' : ''}<br>
-      <span class="doux petit">${e ? `Dernier : « ${esc(e.theme)} »${e.date_qg ? ' · QG ' + dateLongue(e.date_qg) : ''}` : `Les enseignements audio de ${esc(a.nom_scene)}`}</span></span>
+      <span><b>Enseignements</b><br>
+      <span class="doux petit">🎙 Audio le dimanche · 📄 PDF le mercredi</span></span>
       <span class="doux">›</span></a>`;
   } catch (_) { /* raccourci facultatif */ }
 }
@@ -11631,9 +11624,7 @@ async function majLigneBibleAccueil(zone = document.getElementById('zone-bible-a
       try {
         const { data: arts } = await sb.from('artistes').select('id').eq('enseignements', true).limit(1);
         const a = arts?.[0]; if (!a) return;
-        const { data: der } = await sb.from('enseignements_audio').select('theme, cree_le').eq('artiste_id', a.id).order('cree_le', { ascending: false }).limit(1);
-        const e = der?.[0], nouveau = e && Date.now() - new Date(e.cree_le) < 28 * 36e5;
-        ens = `<a class="puce-accueil ens ${nouveau ? 'nouveau' : ''}" href="#/enseignements/${a.id}" title="${e ? esc(e.theme) : ''}">🎓 Enseignement${nouveau ? '<small>NOUVEAU</small>' : ''}</a>`;
+        ens = `<a class="puce-accueil ens" href="#/enseignements/${a.id}">🎓 Enseignement</a>`;   // pas de badge « NOUVEAU » : la notification suffit
       } catch (_) {}
     })()]);
   if (!zone.isConnected) return;
