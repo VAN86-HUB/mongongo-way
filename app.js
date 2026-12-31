@@ -11164,6 +11164,8 @@ async function lancerAccomp() {
 function majCompteVersets(reste = null, total = null, livreChap = '', cle = '') {
   document.querySelectorAll('.nb-versets').forEach((s) => {
     if (s.dataset.texte == null) s.dataset.texte = s.textContent;
+    const j = s.closest('.lj-audio')?.querySelector('.lj-jauge i');
+    if (j) j.style.width = reste == null || !total ? '0' : (((total - reste) / total) * 100).toFixed(1) + '%';
     if (reste == null) { s.textContent = s.dataset.texte; s.classList.remove('en-cours'); return; }
     // livre et chapitre en cours, puis versets restants
     s.innerHTML = `${livreChap ? `<span class="nb-livre">📖 ${esc(livreChap)}${cle ? ` <button type="button" class="marquer-lecture ${versetsMarques.ids.has(cle) ? 'actif' : ''}" data-marquer="${cle}" title="Marquer ce verset">🔖</button>` : ''}</span>` : ''}<span><b>${reste}</b> / ${total} versets restants</span>`; s.classList.add('en-cours');
@@ -11442,12 +11444,21 @@ async function vueBibleJour(date) {
   const lu = lectures.find((l) => l.date_prevue === date);
   const ancien = (new Date(auj) - new Date(date)) / 864e5 > 60;
   vue.innerHTML = `
-    <a href="#/bible" class="retour">‹ Bible</a>
-    <div class="tete-bible"><div><div class="doux petit">${date === auj ? 'LECTURE D\'AUJOURD\'HUI' : 'LECTURE DU ' + esc(dateLongue(date).toUpperCase())} · JOUR ${p.jour}/365</div>
-      <h1 style="margin:4px 0">${esc(refPassage(p))}</h1></div>${choixTraduction()}</div>
+    <div class="lj-tete" style="--p:${Math.min(100, (p.jour / 365) * 100).toFixed(1)}%">
+      <a href="#/bible" class="lj-retour">‹ Bible</a>
+      <div class="lj-jour">${date === auj ? 'LECTURE DU JOUR' : 'LECTURE DU ' + esc(dateLongue(date).toUpperCase())}</div>
+      <h1 class="lj-ref">${esc(refPassage(p))}</h1>
+      ${choixTraduction()}
+      <div class="lj-rond" title="Jour ${p.jour} sur 365"><div><b>${p.jour}</b><span>/365</span></div></div>
+    </div>
     <div id="zone-partenaire-bible"></div>
-    <div class="barre-ecoute"><button class="btn secondaire petit" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="btn secondaire petit" id="btn-voix-bible">👩 Voix de femme</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button><select id="bible-musique" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select><span class="doux petit nb-versets">${p.nb_versets} versets</span></div>
-    <article class="texte-bible">${htmlVersets(vs, true)}</article>
+    <div class="barre-ecoute lj-audio">
+      <div class="lj-l1"><button class="btn plein" id="btn-ecouter-bible">🔊 Écouter</button><button class="btn secondaire petit cache" id="btn-pause-bible">⏸ Pause</button><button class="lien-bouton petit cache" id="btn-debut-bible">↺ Depuis le début</button></div>
+      <div class="lj-jauge"><i></i></div>
+      <div class="lj-l2"><span class="doux petit nb-versets">${p.nb_versets} versets · ≈ ${Math.max(1, Math.round(p.nb_versets * 9 / 60))} min</span></div>
+      <div class="lj-l3"><button class="lj-puce" id="btn-voix-bible">👩 Voix de femme</button><select id="bible-musique" class="lj-puce" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
+    </div>
+    <article class="texte-bible lj-texte">${htmlVersets(vs, true)}</article>
     <div class="carte fin-lecture">
       ${lu ? `<div class="lu-ok">✓ Lu le ${esc(new Date(lu.lu_le).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}${lu.a_temps ? '' : ' <span class="doux petit">(rattrapage)</span>'}</div>
         <button class="lien-bouton petit" id="annuler-lu">Annuler</button>`

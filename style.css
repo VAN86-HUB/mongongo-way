@@ -1840,3 +1840,42 @@ html:not([data-theme=jour]) .pdf-wa { color: #4ade80 !important; }
 .pv-flamme.cache { display: none; }
 .pv-flamme img { width: 90px; aspect-ratio: 9 / 16; border-radius: 10px; flex: none; }
 .pv-flamme-texte { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
+
+/* 📖 Lecture du jour : présentation « carte élégante » (A) */
+@font-face { font-family: 'Lora MW'; src: url('fonts/lora.woff') format('woff'); font-weight: 400 700; font-display: swap; }
+.lj-tete { position: relative; margin: 4px 0 12px; padding: 16px 92px 16px 18px; border-radius: 22px; color: #fff;
+  background: linear-gradient(140deg, #3a2a10, #7a5518); box-shadow: 0 6px 20px rgba(80,55,15,.25); }
+.lj-retour { color: #f1d79c; text-decoration: none; font-size: .85em; }
+.lj-jour { color: #f1d79c; font-size: .72em; letter-spacing: .09em; margin-top: 8px; }
+.lj-ref { color: #fff; margin: 2px 0 12px; font-size: clamp(1.3em, 6.4vw, 1.75em); line-height: 1.2; }
+.lj-tete .choix-trad { background: rgba(255,255,255,.14); border: 0; }
+.lj-tete .choix-trad button { color: #fff; }
+.lj-tete .choix-trad button.actif { background: #f5c056; color: #2a1d05; }
+.lj-rond { position: absolute; right: 16px; top: 16px; width: 64px; height: 64px; border-radius: 50%;
+  background: conic-gradient(#f5c056 var(--p), rgba(255,255,255,.18) 0); display: grid; place-items: center; }
+.lj-rond > div { width: 52px; height: 52px; border-radius: 50%; background: #55400f; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+.lj-rond b { font-size: 1.05em; } .lj-rond span { font-size: .62em; opacity: .85; }
+.barre-ecoute.lj-audio { display: grid; grid-template-columns: 1fr; gap: 8px; background: var(--carte); border: 1px solid var(--ligne); border-radius: 18px;
+  padding: 12px 14px; box-shadow: 0 4px 14px rgba(0,0,0,.07); margin: 0 0 12px; position: static; }
+.lj-l1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lj-l1 #btn-ecouter-bible { margin: 0; border-radius: 999px; padding: 10px 20px; font-weight: 700; box-shadow: 0 3px 10px rgba(200,144,45,.35); }
+.lj-l1 .btn, .lj-l1 .lien-bouton { margin: 0; }
+.lj-jauge { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--or) 16%, var(--ligne)); overflow: hidden; }
+.lj-jauge i { display: block; height: 100%; width: 0; background: var(--or); border-radius: 3px; transition: width .4s; }
+.lj-l2 .nb-versets { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.lj-l3 { display: flex; gap: 8px; flex-wrap: wrap; }
+.lj-puce, .lj-l3 #bible-musique { font: inherit; font-size: .82em; padding: 6px 12px; border-radius: 14px; background: color-mix(in srgb, var(--or) 10%, var(--carte)); border: 1px solid color-mix(in srgb, var(--or) 35%, var(--ligne)); color: var(--texte); cursor: pointer; max-width: 100%; }
+.lj-texte { background: var(--carte); border: 1px solid var(--ligne); border-radius: 18px; padding: 14px 16px 8px; font-family: 'Lora MW', Georgia, serif; font-size: 1.08em; line-height: 1.75; }
+.lj-texte .bible-chap { font-family: inherit; display: flex; align-items: center; gap: 10px; margin: 10px 0 8px; }
+.lj-texte .bible-chap::after { content: ''; flex: 1; height: 1px; background: color-mix(in srgb, var(--or) 35%, transparent); }
+.lj-texte .bible-chap:first-child { margin-top: 2px; }
+.lj-texte .verset { margin: 0 0 10px; padding: 3px 6px; }
+.lj-texte sup { display: inline-grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 11px; margin-right: 6px; vertical-align: 2px;
+  background: color-mix(in srgb, var(--or) 14%, transparent); color: #a8741c; font: 700 .62em/1 'Outfit', system-ui, sans-serif; }
+html:not([data-theme=jour]) .lj-texte sup { color: #f1c463; }
+.lj-l1 #btn-ecouter-bible { width: auto; flex: 0 0 auto; }
+.lj-l3 { flex-wrap: nowrap; }
+.lj-l3 #btn-voix-bible { flex: 0 0 auto; white-space: nowrap; }
+.lj-l3 #bible-musique { flex: 1 1 auto; min-width: 0; width: auto; }
+.lj-l2 .nb-versets.en-cours { justify-content: flex-start; text-align: left; }
+.barre-ecoute.lj-audio { grid-template-columns: minmax(0, 1fr); } .lj-l3 > * { min-width: 0; } .lj-l3 #bible-musique { max-width: none; text-overflow: ellipsis; }
