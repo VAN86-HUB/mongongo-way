@@ -1834,3 +1834,9 @@ a.cp-ligne span.doux { margin-left: auto; }
 .pdf-actions .btn { margin: 0; }
 .pdf-wa { border-color: #25d366 !important; color: #128c4a !important; }
 html:not([data-theme=jour]) .pdf-wa { color: #4ade80 !important; }
+/* 🔥 Verset du jour en flamme : aperçu avant d'allumer */
+.partage-btn.flamme { border-color: #f97316; }
+.pv-flamme { display: flex; gap: 12px; align-items: center; margin-top: 10px; padding: 10px; border: 1px solid #f97316; border-radius: 14px; }
+.pv-flamme.cache { display: none; }
+.pv-flamme img { width: 90px; aspect-ratio: 9 / 16; border-radius: 10px; flex: none; }
+.pv-flamme-texte { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }

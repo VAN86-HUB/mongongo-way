@@ -12337,10 +12337,11 @@ function grillePartageVerset(texte, ref) {
   return `<div class="grille-partage">
     <a class="partage-btn whatsapp" href="https://wa.me/?text=${encodeURIComponent(m)}" target="_blank" rel="noopener"><span>💬</span>WhatsApp</a>
     <a class="partage-btn facebook" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(URL_APPLI)}&quote=${encodeURIComponent(m)}" target="_blank" rel="noopener"><span>📘</span>Facebook</a>
+    <button class="partage-btn flamme" type="button" data-pv="flamme"><span>🔥</span>Flamme</button>
     <button class="partage-btn" type="button" data-pv="image"><span>🖼</span>En image</button>
     <button class="partage-btn" type="button" data-pv="autres"><span>📤</span>Autres…</button>
     <button class="partage-btn" type="button" data-pv="copier"><span>📋</span>Copier</button>
-  </div>`;
+  </div><div class="pv-flamme cache"></div>`;
 }
 function brancherPartageVerset(zone, texte, ref) {
   const m = messageVerset(texte, ref);
@@ -12352,6 +12353,7 @@ function brancherPartageVerset(zone, texte, ref) {
       else { try { await navigator.clipboard.writeText(m); toast('Partage direct indisponible : verset copié, collez-le où vous voulez.'); } catch (_) {} }
       return;
     }
+    if (quoi === 'flamme') { b.disabled = true; try { await preparerFlammeVerset(zone, texte, ref); } catch (e) { erreur(e); } finally { b.disabled = false; } return; }
     // En image : carte carrée prête pour WhatsApp, les statuts, Facebook…
     b.disabled = true;
     try {
@@ -12368,15 +12370,45 @@ function brancherPartageVerset(zone, texte, ref) {
     } catch (e) { erreur(e); } finally { b.disabled = false; }
   });
 }
-async function imageVerset(texte, ref) {
-  const L = 1080, H = 1080, c = document.createElement('canvas'); c.width = L; c.height = H;
+// 🔥 Verset en flamme : aperçu sous la grille, puis confirmation (tous les croyants la voient pendant 24 h)
+async function preparerFlammeVerset(zone, texte, ref) {
+  const z = zone.querySelector('.pv-flamme'); if (!z) return;
+  const blob = await imageVerset(texte, ref, true), apercu = URL.createObjectURL(blob);
+  z.innerHTML = `<img src="${apercu}" alt="Aperçu de la flamme">
+    <div class="pv-flamme-texte"><b>Allumer ce verset en flamme ?</b><span class="doux petit">Tous les croyants le verront pendant 24 h.</span>
+      <button class="btn petit" type="button" data-pvf="oui">🔥 Allumer</button><button class="btn petit secondaire" type="button" data-pvf="non">Annuler</button></div>`;
+  z.classList.remove('cache'); z.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  const fermer = () => { z.classList.add('cache'); z.innerHTML = ''; URL.revokeObjectURL(apercu); };
+  z.querySelector('[data-pvf="non"]').onclick = fermer;
+  z.querySelector('[data-pvf="oui"]').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Envoi…';
+    const chemin = `${etat.session.user.id}/${Date.now()}.jpg`;
+    let envoye = false;
+    try {
+      const { error: eu } = await sb.storage.from('flammes').upload(chemin, blob, { contentType: 'image/jpeg' });
+      if (eu) throw new Error(/fetch|network/i.test(eu.message) ? 'La flamme n\'a pas pu être envoyée (connexion coupée). Réessayez.' : eu.message);
+      envoye = true;
+      const { error } = await sb.from('flammes').insert({ media_path: chemin, media_type: 'photo', legende: null });
+      if (error) throw error;
+      fermer(); toast('🔥 Le verset est allumé en flamme pour 24 h.');
+      bandeFlammes($('#zone-flammes'));
+    } catch (err) {
+      if (envoye) sb.storage.from('flammes').remove([chemin]);
+      erreur(err); b.disabled = false; b.textContent = '🔥 Allumer';
+    }
+  };
+}
+// Carte carrée (partage) ou verticale plein écran (flamme)
+async function imageVerset(texte, ref, vertical = false) {
+  const L = 1080, H = 1080, HT = vertical ? 1920 : H, c = document.createElement('canvas'); c.width = L; c.height = HT;
   const x = c.getContext('2d');
-  const fond = x.createLinearGradient(0, 0, L, H);
+  const fond = x.createLinearGradient(0, 0, L, HT);
   fond.addColorStop(0, '#2a1f4a'); fond.addColorStop(0.55, '#1d1830'); fond.addColorStop(1, '#3a2a12');
-  x.fillStyle = fond; x.fillRect(0, 0, L, H);
+  x.fillStyle = fond; x.fillRect(0, 0, L, HT);
+  x.translate(0, (HT - H) / 2);   // le contenu reste centré en hauteur
   const halo = x.createRadialGradient(L * 0.78, H * 0.18, 10, L * 0.78, H * 0.18, 520);
   halo.addColorStop(0, 'rgba(232,184,64,.35)'); halo.addColorStop(1, 'rgba(232,184,64,0)');
-  x.fillStyle = halo; x.fillRect(0, 0, L, H);
+  x.fillStyle = halo; x.fillRect(0, -(HT - H) / 2, L, HT);
   x.strokeStyle = 'rgba(232,184,64,.55)'; x.lineWidth = 3; x.strokeRect(46, 46, L - 92, H - 92);
   x.fillStyle = '#e8b840'; x.textAlign = 'center';
   x.font = '600 34px system-ui, sans-serif'; x.fillText('📖  VERSET DU JOUR', L / 2, 140);
