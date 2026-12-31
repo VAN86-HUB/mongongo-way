@@ -1879,3 +1879,17 @@ html:not([data-theme=jour]) .lj-texte sup { color: #f1c463; }
 .lj-l3 #bible-musique { flex: 1 1 auto; min-width: 0; width: auto; }
 .lj-l2 .nb-versets.en-cours { justify-content: flex-start; text-align: left; }
 .barre-ecoute.lj-audio { grid-template-columns: minmax(0, 1fr); } .lj-l3 > * { min-width: 0; } .lj-l3 #bible-musique { max-width: none; text-overflow: ellipsis; }
+
+/* Bandeau qui suit la lecture (apparaît quand la carte audio sort de l'écran) */
+.lj-suivi { position: sticky; top: 0; height: 0; z-index: 15; }
+.ljs-in { position: absolute; left: 0; right: 0; top: 4px; padding: 8px 12px 9px; border-radius: 16px; color: #fff;
+  background: linear-gradient(140deg, rgba(58,42,16,.97), rgba(122,85,24,.97)); box-shadow: 0 6px 18px rgba(0,0,0,.25);
+  opacity: 0; transform: translateY(-8px); pointer-events: none; transition: opacity .2s, transform .2s; }
+.lj-suivi.visible .ljs-in { opacity: 1; transform: none; pointer-events: auto; }
+.ljs-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ljs-ref { font-weight: 700; font-size: .95em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ljs-info { flex: 1; font-size: .75em; color: #f1d79c; white-space: nowrap; text-align: right; }
+.ljs-btn { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: #f5c056; color: #2a1d05; font-size: 15px; display: grid; place-items: center; padding: 0; cursor: pointer; }
+.ljs-btn[data-ljs=stop] { background: rgba(255,255,255,.16); color: #fff; }
+.ljs-in .lj-jauge { margin-top: 7px; height: 4px; background: rgba(255,255,255,.2); }
+.ljs-in .lj-jauge i { background: #f5c056; }

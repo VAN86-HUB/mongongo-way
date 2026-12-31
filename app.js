@@ -11160,12 +11160,57 @@ async function lancerAccomp() {
     }
   } catch (_) { /* musique facultative */ }
 }
+// 📖 Lecture du jour : bandeau qui suit la lecture (verset écouté, ou passage visible à l'écran)
+const suiviLecture = { ecoute: null };
+function majSuiviLecture() {
+  const bar = document.querySelector('.lj-suivi'); if (!bar) return false;
+  const carte = document.querySelector('.lj-audio');
+  const haut = (document.querySelector('header.entete')?.getBoundingClientRect().bottom || 0);
+  bar.style.top = Math.max(0, haut) + 'px';
+  bar.classList.toggle('visible', !!carte && carte.getBoundingClientRect().bottom < haut + 4);
+  const ecoute = lectureVocale.active ? suiviLecture.ecoute : null;
+  let ref, info, pct;
+  if (ecoute) {
+    ref = '🔊 ' + ecoute.livreChap; info = `${ecoute.reste} / ${ecoute.total} restants`;
+    pct = ecoute.total ? ((ecoute.total - ecoute.reste) / ecoute.total) * 100 : 0;
+  } else {
+    const vs = [...document.querySelectorAll('.lj-texte .verset')]; if (!vs.length) return true;
+    const limite = haut + 70; let i = vs.findIndex((v) => v.getBoundingClientRect().bottom > limite); if (i < 0) i = vs.length - 1;
+    const [l, c, v] = (vs[i].dataset.v || '').split('-');
+    ref = `📖 ${nomLivre(+l)} ${c}:${v}`; pct = ((i + 1) / vs.length) * 100; info = `${Math.round(pct)} % du passage`;
+  }
+  bar.querySelector('.ljs-ref').textContent = ref;
+  bar.querySelector('.ljs-info').textContent = info;
+  bar.querySelector('.lj-jauge i').style.width = pct.toFixed(1) + '%';
+  bar.querySelector('[data-ljs=ecouter]').classList.toggle('cache', lectureVocale.active);
+  const pz = bar.querySelector('[data-ljs=pause]');
+  pz.classList.toggle('cache', !lectureVocale.active); pz.textContent = lectureVocale.pause ? '▶' : '⏸';
+  bar.querySelector('[data-ljs=stop]').classList.toggle('cache', !lectureVocale.active);
+  return true;
+}
+function brancherSuiviLecture() {
+  const bar = document.querySelector('.lj-suivi'); if (!bar) return;
+  bar.onclick = (e) => {
+    const b = e.target.closest('[data-ljs]'); if (!b) return;
+    if (b.dataset.ljs === 'pause') $('#btn-pause-bible')?.click(); else $('#btn-ecouter-bible')?.click();
+    setTimeout(majSuiviLecture, 50);
+  };
+  let attente = false;
+  const surDefilement = () => {
+    if (attente) return; attente = true;
+    requestAnimationFrame(() => { attente = false; if (!majSuiviLecture()) { window.removeEventListener('scroll', surDefilement); window.removeEventListener('resize', surDefilement); } });
+  };
+  window.addEventListener('scroll', surDefilement, { passive: true });
+  window.addEventListener('resize', surDefilement, { passive: true });
+  majSuiviLecture();
+}
 // Pendant l'écoute : versets qui restent à lire sur cette page (ex. « 71 / 82 versets restants »)
 function majCompteVersets(reste = null, total = null, livreChap = '', cle = '') {
   document.querySelectorAll('.nb-versets').forEach((s) => {
     if (s.dataset.texte == null) s.dataset.texte = s.textContent;
     const j = s.closest('.lj-audio')?.querySelector('.lj-jauge i');
     if (j) j.style.width = reste == null || !total ? '0' : (((total - reste) / total) * 100).toFixed(1) + '%';
+    suiviLecture.ecoute = reste == null ? null : { reste, total, livreChap };
     if (reste == null) { s.textContent = s.dataset.texte; s.classList.remove('en-cours'); return; }
     // livre et chapitre en cours, puis versets restants
     s.innerHTML = `${livreChap ? `<span class="nb-livre">📖 ${esc(livreChap)}${cle ? ` <button type="button" class="marquer-lecture ${versetsMarques.ids.has(cle) ? 'actif' : ''}" data-marquer="${cle}" title="Marquer ce verset">🔖</button>` : ''}</span>` : ''}<span><b>${reste}</b> / ${total} versets restants</span>`; s.classList.add('en-cours');
@@ -11255,6 +11300,7 @@ function majBoutonsEcoute() {
   if (d) d.classList.toggle('cache', lectureVocale.active || !m);
   const vx = $('#btn-voix-bible');
   if (vx) { const h = genreVoix() === 'homme'; vx.textContent = h ? '👨 Voix d\'homme' : '👩 Voix de femme'; vx.title = 'Toucher pour passer à la voix ' + (h ? 'de femme' : 'd\'homme'); }
+  majSuiviLecture();
 }
 function pauseLecture() {
   if (!lectureVocale.active || lectureVocale.pause) return;
@@ -11458,6 +11504,10 @@ async function vueBibleJour(date) {
       <div class="lj-l2"><span class="doux petit nb-versets">${p.nb_versets} versets · ≈ ${Math.max(1, Math.round(p.nb_versets * 9 / 60))} min</span></div>
       <div class="lj-l3"><button class="lj-puce" id="btn-voix-bible">👩 Voix de femme</button><select id="bible-musique" class="lj-puce" title="Musique sous la lecture"><option value="quietseas">🎵 Quiet Seas</option><option value="aucune">🔇 Sans musique</option><option value="radio">🎵 Radio chrétienne</option><option value="mongongo">🎵 Titres MongongoWay</option></select></div>
     </div>
+    <div class="lj-suivi"><div class="ljs-in" aria-live="polite">
+      <div class="ljs-l1"><span class="ljs-ref">📖 ${esc(refPassage(p))}</span><span class="ljs-info"></span>
+        <button type="button" class="ljs-btn" data-ljs="ecouter" aria-label="Écouter">🔊</button><button type="button" class="ljs-btn cache" data-ljs="pause" aria-label="Pause">⏸</button><button type="button" class="ljs-btn cache" data-ljs="stop" aria-label="Arrêter">⏹</button></div>
+      <div class="lj-jauge"><i></i></div></div></div>
     <article class="texte-bible lj-texte">${htmlVersets(vs, true)}</article>
     <div class="carte fin-lecture">
       ${lu ? `<div class="lu-ok">✓ Lu le ${esc(new Date(lu.lu_le).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}${lu.a_temps ? '' : ' <span class="doux petit">(rattrapage)</span>'}</div>
@@ -11468,6 +11518,7 @@ async function vueBibleJour(date) {
   brancherTraduction(() => vueBibleJour(date));
   mentionBiblePartenaire($('#zone-partenaire-bible'));
   demarrerEcoutePage(); brancherMarque(); brancherChoixMusique();
+  brancherSuiviLecture();
   $('#marquer-lu')?.addEventListener('click', async (e) => {
     e.target.disabled = true;
     const { error } = await sb.rpc('marquer_lecture_bible', { p_date: date });
