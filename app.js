@@ -7226,6 +7226,25 @@ function galerie(p) {
   return `<div class="galerie g${vis.length}">${vis.map((x, i) => `<div class="g-case" data-photo="${i}"><img src="${esc(urlImagePub(x))}" alt="" loading="lazy">${i === 3 && reste > 0 ? `<span class="g-plus">+${reste}</span>` : ''}</div>`).join('')}</div>`;
 }
 
+// ⬇ Enregistrer une image ou une vidéo de MongongoWay dans le téléphone (dossier Téléchargements, visible dans la Galerie)
+async function enregistrerMedia(url, genre, bouton) {
+  const texte = bouton?.textContent;
+  if (bouton) { bouton.disabled = true; bouton.textContent = '⏳ Enregistrement…'; }
+  try {
+    const r = await fetch(url); if (!r.ok) throw new Error('Fichier introuvable.');
+    const b = await r.blob();
+    const ext = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' })[b.type]
+      || (url.split('?')[0].match(/\.([a-z0-9]{3,4})$/i)?.[1] || (genre === 'video' ? 'mp4' : 'jpg')).toLowerCase();
+    const d = new Date(), z = (n) => String(n).padStart(2, '0');
+    const nom = `MongongoWay-${genre === 'video' ? 'video' : 'image'}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.${ext}`;
+    const u = URL.createObjectURL(b), a = document.createElement('a');
+    a.href = u; a.download = nom; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 60000);
+    toast(genre === 'video' ? '✓ Vidéo enregistrée dans le téléphone (Téléchargements).' : '✓ Image enregistrée dans le téléphone (Téléchargements).');
+  } catch (e) { erreur(e); }
+  if (bouton) { bouton.disabled = false; bouton.textContent = texte; }
+}
+
 // Visionneuse plein écran : précédente / suivante, glisser du doigt
 function visionneuse(photos, i = 0) {
   if (!photos.length) return;
@@ -7235,6 +7254,7 @@ function visionneuse(photos, i = 0) {
   const montrer = () => {
     fond.innerHTML = `<img src="${esc(/^https?:/.test(photos[i]) ? photos[i] : urlImagePub(photos[i]))}" alt="">
       <button class="v-fermer" title="Fermer">×</button>
+      <button class="v-enreg" title="Enregistrer l'image dans le téléphone">⬇ Enregistrer</button>
       ${photos.length > 1 ? `<button class="v-prec" title="Précédente">‹</button><button class="v-suiv" title="Suivante">›</button><div class="v-compte">${i + 1} / ${photos.length}</div>` : ''}`;
   };
   const aller = (d) => { i = (i + d + photos.length) % photos.length; montrer(); };
@@ -7244,6 +7264,8 @@ function visionneuse(photos, i = 0) {
   fond.addEventListener('click', (e) => {
     if (e.target.closest('.v-prec')) return aller(-1);
     if (e.target.closest('.v-suiv')) return aller(1);
+    const en = e.target.closest('.v-enreg');
+    if (en) return enregistrerMedia(fond.querySelector('img').src, 'image', en);
     if (e.target.closest('.v-fermer') || e.target === fond) fermer();
   });
   let x0 = null;
@@ -12091,6 +12113,7 @@ async function afficherVideoPlein(p) {
     <div class="lv-actions">
       <button data-lv="jaime" class="${aime ? 'aime' : ''}" title="J'aime · appui long : autres réactions"><span>${iconeJaime(p.id, !!aime, true)}</span><small data-lv-qui title="Voir qui a aimé">${p.nb_jaime || 0}</small></button>
       <button data-lv="com"><span>💬</span><small>${p.nb_commentaires || 0}</small></button>
+      <button data-lv="enreg" title="Enregistrer la vidéo dans le téléphone"><span>⬇</span><small>Enregistrer</small></button>
       <button data-lv="suiv"><span>🔀</span><small>Suivante</small></button>
     </div>
     <div class="lv-coms cache"><div class="lv-coms-tete"><b>Commentaires</b><button data-lv="fermer-com">✕</button></div><div class="zone-com"></div></div>`;
@@ -12103,6 +12126,7 @@ async function afficherVideoPlein(p) {
   v.addEventListener('touchend', (e) => { if (y0 != null && y0 - e.changedTouches[0].clientY > 80) { const s = videoAuHasard(); if (s) afficherVideoPlein(s); } y0 = null; });
   el.querySelector('.lv-actions').onclick = async (e) => {
     const b = e.target.closest('[data-lv]'); if (!b) return;
+    if (b.dataset.lv === 'enreg') { const sm = b.querySelector('small'); sm.textContent = '…'; await enregistrerMedia(urlVideoPub(p.video_path), 'video'); sm.textContent = 'Enregistrer'; return; }
     if (b.dataset.lv === 'suiv') { const s = videoAuHasard(); return s ? afficherVideoPlein(s) : toast('Pas d\'autre vidéo pour le moment.'); }
     if (b.dataset.lv === 'com') { const z = el.querySelector('.lv-coms'); if (!z.classList.toggle('cache')) await chargerCommentaires(p, z.querySelector('.zone-com')); return; }
     if (b.dataset.lv === 'jaime') {

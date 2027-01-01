@@ -1893,3 +1893,7 @@ html:not([data-theme=jour]) .lj-texte sup { color: #f1c463; }
 .ljs-btn[data-ljs=stop] { background: rgba(255,255,255,.16); color: #fff; }
 .ljs-in .lj-jauge { margin-top: 7px; height: 4px; background: rgba(255,255,255,.2); }
 .ljs-in .lj-jauge i { background: #f5c056; }
+
+.visionneuse .v-enreg { bottom: calc(22px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: auto; height: 44px; padding: 0 20px; border-radius: 22px; font-size: 15px; font-weight: 700; background: rgba(245,192,86,.95); color: #1b1405; }
+.visionneuse .v-enreg:disabled { opacity: .7; }
+.visionneuse .v-compte { bottom: auto; top: calc(22px + env(safe-area-inset-top)); }
